@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__6ecb5e26-8329-42f5-933c-831593247044__search_files",
+      "mcp__6ecb5e26-8329-42f5-933c-831593247044__list_recent_files",
+      "Read(//c/tmp/**)",
+      "Bash(mkdir -p somos-setas)",
+      "Bash(unzip -o \"/mnt/c/Users/frani/Downloads/Somos Setas Web-handoff.zip\" -d somos-setas)",
+      "PowerShell(Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [System.IO.Compression.ZipFile]::OpenRead\\(\"C:\\\\Users\\\\frani\\\\Downloads\\\\Somos Setas Web-handoff.zip\"\\); $zip.Entries | Select-Object FullName, Length | Format-Table -AutoSize; $zip.Dispose\\(\\))"
+    ]
+  }
+}
