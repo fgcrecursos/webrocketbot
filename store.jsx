@@ -29,18 +29,23 @@ function parseVideoUrl(raw) {
 }
 
 // ---------- Pricing tiers ----------
-// Returns the active tier for a given subtotal amount
+// Los umbrales de Mayorista y Distribuidor se calculan sobre el TOTAL a pagar (no el subtotal).
+// Para pagar $200k con \u221230%: necesit\u00e1s $200k / 0.70 \u2248 $285.715 en productos.
+// Para pagar $400k con \u221245%: necesit\u00e1s $400k / 0.55 \u2248 $727.273 en productos.
+const T_MAYORISTA    = Math.ceil(200000 / 0.70); // 285715
+const T_DISTRIBUIDOR = Math.ceil(400000 / 0.55); // 727273
+
 function getPricingTier(subtotal) {
-  if (subtotal >= 400000) {
+  if (subtotal >= T_DISTRIBUIDOR) {
     return { id: "distribuidor", name: "Distribuidor", discount: 0.45, freeShipping: true, next: null };
   }
-  if (subtotal >= 200000) {
+  if (subtotal >= T_MAYORISTA) {
     return { id: "mayorista", name: "Mayorista", discount: 0.30, freeShipping: true,
-      next: { name: "Distribuidor", threshold: 400000, label: "precio Distribuidor \u221245% \ud83c\udfc6" } };
+      next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \u221245% \ud83c\udfc6" } };
   }
   if (subtotal >= 150000) {
     return { id: "envio-gratis", name: "Env\u00edo gratis", discount: 0, freeShipping: true,
-      next: { name: "Mayorista", threshold: 200000, label: "precio Mayorista \u221230% \ud83c\udf89" } };
+      next: { name: "Mayorista", threshold: T_MAYORISTA, label: "precio Mayorista \u221230% \ud83c\udf89" } };
   }
   return { id: null, name: null, discount: 0, freeShipping: false,
     next: { name: "Env\u00edo gratis", threshold: 150000, label: "env\u00edo gratis \ud83d\ude9a" } };
@@ -557,22 +562,22 @@ function HomePage({ store, onQuickAdd }) {
           </div>
           <div className="tiers-grid">
             <div className="tier-card">
-              <div className="tier-card-threshold">Desde $150.000</div>
+              <div className="tier-card-threshold">Desde $150.000 en productos</div>
               <h3 className="tier-card-title">Envío Gratis</h3>
               <p className="tier-card-desc">A partir de este monto el envío corre por nuestra cuenta a cualquier punto del país.</p>
               <a href="#catalogo" className="tier-card-cta">Ver productos →</a>
             </div>
             <div className="tier-card is-highlight">
               <div className="tier-card-badge">Más popular</div>
-              <div className="tier-card-threshold">Desde $200.000</div>
+              <div className="tier-card-threshold">Pagás desde $200.000</div>
               <h3 className="tier-card-title">Precio Mayorista</h3>
-              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre el total de tu pedido, más envío gratis incluido.</p>
+              <p className="tier-card-desc"><strong>30% de descuento</strong> cuando tu pedido supera los $200.000, más envío gratis incluido.</p>
               <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
             </div>
             <div className="tier-card">
-              <div className="tier-card-threshold">Desde $400.000</div>
+              <div className="tier-card-threshold">Pagás desde $400.000</div>
               <h3 className="tier-card-title">Precio Distribuidor</h3>
-              <p className="tier-card-desc"><strong>45% de descuento</strong> sobre el total de tu pedido, más envío gratis incluido.</p>
+              <p className="tier-card-desc"><strong>45% de descuento</strong> cuando tu pedido supera los $400.000, más envío gratis incluido.</p>
               <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
             </div>
           </div>
