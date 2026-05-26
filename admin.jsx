@@ -961,11 +961,17 @@ function AdminDiscountCodes({ store }) {
 
 function DiscountCodeEditor({ store, codeId, onClose }) {
   const existing = codeId ? store.discountCodes.find((c) => c.id === codeId) : null;
-  const [form, setForm] = useStateA(() => existing || {
+  const [form, setForm] = useStateA(() => existing ? {
+    ...existing,
+    maxUses: existing.maxUses != null ? String(existing.maxUses) : "",
+    minSubtotal: existing.minSubtotal ?? 0,
+    startsAt: existing.startsAt || "",
+    expiresAt: existing.expiresAt || "",
+  } : {
     id: "dc_" + Date.now().toString(36),
     code: "",
     description: "",
-    type: "percentage",      // "percentage" | "fixed"
+    type: "percentage",
     value: 10,
     appliesToShipping: false,
     minSubtotal: 0,
@@ -984,7 +990,7 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
       code: form.code.trim().toUpperCase(),
       value: Number(form.value) || 0,
       minSubtotal: Number(form.minSubtotal) || 0,
-      maxUses: form.maxUses === "" ? null : Number(form.maxUses),
+      maxUses: form.maxUses === "" || form.maxUses == null ? null : Number(form.maxUses),
     };
     if (existing) {
       store.setDiscountCodes(store.discountCodes.map((c) => c.id === codeId ? cleaned : c));
