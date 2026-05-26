@@ -35,17 +35,17 @@ function parseVideoUrl(raw) {
 // Mayorista:      total >= $250k \u2192 \u221230%, env\u00edo gratis     \u2192 subtotal >= $250k/0.70 \u2248 $357.143
 // Distribuidor:   total >= $500k \u2192 \u221230%, env\u00edo gratis     \u2192 subtotal >= $500k/0.70 \u2248 $714.286
 const T_MINORISTA       = 150000;
-const T_MAYORISTA_BASE  = Math.ceil(200000 / 0.70); // 285715
-const T_MAYORISTA       = Math.ceil(250000 / 0.70); // 357143
-const T_DISTRIBUIDOR    = Math.ceil(500000 / 0.70); // 714286
+const T_MAYORISTA_BASE  = Math.ceil(200000 / 0.70); // 285715 \u2192 paga $200k con \u221230%
+const T_MAYORISTA       = Math.ceil(250000 / 0.70); // 357143 \u2192 paga $250k con \u221230% + env\u00edo gratis
+const T_DISTRIBUIDOR    = Math.ceil(500000 / 0.55); // 909091 \u2192 paga $500k con \u221245% + env\u00edo gratis
 
 function getPricingTier(subtotal) {
   if (subtotal >= T_DISTRIBUIDOR) {
-    return { id: "distribuidor", name: "Distribuidor", discount: 0.30, freeShipping: true, freeToBranch: true, next: null };
+    return { id: "distribuidor", name: "Distribuidor", discount: 0.45, freeShipping: true, freeToBranch: true, next: null };
   }
   if (subtotal >= T_MAYORISTA) {
     return { id: "mayorista", name: "Mayorista", discount: 0.30, freeShipping: true, freeToBranch: true,
-      next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \ud83c\udfc6" } };
+      next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \u221245% \ud83c\udfc6" } };
   }
   if (subtotal >= T_MAYORISTA_BASE) {
     return { id: "mayorista-base", name: "Mayorista", discount: 0.30, freeShipping: false, freeToBranch: false,
@@ -486,6 +486,47 @@ function HomePage({ store, onQuickAdd }) {
     <main>
       <BannerCarousel banners={store.banners}/>
 
+      {/* Pricing tiers */}
+      <section className="section tiers-section" id="beneficios">
+        <div className="container">
+          <div className="section-header">
+            <div>
+              <span className="eyebrow">Comprá más, pagá menos</span>
+              <h2>Beneficios por volumen</h2>
+            </div>
+            <a href="#catalogo" className="section-link">Ir al catálogo →</a>
+          </div>
+          <div className="tiers-grid">
+            <div className="tier-card">
+              <div className="tier-card-threshold">Desde $150.000</div>
+              <h3 className="tier-card-title">Minorista</h3>
+              <p className="tier-card-desc">Envío <strong>gratis a sucursal Andreani</strong>. Envío a domicilio con cargo.</p>
+              <a href="#catalogo" className="tier-card-cta">Ver productos →</a>
+            </div>
+            <div className="tier-card is-highlight-mid">
+              <div className="tier-card-threshold">Pagás desde $200.000</div>
+              <h3 className="tier-card-title">Mayorista</h3>
+              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre tu pedido. Envío con cargo.</p>
+              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
+            </div>
+            <div className="tier-card is-highlight">
+              <div className="tier-card-badge">Más popular</div>
+              <div className="tier-card-threshold">Pagás desde $250.000</div>
+              <h3 className="tier-card-title">Mayorista</h3>
+              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre tu pedido, más <strong>envío gratis</strong> incluido.</p>
+              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
+            </div>
+            <div className="tier-card is-highlight-top">
+              <div className="tier-card-badge">Mejor precio</div>
+              <div className="tier-card-threshold">Pagás desde $500.000</div>
+              <h3 className="tier-card-title">Distribuidor</h3>
+              <p className="tier-card-desc"><strong>45% de descuento</strong> sobre tu pedido, más <strong>envío gratis</strong> incluido.</p>
+              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <div className="container">
         <nav className="cat-strip">
           {window.SS_CATEGORIES.map((c, i) => (
@@ -558,45 +599,6 @@ function HomePage({ store, onQuickAdd }) {
         </div>
       </section>
 
-      {/* Pricing tiers */}
-      <section className="section tiers-section" id="beneficios">
-        <div className="container">
-          <div className="section-header">
-            <div>
-              <span className="eyebrow">Comprá más, pagá menos</span>
-              <h2>Beneficios por volumen</h2>
-            </div>
-            <a href="#catalogo" className="section-link">Ir al catálogo →</a>
-          </div>
-          <div className="tiers-grid">
-            <div className="tier-card">
-              <div className="tier-card-threshold">Desde $150.000</div>
-              <h3 className="tier-card-title">Minorista</h3>
-              <p className="tier-card-desc">Envío <strong>gratis a sucursal Andreani</strong>. Envío a domicilio con cargo.</p>
-              <a href="#catalogo" className="tier-card-cta">Ver productos →</a>
-            </div>
-            <div className="tier-card">
-              <div className="tier-card-threshold">Pagás desde $200.000</div>
-              <h3 className="tier-card-title">Mayorista</h3>
-              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre tu pedido. Envío con cargo.</p>
-              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
-            </div>
-            <div className="tier-card is-highlight">
-              <div className="tier-card-badge">Más popular</div>
-              <div className="tier-card-threshold">Pagás desde $250.000</div>
-              <h3 className="tier-card-title">Mayorista</h3>
-              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre tu pedido, más <strong>envío gratis</strong> incluido.</p>
-              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
-            </div>
-            <div className="tier-card">
-              <div className="tier-card-threshold">Pagás desde $500.000</div>
-              <h3 className="tier-card-title">Distribuidor</h3>
-              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre tu pedido, más <strong>envío gratis</strong> incluido.</p>
-              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
-            </div>
-          </div>
-        </div>
-      </section>
 
       {/* How to buy */}
       <section className="section" id="como-comprar">
@@ -970,7 +972,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                 </div>
               ) : (
                 <div className="tier-reached">
-                  🏆 Precio Distribuidor activo — 30% de descuento + envío gratis
+                  🏆 Precio Distribuidor activo — 45% de descuento + envío gratis
                 </div>
               )}
 

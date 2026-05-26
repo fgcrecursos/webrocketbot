@@ -1375,12 +1375,25 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   border-color: rgba(255,255,255,0.30);
   transform: translateY(-3px);
 }
+.tier-card.is-highlight-mid {
+  background: rgba(239, 121, 17, 0.12);
+  border-color: rgba(239, 121, 17, 0.35);
+  box-shadow: 0 6px 20px rgba(239, 121, 17, 0.15);
+}
+.tier-card.is-highlight-mid:hover { border-color: rgba(239, 121, 17, 0.60); }
 .tier-card.is-highlight {
   background: var(--primary);
   border-color: var(--primary);
   box-shadow: 0 12px 40px rgba(239, 121, 17, 0.35);
 }
 .tier-card.is-highlight:hover { border-color: var(--primary-light); }
+.tier-card.is-highlight-top {
+  background: linear-gradient(135deg, #c45c00 0%, var(--primary) 60%, #ffaa44 100%);
+  border-color: #ffaa44;
+  box-shadow: 0 20px 60px rgba(239, 121, 17, 0.55), 0 0 0 2px rgba(255,170,68,0.30);
+  transform: translateY(-4px) scale(1.02);
+}
+.tier-card.is-highlight-top:hover { border-color: #ffc170; box-shadow: 0 24px 70px rgba(239, 121, 17, 0.65), 0 0 0 2px rgba(255,170,68,0.50); }
 .tier-card-badge {
   position: absolute;
   top: -12px;
