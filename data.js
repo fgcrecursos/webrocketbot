@@ -729,8 +729,8 @@ window.SS_DEFAULT_BANNERS = [
 
 // ============== CONFIGURACIÓN POR DEFECTO ==============
 window.SS_DEFAULT_CONFIG = {
-  whatsapp: "5492615031430", // formato internacional sin +
-  whatsappDisplay: "+54 261 503-1430",
+  whatsapp: "5492615509004", // formato internacional sin +
+  whatsappDisplay: "+54 9 2615 50-9004",
   address: "Marcos Sastre 985, Godoy Cruz – Mendoza, Argentina",
   instagram: "somos.setas",
   website: "somossetas.com.ar",
