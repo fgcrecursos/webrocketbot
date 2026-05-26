@@ -1359,8 +1359,8 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .tiers-section .section-link { color: var(--primary-light); }
 .tiers-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 20px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
 }
 .tier-card {
   background: rgba(255,255,255,0.05);
@@ -1437,7 +1437,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .tier-card.is-highlight .tier-card-cta { color: white; border-color: rgba(255,255,255,0.60); }
 .tier-card-cta:hover { color: white; border-color: white; }
 @media (max-width: 720px) {
-  .tiers-grid { grid-template-columns: 1fr; gap: 14px; }
+  .tiers-grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .tier-card { padding: 28px 22px 24px; }
 }
 

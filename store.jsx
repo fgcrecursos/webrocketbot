@@ -29,26 +29,34 @@ function parseVideoUrl(raw) {
 }
 
 // ---------- Pricing tiers ----------
-// Los umbrales de Mayorista y Distribuidor se calculan sobre el TOTAL a pagar (no el subtotal).
-// Para pagar $200k con \u221230%: necesit\u00e1s $200k / 0.70 \u2248 $285.715 en productos.
-// Para pagar $400k con \u221245%: necesit\u00e1s $400k / 0.55 \u2248 $727.273 en productos.
-const T_MAYORISTA    = Math.ceil(200000 / 0.70); // 285715
-const T_DISTRIBUIDOR = Math.ceil(400000 / 0.55); // 727273
+// Los umbrales se calculan sobre el TOTAL a pagar (despu\u00e9s del descuento).
+// Minorista:      total >= $150k \u2192 env\u00edo gratis a sucursal (domicilio con cargo), sin descuento
+// Mayorista base: total >= $200k \u2192 \u221230%, env\u00edo con cargo  \u2192 subtotal >= $200k/0.70 \u2248 $285.715
+// Mayorista:      total >= $250k \u2192 \u221230%, env\u00edo gratis     \u2192 subtotal >= $250k/0.70 \u2248 $357.143
+// Distribuidor:   total >= $500k \u2192 \u221230%, env\u00edo gratis     \u2192 subtotal >= $500k/0.70 \u2248 $714.286
+const T_MINORISTA       = 150000;
+const T_MAYORISTA_BASE  = Math.ceil(200000 / 0.70); // 285715
+const T_MAYORISTA       = Math.ceil(250000 / 0.70); // 357143
+const T_DISTRIBUIDOR    = Math.ceil(500000 / 0.70); // 714286
 
 function getPricingTier(subtotal) {
   if (subtotal >= T_DISTRIBUIDOR) {
-    return { id: "distribuidor", name: "Distribuidor", discount: 0.45, freeShipping: true, next: null };
+    return { id: "distribuidor", name: "Distribuidor", discount: 0.30, freeShipping: true, freeToBranch: true, next: null };
   }
   if (subtotal >= T_MAYORISTA) {
-    return { id: "mayorista", name: "Mayorista", discount: 0.30, freeShipping: true,
-      next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \u221245% \ud83c\udfc6" } };
+    return { id: "mayorista", name: "Mayorista", discount: 0.30, freeShipping: true, freeToBranch: true,
+      next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \ud83c\udfc6" } };
   }
-  if (subtotal >= 150000) {
-    return { id: "envio-gratis", name: "Env\u00edo gratis", discount: 0, freeShipping: true,
-      next: { name: "Mayorista", threshold: T_MAYORISTA, label: "precio Mayorista \u221230% \ud83c\udf89" } };
+  if (subtotal >= T_MAYORISTA_BASE) {
+    return { id: "mayorista-base", name: "Mayorista", discount: 0.30, freeShipping: false, freeToBranch: false,
+      next: { name: "Mayorista + env\u00edo gratis", threshold: T_MAYORISTA, label: "Mayorista + env\u00edo gratis \ud83c\udf89" } };
   }
-  return { id: null, name: null, discount: 0, freeShipping: false,
-    next: { name: "Env\u00edo gratis", threshold: 150000, label: "env\u00edo gratis \ud83d\ude9a" } };
+  if (subtotal >= T_MINORISTA) {
+    return { id: "minorista", name: "Minorista", discount: 0, freeShipping: false, freeToBranch: true,
+      next: { name: "Mayorista", threshold: T_MAYORISTA_BASE, label: "precio Mayorista \u221230% \ud83c\udf89" } };
+  }
+  return { id: null, name: null, discount: 0, freeShipping: false, freeToBranch: false,
+    next: { name: "Env\u00edo gratis a sucursal", threshold: T_MINORISTA, label: "env\u00edo gratis a sucursal \ud83d\ude9a" } };
 }
 
 // ---------- Inline SVG icons (minimal line set) ----------
@@ -322,7 +330,7 @@ function SearchModal({ open, store, onClose }) {
   }, [onClose]);
 
   const q = query.trim().toLowerCase();
-  const results = q.length < 2 ? [] : store.products.filter((p) => {
+  const results = q.length < 2 ? [] : store.products.filter((p) => p.visible !== false).filter((p) => {
     const cat = window.SS_CATEGORIES.find((c) => c.id === p.category);
     return (
       p.name.toLowerCase().includes(q) ||
@@ -471,8 +479,8 @@ function ProductCard({ product, onQuickAdd }) {
 // HOMEPAGE
 // =====================================================================
 function HomePage({ store, onQuickAdd }) {
-  const featured = store.products.filter((p) => p.featured).slice(0, 4);
-  const hongos = store.products.filter((p) => p.category === "hongos").slice(0, 8);
+  const featured = store.products.filter((p) => p.featured && p.visible !== false).slice(0, 4);
+  const hongos = store.products.filter((p) => p.category === "hongos" && p.visible !== false).slice(0, 8);
 
   return (
     <main>
@@ -562,22 +570,28 @@ function HomePage({ store, onQuickAdd }) {
           </div>
           <div className="tiers-grid">
             <div className="tier-card">
-              <div className="tier-card-threshold">Desde $150.000 en productos</div>
-              <h3 className="tier-card-title">Envío Gratis</h3>
-              <p className="tier-card-desc">A partir de este monto el envío corre por nuestra cuenta a cualquier punto del país.</p>
+              <div className="tier-card-threshold">Desde $150.000</div>
+              <h3 className="tier-card-title">Minorista</h3>
+              <p className="tier-card-desc">Envío <strong>gratis a sucursal Andreani</strong>. Envío a domicilio con cargo.</p>
               <a href="#catalogo" className="tier-card-cta">Ver productos →</a>
+            </div>
+            <div className="tier-card">
+              <div className="tier-card-threshold">Pagás desde $200.000</div>
+              <h3 className="tier-card-title">Mayorista</h3>
+              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre tu pedido. Envío con cargo.</p>
+              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
             </div>
             <div className="tier-card is-highlight">
               <div className="tier-card-badge">Más popular</div>
-              <div className="tier-card-threshold">Pagás desde $200.000</div>
-              <h3 className="tier-card-title">Precio Mayorista</h3>
-              <p className="tier-card-desc"><strong>30% de descuento</strong> cuando tu pedido supera los $200.000, más envío gratis incluido.</p>
+              <div className="tier-card-threshold">Pagás desde $250.000</div>
+              <h3 className="tier-card-title">Mayorista</h3>
+              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre tu pedido, más <strong>envío gratis</strong> incluido.</p>
               <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
             </div>
             <div className="tier-card">
-              <div className="tier-card-threshold">Pagás desde $400.000</div>
-              <h3 className="tier-card-title">Precio Distribuidor</h3>
-              <p className="tier-card-desc"><strong>45% de descuento</strong> cuando tu pedido supera los $400.000, más envío gratis incluido.</p>
+              <div className="tier-card-threshold">Pagás desde $500.000</div>
+              <h3 className="tier-card-title">Distribuidor</h3>
+              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre tu pedido, más <strong>envío gratis</strong> incluido.</p>
               <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
             </div>
           </div>
@@ -626,8 +640,11 @@ function CatalogPage({ store, onQuickAdd, slug: catSlug }) {
   useEffect(() => { setFilter(catSlug || "all"); }, [catSlug]);
 
   const products = useMemo(() => {
-    if (filter === "all") return store.products;
-    return store.products.filter((p) => p.category === filter);
+    return store.products.filter((p) => {
+      if (p.visible === false) return false;
+      if (filter !== "all" && p.category !== filter) return false;
+      return true;
+    });
   }, [filter, store.products]);
 
   return (
@@ -953,7 +970,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                 </div>
               ) : (
                 <div className="tier-reached">
-                  🏆 Precio Distribuidor activo — 45% de descuento
+                  🏆 Precio Distribuidor activo — 30% de descuento + envío gratis
                 </div>
               )}
 
@@ -995,9 +1012,15 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                   <span className="mono">− {fmtPrice(couponDiscAmt)}</span>
                 </div>
               )}
-              <div className="cart-row" style={{fontSize: 13, color: (tier.freeShipping || couponFreeShipping) ? "#2a9d5c" : "var(--ink-3)", fontWeight: (tier.freeShipping || couponFreeShipping) ? 600 : 400}}>
+              <div className="cart-row" style={{fontSize: 13, color: (tier.freeShipping || couponFreeShipping) ? "#2a9d5c" : tier.freeToBranch ? "#2a9d5c" : "var(--ink-3)", fontWeight: (tier.freeShipping || couponFreeShipping || tier.freeToBranch) ? 600 : 400}}>
                 <span>Envío</span>
-                <span>{(tier.freeShipping || couponFreeShipping) ? "✓ Gratis" : "Envío Low Cost"}</span>
+                <span>
+                  {(tier.freeShipping || couponFreeShipping)
+                    ? "✓ Gratis"
+                    : tier.freeToBranch
+                      ? "✓ Gratis a sucursal / domicilio con cargo"
+                      : "Envío Low Cost"}
+                </span>
               </div>
               <div className="andreani-note">
                 <img src="assets/andreani.png" alt="Andreani" className="andreani-logo"/>
@@ -1047,6 +1070,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const couponDiscAmt  = cartSummary?.couponDiscAmt  || 0;
   const couponFreeShip = cartSummary?.couponFreeShipping || false;
   const freeShipping   = tier.freeShipping || couponFreeShip;
+  const freeToBranch   = tier.freeToBranch;
   const total          = cartSummary?.total ?? (afterTier - couponDiscAmt);
 
   const contactLabel = { whatsapp: "WhatsApp", telefono: "Teléfono", email: "Email", instagram: "Instagram" }[contactType];
@@ -1068,7 +1092,14 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     ].filter((l) => l !== null);
     if (tierDiscAmt > 0) lines.push(`*Descuento ${tier.name} (${Math.round(tier.discount * 100)}%):* − ${fmtPrice(tierDiscAmt)}`);
     if (couponDiscAmt > 0) lines.push(`*Cupón ${appliedCode?.code}:* − ${fmtPrice(couponDiscAmt)}`);
-    lines.push(`*Envío:* ${freeShipping ? "Gratis ✓" : "Envío Low Cost (Andreani)"}`);
+    const shippingLabel = freeShipping
+      ? "Gratis ✓"
+      : freeToBranch && entregaTipo === "sucursal"
+        ? "Gratis a sucursal ✓"
+        : freeToBranch && entregaTipo === "domicilio"
+          ? "A domicilio con cargo (Andreani)"
+          : "Envío Low Cost (Andreani)";
+    lines.push(`*Envío:* ${shippingLabel}`);
     lines.push(`*TOTAL:* ${fmtPrice(total)}`);
     if (notes.trim()) lines.push("", `*Notas:* ${notes}`);
     lines.push("", "_Pedido generado desde la web somossetas.com.ar_");

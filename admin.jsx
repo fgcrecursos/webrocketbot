@@ -217,6 +217,10 @@ function AdminProducts({ store }) {
     store.setProducts(store.products.map((p) => p.id === id ? { ...p, featured: !p.featured } : p));
   };
 
+  const handleToggleVisible = (id) => {
+    store.setProducts(store.products.map((p) => p.id === id ? { ...p, visible: p.visible === false ? true : false } : p));
+  };
+
   return (
     <div>
       <div className="admin-head">
@@ -253,6 +257,7 @@ function AdminProducts({ store }) {
               <th>Categoría</th>
               <th>Presentaciones</th>
               <th>Precio desde</th>
+              <th>Visible</th>
               <th>Destacado</th>
               <th></th>
             </tr>
@@ -275,6 +280,9 @@ function AdminProducts({ store }) {
                   <td><span className="tag">{cat}</span></td>
                   <td><span className="mono" style={{fontSize: 12}}>{p.presentations.length}</span></td>
                   <td className="mono">{fmtPrice(min)}</td>
+                  <td>
+                    <div className={"switch" + (p.visible !== false ? " is-on" : "")} onClick={() => handleToggleVisible(p.id)} title={p.visible !== false ? "Visible en tienda" : "Oculto en tienda"}></div>
+                  </td>
                   <td>
                     <div className={"switch" + (p.featured ? " is-on" : "")} onClick={() => handleToggleFeatured(p.id)}></div>
                   </td>
@@ -322,7 +330,7 @@ function ProductEditor({ store, productId, onClose }) {
       tagline: "", description: "",
       benefits: ["", "", "", ""],
       presentations: [{ id: "gotas", label: "Extracto en gotas — 60 ml", price: 0 }],
-      image: "", gallery: [], video: "", featured: false,
+      image: "", gallery: [], video: "", featured: false, visible: true,
     };
   });
 
@@ -474,6 +482,10 @@ function ProductEditor({ store, productId, onClose }) {
             </div>
           </div>
 
+          <div className="field" style={{display: "flex", alignItems: "center", gap: 12}}>
+            <div className={"switch" + (form.visible !== false ? " is-on" : "")} onClick={() => update("visible", form.visible === false ? true : false)}></div>
+            <label style={{margin: 0}}>Visible en la tienda</label>
+          </div>
           <div className="field" style={{display: "flex", alignItems: "center", gap: 12}}>
             <div className={"switch" + (form.featured ? " is-on" : "")} onClick={() => update("featured", !form.featured)}></div>
             <label style={{margin: 0}}>Marcar como destacado en la home</label>
