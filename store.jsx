@@ -499,7 +499,7 @@ function HomePage({ store, onQuickAdd }) {
           <div className="tiers-grid">
             <div className="tier-card">
               <div className="tier-card-threshold">Desde $150.000</div>
-              <h3 className="tier-card-title">Minorista</h3>
+              {/* <h3 className="tier-card-title">Minorista</h3> */}
               <p className="tier-card-desc">Envío <strong>gratis a sucursal Andreani</strong>. Envío a domicilio con cargo.</p>
               <a href="#catalogo" className="tier-card-cta">Ver productos →</a>
             </div>
