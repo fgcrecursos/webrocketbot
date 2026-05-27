@@ -685,6 +685,51 @@ window.SS_PRODUCTS = [
     presentations: [{ id: "100g", label: "Envase 100 g", price: 13900 }],
     image: "",
   },
+  {
+    id: "caps-espirulina",
+    name: "Espirulina",
+    category: "suplementos",
+    tagline: "Superalimento verde concentrado.",
+    description: "Cápsulas × 500 mg. Alga verde-azul con un perfil nutricional excepcional: proteínas completas, vitaminas del grupo B, hierro y antioxidantes.",
+    benefits: [
+      "Alta concentración de proteínas, vitaminas y minerales esenciales",
+      "Potente antioxidante y antiinflamatorio",
+      "Refuerza el sistema inmune",
+      "Mejora el rendimiento físico y reduce la fatiga",
+    ],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 13500 }],
+    image: "",
+  },
+  {
+    id: "caps-maca",
+    name: "Maca",
+    category: "suplementos",
+    tagline: "Energía y equilibrio hormonal.",
+    description: "Cápsulas × 500 mg. Raíz andina adaptógena reconocida por su influencia positiva sobre la energía, la hormonal y la vitalidad.",
+    benefits: [
+      "Equilibra los niveles hormonales naturalmente",
+      "Aumenta la energía y reduce la fatiga crónica",
+      "Mejora la libido y la fertilidad",
+      "Adaptógeno natural para el manejo del estrés",
+    ],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 14000 }],
+    image: "",
+  },
+  {
+    id: "caps-zeolita",
+    name: "Zeolita",
+    category: "suplementos",
+    tagline: "Detox celular profundo.",
+    description: "Cápsulas × 500 mg. Mineral volcánico con alta capacidad de adsorción de toxinas, metales pesados y compuestos nocivos.",
+    benefits: [
+      "Adsorbente de toxinas y metales pesados",
+      "Apoya la salud intestinal y el equilibrio del pH",
+      "Refuerza el sistema inmune",
+      "Contribuye a la desintoxicación celular profunda",
+    ],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 15000 }],
+    image: "",
+  },
 ];
 
 // ============== BANNERS PROMOCIONALES POR DEFECTO ==============

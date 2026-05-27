@@ -221,6 +221,24 @@ function AdminProducts({ store }) {
     store.setProducts(store.products.map((p) => p.id === id ? { ...p, visible: p.visible === false ? true : false } : p));
   };
 
+  const handleDuplicate = (id) => {
+    const original = store.products.find((p) => p.id === id);
+    if (!original) return;
+    const newId = id + "-copia-" + Date.now().toString(36);
+    const copy = {
+      ...original,
+      id: newId,
+      name: original.name + " (copia)",
+      featured: false,
+      visible: false,
+    };
+    const idx = store.products.findIndex((p) => p.id === id);
+    const updated = [...store.products];
+    updated.splice(idx + 1, 0, copy);
+    store.setProducts(updated);
+    setEditingId(newId); // abre el editor para renombrar de inmediato
+  };
+
   return (
     <div>
       <div className="admin-head">
@@ -289,6 +307,7 @@ function AdminProducts({ store }) {
                   <td>
                     <div className="tbl-actions">
                       <button onClick={() => setEditingId(p.id)}>Editar</button>
+                      <button onClick={() => handleDuplicate(p.id)} title="Duplicar producto">Duplicar</button>
                       <button className="danger" onClick={() => handleDelete(p.id)}>Eliminar</button>
                     </div>
                   </td>
