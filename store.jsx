@@ -500,21 +500,33 @@ function HomePage({ store, onQuickAdd }) {
             <div className="tier-card is-highlight-mid">
               <div className="tier-card-threshold">Pagás desde $200.000</div>
               <h3 className="tier-card-title">Mayorista</h3>
-              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre tu pedido. Envío con cargo.</p>
+              <ul className="tier-card-perks">
+                <li>✔ <strong>30% de descuento</strong> en todo el pedido</li>
+                <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>
+                <li>→ A domicilio: solo $ 3.000 adicionales</li>
+              </ul>
               <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
             </div>
             <div className="tier-card is-highlight">
               <div className="tier-card-badge">Más popular</div>
               <div className="tier-card-threshold">Pagás desde $250.000</div>
               <h3 className="tier-card-title">Mayorista</h3>
-              <p className="tier-card-desc"><strong>30% de descuento</strong> sobre tu pedido, más <strong>envío gratis</strong> incluido.</p>
+              <ul className="tier-card-perks">
+                <li>✔ <strong>30% de descuento</strong> en todo el pedido</li>
+                <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>
+                <li>✔ <strong>Envío gratis</strong> a domicilio también</li>
+              </ul>
               <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
             </div>
             <div className="tier-card is-highlight-top">
               <div className="tier-card-badge">Mejor precio</div>
               <div className="tier-card-threshold">Pagás desde $500.000</div>
               <h3 className="tier-card-title">Distribuidor</h3>
-              <p className="tier-card-desc"><strong>45% de descuento</strong> sobre tu pedido, más <strong>envío gratis</strong> incluido.</p>
+              <ul className="tier-card-perks">
+                <li>✔ <strong>45% de descuento</strong> en todo el pedido</li>
+                <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>
+                <li>✔ <strong>Envío gratis</strong> a domicilio también</li>
+              </ul>
               <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
             </div>
           </div>

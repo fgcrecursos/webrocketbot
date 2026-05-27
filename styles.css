@@ -1491,6 +1491,19 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 }
 .tier-card.is-highlight .tier-card-desc { color: rgba(255,255,255,0.90); }
 .tier-card-desc strong { color: white; }
+.tier-card-perks {
+  list-style: none;
+  padding: 0; margin: 0 0 24px;
+  display: flex; flex-direction: column; gap: 7px;
+}
+.tier-card-perks li {
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(255,255,255,0.78);
+}
+.tier-card-perks li strong { color: white; }
+.tier-card.is-highlight .tier-card-perks li { color: rgba(255,255,255,0.92); }
+.tier-card.is-highlight-top .tier-card-perks li { color: rgba(255,255,255,0.92); }
 .tier-card-cta {
   display: inline-block;
   font-size: 11px;
