@@ -2,11 +2,11 @@
 // Datos extraídos del catálogo oficial. Las imágenes quedan vacías por defecto.
 
 window.SS_CATEGORIES = [
-  { id: "hongos",      name: "Hongos Adaptógenos",     slug: "hongos" },
-  { id: "sinergicos",  name: "Sinérgicos",              slug: "sinergicos" },
-  { id: "aceites",     name: "Aceites Esenciales",     slug: "aceites" },
-  { id: "capsulas",    name: "Suplementos en Cápsulas", slug: "capsulas" },
-  { id: "polvos",      name: "Suplementos en Polvo",    slug: "polvos" },
+  { id: "hongos",      name: "Hongos adaptógenos",  slug: "hongos" },
+  { id: "sinergicos",  name: "Sinérgicos",           slug: "sinergicos" },
+  { id: "aceites",     name: "Aceites comestibles",  slug: "aceites" },
+  { id: "suplementos", name: "Suplementos",          slug: "suplementos" },
+  { id: "raices",      name: "Raíces / Plantas",     slug: "raices" },
 ];
 
 // Presentaciones estándar para hongos
@@ -97,7 +97,7 @@ window.SS_PRODUCTS = [
     id: "ashwagandha",
     name: "Ashwagandha",
     scientific: "Withania somnifera",
-    category: "hongos",
+    category: "raices",
     tagline: "Energía sostenida, estrés bajo control.",
     description:
       "Raíz adaptógena ayurvédica por excelencia. Regula el cortisol, mejora el sueño profundo y aporta energía sostenida sin estimulantes.",
@@ -172,7 +172,7 @@ window.SS_PRODUCTS = [
     id: "rhodiola-rosea",
     name: "Rhodiola Rosea",
     scientific: "Rhodiola rosea",
-    category: "hongos",
+    category: "raices",
     tagline: "Resistencia mental y física.",
     description:
       "Raíz adaptógena de altura. Mejora la concentración bajo estrés, la recuperación deportiva y la sensación de vitalidad.",
@@ -189,7 +189,7 @@ window.SS_PRODUCTS = [
     id: "schisandra",
     name: "Schisandra",
     scientific: "Schisandra chinensis",
-    category: "hongos",
+    category: "raices",
     tagline: "La baya de los cinco sabores.",
     description:
       "Adaptógeno clásico de la medicina tradicional china. Sostiene el hígado, regula el eje hormonal y aporta vitalidad equilibrada.",
@@ -382,7 +382,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-ajo-vitc",
     name: "Ajo + Vitamina C",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Antibiótico natural + escudo antioxidante.",
     description: "Cápsulas x 500 mg. Combinación clásica para defensas, salud cardiovascular y procesos antiparasitarios.",
     benefits: [
@@ -397,7 +397,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-curcuma",
     name: "Cúrcuma + Pimienta Negra",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Biodisponibilidad +2000%.",
     description: "Cápsulas x 500 mg. Antiinflamatorio integral con absorción potenciada.",
     benefits: [
@@ -412,7 +412,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-colageno-plus",
     name: "Colágeno Plus",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Articulaciones, piel, pelo y uñas.",
     description: "Cápsulas x 500 mg. Fórmula reforzada para soporte articular y belleza.",
     benefits: [
@@ -427,7 +427,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-colageno-hidrolizado",
     name: "Colágeno Hidrolizado",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Máxima absorción para piel y articulaciones.",
     description: "Cápsulas x 500 mg. Péptidos de absorción rápida.",
     benefits: [
@@ -442,7 +442,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-vitc",
     name: "Vitamina C",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Defensas y antioxidante clásico.",
     description: "Cápsulas x 500 mg.",
     benefits: [
@@ -456,7 +456,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-hibiscus",
     name: "Hibiscus",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Presión arterial y antioxidante.",
     description: "Cápsulas x 500 mg.",
     benefits: [
@@ -470,7 +470,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-cardo-mariano",
     name: "Cardo Mariano",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Detox hepático natural.",
     description: "Cápsulas x 500 mg.",
     benefits: [
@@ -484,7 +484,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-cartilago-tiburon",
     name: "Cartílago de Tiburón",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Soporte articular profundo.",
     description: "Cápsulas x 500 mg.",
     benefits: [
@@ -498,7 +498,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-triple-mag",
     name: "Triple Magnesio",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Tres formas, máxima biodisponibilidad.",
     description: "Cápsulas x 500 mg.",
     benefits: [
@@ -514,7 +514,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-mag-potasio",
     name: "Magnesio + Potasio",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Electrolitos en su justa medida.",
     description: "Cápsulas x 500 mg.",
     benefits: [
@@ -528,7 +528,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-citrato-potasio",
     name: "Citrato de Potasio",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Cardiovascular y muscular.",
     description: "Cápsulas x 500 mg.",
     benefits: [
@@ -543,7 +543,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-citrato-mag",
     name: "Citrato de Magnesio",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Suave para el sistema digestivo.",
     description: "Cápsulas x 500 mg.",
     benefits: [
@@ -557,7 +557,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-glicinato-mag",
     name: "Glicinato de Magnesio",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "La forma más suave.",
     description: "Cápsulas x 500 mg.",
     benefits: [
@@ -571,7 +571,7 @@ window.SS_PRODUCTS = [
   {
     id: "caps-malato-mag",
     name: "Malato de Magnesio",
-    category: "capsulas",
+    category: "suplementos",
     tagline: "Energía celular y rendimiento.",
     description: "Cápsulas x 500 mg.",
     benefits: [
@@ -587,7 +587,7 @@ window.SS_PRODUCTS = [
   {
     id: "polvo-vitc",
     name: "Vitamina C — Polvo",
-    category: "polvos",
+    category: "suplementos",
     tagline: "Dosis flexible, alta absorción.",
     description: "Polvo soluble, 500 mg por dosis.",
     benefits: [
@@ -601,7 +601,7 @@ window.SS_PRODUCTS = [
   {
     id: "polvo-malato-mag",
     name: "Malato de Magnesio — Polvo",
-    category: "polvos",
+    category: "suplementos",
     tagline: "Energía celular en polvo.",
     description: "Polvo soluble, 500 mg por dosis.",
     benefits: [
@@ -615,7 +615,7 @@ window.SS_PRODUCTS = [
   {
     id: "polvo-citrato-potasio",
     name: "Citrato de Potasio — Polvo",
-    category: "polvos",
+    category: "suplementos",
     tagline: "Electrolito esencial.",
     description: "Polvo soluble, 500 mg por dosis.",
     benefits: [
@@ -630,7 +630,7 @@ window.SS_PRODUCTS = [
   {
     id: "polvo-citrato-mag",
     name: "Citrato de Magnesio — Polvo",
-    category: "polvos",
+    category: "suplementos",
     tagline: "Tránsito y descanso.",
     description: "Polvo soluble, 500 mg por dosis.",
     benefits: [
@@ -644,7 +644,7 @@ window.SS_PRODUCTS = [
   {
     id: "polvo-glicinato-mag",
     name: "Glicinato de Magnesio — Polvo",
-    category: "polvos",
+    category: "suplementos",
     tagline: "Suavidad y descanso profundo.",
     description: "Polvo soluble, 500 mg por dosis.",
     benefits: [
@@ -658,7 +658,7 @@ window.SS_PRODUCTS = [
   {
     id: "polvo-citrato-mag-potasio",
     name: "Citrato de Magnesio + Potasio — Polvo",
-    category: "polvos",
+    category: "suplementos",
     tagline: "Dos minerales esenciales en uno.",
     description: "Polvo soluble, 500 mg por dosis.",
     benefits: [
@@ -673,7 +673,7 @@ window.SS_PRODUCTS = [
   {
     id: "polvo-triple-mag",
     name: "Triple Magnesio — Polvo",
-    category: "polvos",
+    category: "suplementos",
     tagline: "Tres formas de magnesio en una.",
     description: "Polvo soluble, 500 mg por dosis.",
     benefits: [

@@ -99,7 +99,8 @@ function App() {
         aria-label="Contactar por WhatsApp"
         className={"wa-fab" + (cartOpen || waOpen || searchOpen ? " is-hidden" : "")}
       >
-        <img src="assets/whatsapp-logo.png" alt="WhatsApp" style={{width:28,height:28,display:"block"}}/>
+        <img src="assets/whatsapp-logo.png" alt="WhatsApp" className="wa-fab-icon"/>
+        <span className="wa-fab-label">Chateá con un Representante</span>
       </a>
       <div className={"toast" + (toast ? " is-visible" : "")}>
         <span className="dot-ok"></span>

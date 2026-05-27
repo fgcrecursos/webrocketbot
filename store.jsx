@@ -638,8 +638,10 @@ function CatalogPage({ store, onQuickAdd, slug: catSlug }) {
   const products = useMemo(() => {
     return store.products.filter((p) => {
       if (p.visible === false) return false;
-      if (filter !== "all" && p.category !== filter) return false;
-      return true;
+      if (filter === "all") return true;
+      // Compatibilidad con IDs antiguos almacenados en Supabase
+      if (filter === "suplementos") return ["suplementos", "capsulas", "polvos"].includes(p.category);
+      return p.category === filter;
     });
   }, [filter, store.products]);
 
@@ -652,7 +654,7 @@ function CatalogPage({ store, onQuickAdd, slug: catSlug }) {
           <p>
             {currentCat
               ? "Explorá los beneficios, presentaciones y modo de consumo de cada producto."
-              : "Hongos adaptógenos, sinérgicos, aceites esenciales y suplementos en cápsulas y polvo."}
+              : "Hongos adaptógenos, sinérgicos, aceites comestibles, suplementos y raíces/plantas."}
           </p>
         </div>
       </div>
@@ -865,8 +867,9 @@ function ProductDetailPage({ store, productId }) {
 // =====================================================================
 // CART DRAWER
 // =====================================================================
-const SHIPPING_BRANCH = 4500;
-const SHIPPING_HOME   = 7500;
+const SHIPPING_BRANCH       = 4500;
+const SHIPPING_HOME         = 7500;
+const SHIPPING_HOME_UPGRADE = 3000; // diferencia domicilio − sucursal (para tiers con sucursal gratis)
 
 function CartDrawer({ open, store, onClose, onCheckout }) {
   const [codeInput, setCodeInput] = useState("");
@@ -907,10 +910,12 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   const isFreeShipping = tier.freeShipping || couponFreeShipping;
 
   // Costo de envío según tipo de entrega y tier
+  // freeToBranch: sucursal siempre gratis; domicilio paga solo la diferencia ($3.000)
+  // freeShipping: ambas opciones gratis
   let shippingCost = 0;
   if (!isFreeShipping) {
-    if (tier.freeToBranch && deliveryType === "sucursal") {
-      shippingCost = 0; // envío gratis a sucursal por volumen
+    if (tier.freeToBranch) {
+      shippingCost = deliveryType === "domicilio" ? SHIPPING_HOME_UPGRADE : 0;
     } else if (deliveryType === "sucursal") {
       shippingCost = SHIPPING_BRANCH;
     } else {
@@ -1037,7 +1042,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                   >
                     <span className="shipping-opt-title">Sucursal Andreani</span>
                     <span className="shipping-opt-price">
-                      {(isFreeShipping || (tier.freeToBranch)) ? "✓ Gratis" : fmtPrice(SHIPPING_BRANCH)}
+                      {(isFreeShipping || tier.freeToBranch) ? "✓ Gratis" : fmtPrice(SHIPPING_BRANCH)}
                     </span>
                   </button>
                   <button
@@ -1046,7 +1051,11 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                   >
                     <span className="shipping-opt-title">A domicilio</span>
                     <span className="shipping-opt-price">
-                      {isFreeShipping ? "✓ Gratis" : fmtPrice(SHIPPING_HOME)}
+                      {isFreeShipping
+                        ? "✓ Gratis"
+                        : tier.freeToBranch
+                          ? `+ ${fmtPrice(SHIPPING_HOME_UPGRADE)} (dif.)`
+                          : fmtPrice(SHIPPING_HOME)}
                     </span>
                   </button>
                 </div>
