@@ -181,8 +181,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   /* Carrito: ocultar texto, mostrar solo ícono+número */
   .cart-label { display: none; }
   .cart-pill  { padding: 8px 12px; gap: 4px; }
-  /* Catálogo PDF: ocultar pill del header, mostrar link en el drawer */
-  .btn-catalog-dl { display: none; }
+  /* Catálogo PDF: mostrar link en el drawer del nav */
   .nav-catalog-btn { display: inline-flex; }
 }
 
@@ -276,6 +275,8 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   transition: border-color .15s, color .15s, background .15s;
 }
 .btn-catalog-dl:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+/* Ocultar en mobile — esta regla va DESPUÉS de la definición base para no ser sobreescrita */
+@media (max-width: 880px) { .btn-catalog-dl { display: none; } }
 
 /* Versión mobile — dentro del nav drawer (oculto en desktop) */
 .nav-catalog-btn {
