@@ -1032,7 +1032,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .cart-overlay.is-open { opacity: 1; pointer-events: auto; }
 .cart-drawer {
   position: fixed; top: 0; right: 0; bottom: 0;
-  width: min(440px, 92vw);
+  width: min(560px, 96vw);
   background: var(--bg);
   z-index: 101;
   transform: translateX(100%);
@@ -1117,6 +1117,61 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 }
 .btn-checkout:hover { background: #1eb955; }
 .btn-checkout svg { width: 20px; height: 20px; }
+
+/* --- Shipping toggle in cart --- */
+.shipping-toggle-block {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  background: var(--bg-2);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+}
+.shipping-toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 10px;
+}
+.shipping-opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.shipping-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: calc(var(--radius) - 2px);
+  border: 1.5px solid var(--line-2);
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+  text-align: left;
+}
+.shipping-opt:hover { border-color: var(--primary); }
+.shipping-opt.is-active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.shipping-opt-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-1);
+}
+.shipping-opt-price {
+  font-size: 12px;
+  font-family: var(--mono);
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.shipping-opt.is-active .shipping-opt-price { color: var(--primary); }
 
 /* --- Coupon code field in cart --- */
 .coupon-row { margin-bottom: 12px; }
@@ -1359,7 +1414,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .tiers-section .section-link { color: var(--primary-light); }
 .tiers-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
 }
 .tier-card {
