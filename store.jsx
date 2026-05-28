@@ -182,12 +182,26 @@ function useStore() {
     });
   }, []);
 
-  // addOrder: inserta UN pedido nuevo en ss_orders (no puede perderse con otros updates)
+  // addOrder: inserta UN pedido nuevo — guarda en localStorage como backup Y en ss_orders
   const addOrder = useCallback((order) => {
-    setOrdersState((prev) => [order, ...prev]);
+    // 1. Estado local inmediato
+    setOrdersState((prev) => {
+      const next = [order, ...prev];
+      // 2. Backup en localStorage (nunca se pierde aunque Supabase falle)
+      try { localStorage.setItem("ss_orders_backup", JSON.stringify(next)); } catch {}
+      return next;
+    });
+    // 3. Persistir en tabla dedicada ss_orders
     window.sb.from("ss_orders")
       .insert({ id: order.id, ts: order.ts, status: order.status || "nuevo", data: order })
-      .then(({ error }) => { if (error) console.error("❌ Error guardando pedido:", error.message); else console.log("✅ Pedido guardado:", order.id); });
+      .then(({ error }) => {
+        if (error) {
+          console.error("❌ Error guardando pedido en Supabase:", error.message);
+          console.warn("⚠️ Pedido guardado solo en localStorage como backup. Crear tabla ss_orders en Supabase.");
+        } else {
+          console.log("✅ Pedido guardado en Supabase:", order.id);
+        }
+      });
   }, []);
 
   // updateOrderStatus: actualiza el estado de un pedido específico
