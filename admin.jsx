@@ -751,10 +751,10 @@ function AdminOrders({ store }) {
   const filtered = store.orders.filter((o) => filter === "todos" || o.status === filter);
 
   const updateStatus = (id, status) => {
-    store.setOrders(store.orders.map((o) => o.id === id ? { ...o, status } : o));
+    store.updateOrderStatus(id, status);
   };
   const removeOrder = (id) => {
-    if (confirm("¿Eliminar este pedido?")) store.setOrders(store.orders.filter((o) => o.id !== id));
+    if (confirm("¿Eliminar este pedido?")) store.deleteOrder(id);
   };
 
   return (
@@ -769,7 +769,7 @@ function AdminOrders({ store }) {
       <div className="panel">
         <div className="panel-head">
           <div className="chip-row">
-            {["todos", "pendiente", "confirmado", "enviado", "entregado"].map((s) => (
+            {["todos", "nuevo", "confirmado", "enviado", "entregado"].map((s) => (
               <button key={s} className={"chip" + (filter === s ? " is-active" : "")} onClick={() => setFilter(s)}>{s}</button>
             ))}
           </div>
@@ -793,7 +793,7 @@ function AdminOrders({ store }) {
                   <td className="mono">{fmtPrice(o.total)}</td>
                   <td>
                     <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{padding: "4px 8px", fontSize: 11, border: "1px solid var(--line-2)", borderRadius: 4}}>
-                      <option value="pendiente">pendiente</option>
+                      <option value="nuevo">nuevo</option>
                       <option value="confirmado">confirmado</option>
                       <option value="enviado">enviado</option>
                       <option value="entregado">entregado</option>

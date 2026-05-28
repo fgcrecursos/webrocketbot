@@ -127,8 +127,10 @@ function useStore() {
 
   // Carga inicial desde Supabase + auto-seed si la DB está vacía
   useEffect(() => {
-    window.sb.from("ss_store").select("*").eq("id", 1).maybeSingle()
-      .then(({ data }) => {
+    Promise.all([
+      window.sb.from("ss_store").select("*").eq("id", 1).maybeSingle(),
+      window.sb.from("ss_orders").select("*").order("ts", { ascending: false }),
+    ]).then(([{ data }, { data: ordersRows, error: ordErr }]) => {
         if (data) {
           const prods  = data.products?.length ? data.products : window.SS_PRODUCTS;
           const bans   = data.banners?.length  ? data.banners  : window.SS_DEFAULT_BANNERS;
@@ -138,9 +140,7 @@ function useStore() {
           setProductsState(prods);
           setBannersState(bans);
           setConfigState(cfg);
-          if (data.orders?.length) setOrdersState(data.orders);
           if (data.discount_codes?.length) setDiscountCodesState(data.discount_codes);
-          // Primera carga: guardar defaults en Supabase
           if (!data.products?.length) {
             window.sb.from("ss_store").update({
               products: window.SS_PRODUCTS,
@@ -148,6 +148,10 @@ function useStore() {
               config:   window.SS_DEFAULT_CONFIG,
             }).eq("id", 1).then();
           }
+        }
+        // Pedidos: tabla dedicada ss_orders (cada pedido es una fila)
+        if (!ordErr && ordersRows?.length) {
+          setOrdersState(ordersRows.map((r) => ({ ...r.data, status: r.status, id: r.id, ts: r.ts })));
         }
       })
       .finally(() => setDbLoading(false));
@@ -178,12 +182,26 @@ function useStore() {
     });
   }, []);
 
-  const setOrders = useCallback((updater) => {
-    setOrdersState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      window.sb.from("ss_store").update({ orders: next }).eq("id", 1).then();
-      return next;
-    });
+  // addOrder: inserta UN pedido nuevo en ss_orders (no puede perderse con otros updates)
+  const addOrder = useCallback((order) => {
+    setOrdersState((prev) => [order, ...prev]);
+    window.sb.from("ss_orders")
+      .insert({ id: order.id, ts: order.ts, status: order.status || "nuevo", data: order })
+      .then(({ error }) => { if (error) console.error("❌ Error guardando pedido:", error.message); else console.log("✅ Pedido guardado:", order.id); });
+  }, []);
+
+  // updateOrderStatus: actualiza el estado de un pedido específico
+  const updateOrderStatus = useCallback((id, status) => {
+    setOrdersState((prev) => prev.map((o) => o.id === id ? { ...o, status } : o));
+    window.sb.from("ss_orders").update({ status }).eq("id", id)
+      .then(({ error }) => { if (error) console.error("❌ Error actualizando pedido:", error.message); });
+  }, []);
+
+  // deleteOrder: elimina un pedido específico
+  const deleteOrder = useCallback((id) => {
+    setOrdersState((prev) => prev.filter((o) => o.id !== id));
+    window.sb.from("ss_orders").delete().eq("id", id)
+      .then(({ error }) => { if (error) console.error("❌ Error eliminando pedido:", error.message); });
   }, []);
 
   const setDiscountCodes = useCallback((updater) => {
@@ -234,7 +252,7 @@ function useStore() {
     banners, setBanners,
     config, setConfig,
     cart, setCart, addToCart, updateQty, removeItem, clearCart,
-    orders, setOrders,
+    orders, addOrder, updateOrderStatus, deleteOrder,
     discountCodes, setDiscountCodes,
     auth,
     dbLoading,
@@ -1155,7 +1173,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
 
   const send = () => {
     const url = `https://wa.me/${store.config.whatsapp}?text=${encodeURIComponent(message)}`;
-    store.setOrders((prev) => [{
+    store.addOrder({
       id: "ORD-" + Date.now().toString(36).toUpperCase(),
       ts: Date.now(),
       name, city, postalCode,
@@ -1164,9 +1182,10 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       items: store.cart,
       subtotal, tierDiscAmt, tierName: tier.name,
       couponCode: appliedCode?.code || null, couponDiscAmt,
+      shippingCost,
       total,
-      status: "pendiente",
-    }, ...prev]);
+      status: "nuevo",
+    });
     // Incrementar contador de usos del cupón
     if (appliedCode) {
       store.setDiscountCodes((prev) =>
