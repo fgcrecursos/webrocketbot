@@ -1553,9 +1553,9 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 }
 .tier-card.is-highlight-mid .tier-card-sub { color: rgba(255,255,255,0.75); }
 .tier-card.is-highlight-mid {
-  padding: 24px 22px 22px;
+  padding: 18px 20px 18px;
+  font-size: 14px;
 }
-.tier-card.is-highlight-mid .tier-card-title { font-size: 20px; }
 .tier-card-andreani {
   display: flex;
   align-items: center;
