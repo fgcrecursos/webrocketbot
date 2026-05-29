@@ -1163,7 +1163,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 }
 .shipping-opts {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
 }
 .shipping-opt {
@@ -1787,7 +1787,8 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   .cart-item-info h4 { font-size: 13px; }
   .cart-item-price { font-size: 13px; }
   .cart-total-row { padding: 14px 0 10px; font-size: 14px; }
-  .shipping-opt { padding: 10px 10px; }
+  .shipping-opts { grid-template-columns: 1fr; gap: 6px; }
+  .shipping-opt { padding: 10px 12px; flex-direction: row; justify-content: space-between; align-items: center; }
   .shipping-opt-title { font-size: 12px; }
   .shipping-opt-price { font-size: 11px; }
   .btn-checkout { padding: 16px 14px; font-size: 13px; gap: 8px; }
