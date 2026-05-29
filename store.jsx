@@ -29,31 +29,25 @@ function parseVideoUrl(raw) {
 }
 
 // ---------- Pricing tiers ----------
-// Los umbrales se calculan sobre el TOTAL a pagar (despu\u00e9s del descuento).
-// Minorista:      total >= $150k \u2192 env\u00edo gratis a sucursal (domicilio con cargo), sin descuento
-// Mayorista base: total >= $200k \u2192 \u221230%, env\u00edo con cargo  \u2192 subtotal >= $200k/0.70 \u2248 $285.715
-// Mayorista:      total >= $250k \u2192 \u221230%, env\u00edo gratis     \u2192 subtotal >= $250k/0.70 \u2248 $357.143
-// Distribuidor:   total >= $500k \u2192 \u221230%, env\u00edo gratis     \u2192 subtotal >= $500k/0.70 \u2248 $714.286
-const T_MINORISTA       = 150000;
-const T_MAYORISTA_BASE  = Math.ceil(200000 / 0.70); // 285715 \u2192 paga $200k con \u221230%
-const T_MAYORISTA       = Math.ceil(250000 / 0.70); // 357143 \u2192 paga $250k con \u221230% + env\u00edo gratis
-const T_DISTRIBUIDOR    = Math.ceil(500000 / 0.55); // 909091 \u2192 paga $500k con \u221245% + env\u00edo gratis
+// Los umbrales son sobre el SUBTOTAL del carrito (antes de descuento).
+// $150k \u2192 env\u00edo gratis a sucursal, sin descuento
+// $250k \u2192 \u221230%, env\u00edo gratis a sucursal (domicilio paga diferencia)
+// $500k \u2192 \u221245%, env\u00edo gratis a sucursal Y domicilio
+const T_MINORISTA    = 150000;
+const T_MAYORISTA    = 250000;
+const T_DISTRIBUIDOR = 500000;
 
 function getPricingTier(subtotal) {
   if (subtotal >= T_DISTRIBUIDOR) {
     return { id: "distribuidor", name: "Distribuidor", discount: 0.45, freeShipping: true, freeToBranch: true, next: null };
   }
   if (subtotal >= T_MAYORISTA) {
-    return { id: "mayorista", name: "Mayorista", discount: 0.30, freeShipping: true, freeToBranch: true,
-      next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \u221245% \ud83c\udfc6" } };
-  }
-  if (subtotal >= T_MAYORISTA_BASE) {
-    return { id: "mayorista-base", name: "Mayorista", discount: 0.30, freeShipping: false, freeToBranch: false,
-      next: { name: "Mayorista + env\u00edo gratis", threshold: T_MAYORISTA, label: "Mayorista + env\u00edo gratis \ud83c\udf89" } };
+    return { id: "mayorista", name: "Mayorista", discount: 0.30, freeShipping: false, freeToBranch: true,
+      next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \u221245% + env\u00edo gratis \ud83c\udfc6" } };
   }
   if (subtotal >= T_MINORISTA) {
-    return { id: "envio-gratis-sucursal", name: null, discount: 0, freeShipping: false, freeToBranch: true,
-      next: { name: "Mayorista", threshold: T_MAYORISTA_BASE, label: "precio Mayorista \u221230% \ud83c\udf89" } };
+    return { id: "minorista", name: null, discount: 0, freeShipping: false, freeToBranch: true,
+      next: { name: "Mayorista", threshold: T_MAYORISTA, label: "precio Mayorista \u221230% \ud83c\udf89" } };
   }
   return { id: null, name: null, discount: 0, freeShipping: false, freeToBranch: false,
     next: { name: "Env\u00edo gratis a sucursal", threshold: T_MINORISTA, label: "env\u00edo gratis a sucursal \ud83d\ude9a" } };
@@ -492,7 +486,8 @@ function ProductCard({ product, onQuickAdd }) {
     <a href={`#producto/${product.id}`} className="card">
       <div className={"card-img" + (product.image ? "" : " empty")} data-label="Producto">
         {product.image && <img src={product.image} alt={product.name}/>}
-        {product.featured && <span className="card-badge">Destacado</span>}
+        {product.promoted && <span className="card-badge is-promo">Promo</span>}
+        {!product.promoted && product.featured && <span className="card-badge">Destacado</span>}
         <div className="card-quick">
           <button onClick={(e) => { e.preventDefault(); onQuickAdd(product); }}>
             + Agregar
@@ -530,35 +525,42 @@ function HomePage({ store, onQuickAdd }) {
           </div>
           <div className="tiers-grid">
             <div className="tier-card is-highlight-mid">
-              <div className="tier-card-threshold">Pagás desde $200.000</div>
+              <h3 className="tier-card-title">Envío Gratis</h3>
+              <p className="tier-card-sub">En compras de $150.000 o más</p>
+              <div className="tier-card-andreani">
+                <img src="assets/andreani.png" alt="Andreani" className="tier-andreani-logo"/>
+                <span>Rápido despacho</span>
+              </div>
+              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
+            </div>
+            <div className="tier-card is-highlight">
+              <div className="tier-card-badge">Más popular</div>
               <h3 className="tier-card-title">Mayorista</h3>
+              <p className="tier-card-sub">En compras de $250.000 o más</p>
               <ul className="tier-card-perks">
                 <li>✔ <strong>30% de descuento</strong> en todo el pedido</li>
                 <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>
                 <li>→ A domicilio: solo $ 3.000 adicionales</li>
               </ul>
-              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
-            </div>
-            <div className="tier-card is-highlight">
-              <div className="tier-card-badge">Más popular</div>
-              <div className="tier-card-threshold">Pagás desde $250.000</div>
-              <h3 className="tier-card-title">Mayorista</h3>
-              <ul className="tier-card-perks">
-                <li>✔ <strong>30% de descuento</strong> en todo el pedido</li>
-                <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>
-                <li>✔ <strong>Envío gratis</strong> a domicilio también</li>
-              </ul>
+              <div className="tier-card-andreani">
+                <img src="assets/andreani.png" alt="Andreani" className="tier-andreani-logo"/>
+                <span>Rápido despacho</span>
+              </div>
               <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
             </div>
             <div className="tier-card is-highlight-top">
               <div className="tier-card-badge">Mejor precio</div>
-              <div className="tier-card-threshold">Pagás desde $500.000</div>
               <h3 className="tier-card-title">Distribuidor</h3>
+              <p className="tier-card-sub">En compras de $500.000 o más</p>
               <ul className="tier-card-perks">
                 <li>✔ <strong>45% de descuento</strong> en todo el pedido</li>
                 <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>
                 <li>✔ <strong>Envío gratis</strong> a domicilio también</li>
               </ul>
+              <div className="tier-card-andreani">
+                <img src="assets/andreani.png" alt="Andreani" className="tier-andreani-logo"/>
+                <span>Rápido despacho</span>
+              </div>
               <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
             </div>
           </div>
@@ -631,8 +633,8 @@ function HomePage({ store, onQuickAdd }) {
           <div className="facts">
             <div className="fact"><h4>Ratio 10:1</h4><p>Extracciones concentradas: 10 g de materia para 1 g de extracto.</p></div>
             <div className="fact"><h4>Cavitación</h4><p>Tecnología por ultrasonido: más moléculas bioactivas disponibles.</p></div>
-            <div className="fact"><h4>Sin químicos</h4><p>Solución hidroalcohólica de origen agrícola. Sin solventes agresivos.</p></div>
-            <div className="fact"><h4>Argentina</h4><p>Producido en Godoy Cruz, Mendoza. Envíos a todo el país.</p></div>
+            <div className="fact"><h4>Sin Azúcar</h4><p>Formulaciones sin azúcares añadidos. Aptos para una alimentación consciente y saludable.</p></div>
+            <div className="fact"><h4>Mendoza</h4><p>Producido en Godoy Cruz, Mendoza. Envíos a todo el país.</p></div>
           </div>
         </div>
       </section>
@@ -904,6 +906,25 @@ function ProductDetailPage({ store, productId }) {
           </div>
         </div>
       </div>
+
+      {/* Productos similares */}
+      {(() => {
+        const similar = store.products.filter((p) => p.visible !== false && p.id !== product.id && p.category === product.category).slice(0, 5);
+        if (!similar.length) return null;
+        return (
+          <div className="container" style={{paddingTop: 0, paddingBottom: 48}}>
+            <div className="section-header" style={{marginBottom: 20}}>
+              <div>
+                <span className="eyebrow">Del mismo tipo</span>
+                <h3 style={{margin: 0}}>Productos similares</h3>
+              </div>
+            </div>
+            <div className="grid grid-4">
+              {similar.map((p) => <ProductCard key={p.id} product={p}/>)}
+            </div>
+          </div>
+        );
+      })()}
     </main>
   );
 }
@@ -919,7 +940,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   const [codeInput, setCodeInput] = useState("");
   const [appliedCode, setAppliedCode] = useState(null);
   const [codeError, setCodeError] = useState("");
-  const [deliveryType, setDeliveryType] = useState("sucursal"); // "sucursal" | "domicilio"
+  const [deliveryType, setDeliveryType] = useState("sucursal"); // "sucursal" | "domicilio" | "local"
 
   const applyCode = () => {
     setCodeError("");
@@ -954,10 +975,13 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   const isFreeShipping = tier.freeShipping || couponFreeShipping;
 
   // Costo de envío según tipo de entrega y tier
+  // local: siempre gratis (retiro en local)
   // freeToBranch: sucursal siempre gratis; domicilio paga solo la diferencia ($3.000)
-  // freeShipping: ambas opciones gratis
+  // freeShipping: sucursal Y domicilio gratis
   let shippingCost = 0;
-  if (!isFreeShipping) {
+  if (deliveryType === "local") {
+    shippingCost = 0;
+  } else if (!isFreeShipping) {
     if (tier.freeToBranch) {
       shippingCost = deliveryType === "domicilio" ? SHIPPING_HOME_UPGRADE : 0;
     } else if (deliveryType === "sucursal") {
@@ -1102,6 +1126,13 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                           : fmtPrice(SHIPPING_HOME)}
                     </span>
                   </button>
+                  <button
+                    className={"shipping-opt" + (deliveryType === "local" ? " is-active" : "")}
+                    onClick={() => setDeliveryType("local")}
+                  >
+                    <span className="shipping-opt-title">Retiro en local</span>
+                    <span className="shipping-opt-price">✓ Gratis</span>
+                  </button>
                 </div>
               </div>
               <div className="cart-row total">
@@ -1125,6 +1156,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
 // =====================================================================
 function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
   const [city, setCity] = useState("");
   const [postalCode, setPostalCode] = useState("");
   const [contactType, setContactType] = useState("whatsapp");
@@ -1152,9 +1184,10 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       "*🍄 Pedido — SOMOS SETAS*",
       "",
       `*Cliente:* ${name || "—"}`,
+      `*Email:* ${email || "—"}`,
       `*Localidad:* ${city || "—"}`,
       postalCode ? `*Código postal:* ${postalCode}` : null,
-      `*Entrega:* ${deliveryType === "domicilio" ? "A domicilio" : "Retiro en sucursal Andreani más cercana"}`,
+      `*Entrega:* ${deliveryType === "local" ? "Retiro en local" : deliveryType === "domicilio" ? "A domicilio" : "Retiro en sucursal Andreani más cercana"}`,
       `*Contacto (${contactLabel}):* ${contact || "—"}`,
       "",
       "*Productos:*",
@@ -1174,7 +1207,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     if (notes.trim()) lines.push("", `*Notas:* ${notes}`);
     lines.push("", "_Pedido generado desde la web somossetas.com.ar_");
     return lines.join("\n");
-  }, [name, city, postalCode, deliveryType, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total]);
+  }, [name, email, city, postalCode, deliveryType, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total]);
 
   if (!open) return null;
 
@@ -1185,12 +1218,15 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     instagram: "Ej. @usuario",
   }[contactType];
 
+  const canSend = name.trim() && email.trim() && city.trim() && contact.trim();
+
   const send = () => {
+    if (!canSend) return;
     const url = `https://wa.me/${store.config.whatsapp}?text=${encodeURIComponent(message)}`;
     store.addOrder({
       id: "ORD-" + Date.now().toString(36).toUpperCase(),
       ts: Date.now(),
-      name, city, postalCode,
+      name, email, city, postalCode,
       entregaTipo: deliveryType,
       contact: `${contactLabel}: ${contact}`, notes,
       items: store.cart,
@@ -1222,29 +1258,35 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
           <p>Completá tus datos y revisamos el pedido. Al confirmar, se abrirá WhatsApp con el mensaje listo para enviarnos.</p>
           <div className="field-row">
             <div className="field">
-              <label>Tu nombre</label>
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej. María González"/>
+              <label>Nombre completo <span style={{color:"var(--primary)"}}>*</span></label>
+              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej. María González" required/>
             </div>
             <div className="field">
-              <label>Localidad</label>
-              <input type="text" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Ej. Godoy Cruz, Mendoza"/>
+              <label>Email <span style={{color:"var(--primary)"}}>*</span></label>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Ej. nombre@email.com" required/>
             </div>
           </div>
           <div className="field-row">
             <div className="field">
+              <label>Localidad <span style={{color:"var(--primary)"}}>*</span></label>
+              <input type="text" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Ej. Godoy Cruz, Mendoza" required/>
+            </div>
+            <div className="field">
               <label>Código postal</label>
               <input type="text" value={postalCode} onChange={(e) => setPostalCode(e.target.value)} placeholder="Ej. 5500"/>
             </div>
+          </div>
+          <div className="field-row">
             <div className="field">
               <label>Tipo de envío</label>
               <div style={{padding: "8px 12px", background: "var(--bg-2)", borderRadius: "var(--radius)", fontSize: 13, color: "var(--ink-2)", fontWeight: 500}}>
-                {deliveryType === "domicilio" ? "🏠 A domicilio" : "📦 Retiro en sucursal Andreani"}
+                {deliveryType === "local" ? "🏪 Retiro en local" : deliveryType === "domicilio" ? "🏠 A domicilio" : "📦 Retiro en sucursal Andreani"}
                 {shippingCost > 0 ? ` — ${fmtPrice(shippingCost)}` : " — Gratis ✓"}
               </div>
             </div>
           </div>
           <div className="field">
-            <label>Medio de contacto</label>
+            <label>Medio de contacto <span style={{color:"var(--primary)"}}>*</span></label>
             <div style={{display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap"}}>
               {["whatsapp","telefono","email","instagram"].map((t) => (
                 <button key={t} onClick={() => setContactType(t)}
@@ -1271,7 +1313,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
         </div>
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cancelar</button>
-          <button className="btn-primary" style={{background: "#25D366"}} onClick={send}>
+          <button className="btn-primary" style={{background: canSend ? "#25D366" : "var(--line)", cursor: canSend ? "pointer" : "not-allowed"}} onClick={send} disabled={!canSend} title={!canSend ? "Completá los campos obligatorios (*)" : ""}>
             <img src="assets/whatsapp-logo.png" alt="" style={{width:16,height:16,display:"block"}}/> Enviar por WhatsApp
           </button>
         </div>
@@ -1322,6 +1364,10 @@ function Footer({ store }) {
               <li><Icon.insta width="14" height="14" style={{display: "inline", marginRight: 8, verticalAlign: "middle"}}/>@{config.instagram}</li>
             </ul>
           </div>
+        </div>
+        <div className="footer-andreani">
+          <img src="assets/andreani.png" alt="Andreani" className="footer-andreani-logo"/>
+          <span>Envío garantizado</span>
         </div>
         <div className="footer-bottom">
           <span>© 2026 Somos Setas — Mendoza, Argentina</span>

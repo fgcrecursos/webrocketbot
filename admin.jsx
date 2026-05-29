@@ -509,6 +509,10 @@ function ProductEditor({ store, productId, onClose }) {
             <div className={"switch" + (form.featured ? " is-on" : "")} onClick={() => update("featured", !form.featured)}></div>
             <label style={{margin: 0}}>Marcar como destacado en la home</label>
           </div>
+          <div className="field" style={{display: "flex", alignItems: "center", gap: 12}}>
+            <div className={"switch" + (form.promoted ? " is-on" : "")} onClick={() => update("promoted", !form.promoted)}></div>
+            <label style={{margin: 0}}>🏷 Marcar en promoción (muestra badge "Promo" en la card)</label>
+          </div>
         </div>
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cancelar</button>

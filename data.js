@@ -11,13 +11,9 @@ window.SS_CATEGORIES = [
 
 // Presentaciones estándar para hongos
 const PRES_HONGO = [
-  { id: "gotas",   label: "Extracto en gotas — 60 ml",        price: 18500 },
-  { id: "polvo",   label: "Polvo micronizado — 30 gr",         price: 14900 },
-  { id: "caps",    label: "Cápsulas — 60u × 500 mg",           price: 19800 },
-];
-const PRES_HONGO_DESH = [
-  ...PRES_HONGO,
-  { id: "desh",    label: "Setas enteras deshidratadas — Doy pack", price: 16500 },
+  { id: "gotas",   label: "Extracto en gotas — 60 ml",        price: 20720 },
+  { id: "polvo",   label: "Polvo micronizado — 30 gr",         price: 25060 },
+  { id: "caps",    label: "Cápsulas — 60u × 500 mg",           price: 26740 },
 ];
 
 window.SS_PRODUCTS = [
@@ -36,7 +32,10 @@ window.SS_PRODUCTS = [
       "Regeneración y protección neuronal",
       "Refuerzo del sistema inmune",
     ],
-    presentations: PRES_HONGO_DESH,
+    presentations: [
+      ...PRES_HONGO,
+      { id: "desh", label: "Setas enteras deshidratadas — Doy pack", price: 13440 },
+    ],
     image: "",
     featured: true,
   },
@@ -54,7 +53,10 @@ window.SS_PRODUCTS = [
       "Aumento de energía y resistencia",
       "Refuerzo del sistema inmune",
     ],
-    presentations: PRES_HONGO_DESH,
+    presentations: [
+      ...PRES_HONGO,
+      { id: "desh", label: "Setas enteras deshidratadas — Doy pack", price: 26460 },
+    ],
     image: "",
     featured: true,
   },
@@ -72,7 +74,10 @@ window.SS_PRODUCTS = [
       "Mejora el metabolismo y regulación hormonal",
       "Aumento del sistema inmune, potencial apoyo en oncología",
     ],
-    presentations: PRES_HONGO_DESH,
+    presentations: [
+      ...PRES_HONGO,
+      { id: "desh", label: "Setas enteras deshidratadas — Doy pack", price: 18060 },
+    ],
     image: "",
   },
   {
@@ -147,7 +152,7 @@ window.SS_PRODUCTS = [
     ],
     presentations: [
       ...PRES_HONGO,
-      { id: "desh", label: "Setas enteras y laminadas deshidratadas — Doy pack", price: 16500 },
+      { id: "desh", label: "Setas enteras y laminadas deshidratadas — Doy pack", price: 9100 },
     ],
     image: "",
   },
@@ -289,7 +294,7 @@ window.SS_PRODUCTS = [
       "Apoyo en la digestión, reduce hinchazón y gases",
       "Ayuda a aliviar mareos y náuseas",
     ],
-    presentations: [{ id: "10ml", label: "Frasco gotero — 10 ml", price: 8900 }],
+    presentations: [{ id: "10ml", label: "Frasco gotero — 10 ml", price: 12320 }],
     image: "",
   },
   {
@@ -391,7 +396,7 @@ window.SS_PRODUCTS = [
       "Favorece la salud cardiovascular y reduce el colesterol",
       "Apoyo en procesos antiparasitarios",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 11500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 9240 }],
     image: "",
   },
   {
@@ -406,7 +411,7 @@ window.SS_PRODUCTS = [
       "Apoya la salud articular y muscular",
       "Mejora la elasticidad y firmeza de la piel",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 10780 }],
     image: "",
   },
   {
@@ -421,7 +426,7 @@ window.SS_PRODUCTS = [
       "Estimula la producción natural de colágeno",
       "Reduce el dolor articular y mejora la flexibilidad",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 13900 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 26740 }],
     image: "",
   },
   {
@@ -436,7 +441,7 @@ window.SS_PRODUCTS = [
       "Favorece la recuperación muscular y la movilidad",
       "Estimula la producción natural de colágeno",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 13500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12740 }],
     image: "",
   },
   {
@@ -450,7 +455,7 @@ window.SS_PRODUCTS = [
       "Favorece la síntesis de colágeno y la cicatrización",
       "Poderoso antioxidante que protege las células del estrés oxidativo",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 9500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 11480 }],
     image: "",
   },
   {
@@ -464,7 +469,7 @@ window.SS_PRODUCTS = [
       "Rico en antocianinas con efecto antioxidante y antiinflamatorio",
       "Favorece la salud digestiva y actúa como diurético natural",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 10500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12880 }],
     image: "",
   },
   {
@@ -478,7 +483,7 @@ window.SS_PRODUCTS = [
       "Potente antioxidante celular",
       "Favorece la digestión y la vesícula biliar",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12460 }],
     image: "",
   },
   {
@@ -492,7 +497,7 @@ window.SS_PRODUCTS = [
       "Favorece la regeneración del cartílago",
       "Contribuye a la salud ósea y la movilidad",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 15500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 14560 }],
     image: "",
   },
   {
@@ -507,7 +512,7 @@ window.SS_PRODUCTS = [
       "Equilibra electrolitos e hidratación celular",
       "Mejora salud cardiovascular y la digestión",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 13500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 15680 }],
     image: "",
     featured: true,
   },
@@ -522,7 +527,7 @@ window.SS_PRODUCTS = [
       "Mejora el sueño y el sistema nervioso",
       "Mejora salud cardiovascular y la digestión",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12900 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 13720 }],
     image: "",
   },
   {
@@ -537,7 +542,7 @@ window.SS_PRODUCTS = [
       "Equilibra el pH del organismo",
       "Apoya la función muscular y renal",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 11900 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12600 }],
     image: "",
   },
   {
@@ -551,7 +556,7 @@ window.SS_PRODUCTS = [
       "Mejora el tránsito intestinal",
       "Reduce el estrés y mejora el sueño",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 11900 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 13160 }],
     image: "",
   },
   {
@@ -565,7 +570,7 @@ window.SS_PRODUCTS = [
       "Reduce el estrés y mejora el sueño profundo",
       "Apoya la salud muscular sin efecto laxante",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 15680 }],
     image: "",
   },
   {
@@ -579,7 +584,7 @@ window.SS_PRODUCTS = [
       "Reduce la fatiga crónica y el dolor muscular",
       "Apoya la función cognitiva y el rendimiento físico",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 17360 }],
     image: "",
   },
 
@@ -609,7 +614,7 @@ window.SS_PRODUCTS = [
       "Reduce fatiga crónica y el dolor muscular",
       "Apoya la función cognitiva y el rendimiento físico",
     ],
-    presentations: [{ id: "100g", label: "Envase 100 g", price: 12500 }],
+    presentations: [{ id: "100g", label: "Envase 100 g", price: 19180 }],
     image: "",
   },
   {
@@ -624,7 +629,7 @@ window.SS_PRODUCTS = [
       "Equilibra el pH del organismo",
       "Apoya la función muscular y renal",
     ],
-    presentations: [{ id: "100g", label: "Envase 100 g", price: 11900 }],
+    presentations: [{ id: "100g", label: "Envase 100 g", price: 11200 }],
     image: "",
   },
   {
@@ -638,7 +643,7 @@ window.SS_PRODUCTS = [
       "Mejora el tránsito intestinal",
       "Reduce el estrés y mejora el sueño",
     ],
-    presentations: [{ id: "100g", label: "Envase 100 g", price: 11900 }],
+    presentations: [{ id: "100g", label: "Envase 100 g", price: 11480 }],
     image: "",
   },
   {
@@ -652,7 +657,7 @@ window.SS_PRODUCTS = [
       "Reduce el estrés y mejora el sueño profundo",
       "Apoya la salud muscular sin efecto laxante",
     ],
-    presentations: [{ id: "100g", label: "Envase 100 g", price: 12500 }],
+    presentations: [{ id: "100g", label: "Envase 100 g", price: 21700 }],
     image: "",
   },
   {
@@ -667,7 +672,7 @@ window.SS_PRODUCTS = [
       "Favorece la salud cardiovascular",
       "Regula la presión arterial naturalmente",
     ],
-    presentations: [{ id: "100g", label: "Envase 100 g", price: 13500 }],
+    presentations: [{ id: "100g", label: "Envase 100 g", price: 12600 }],
     image: "",
   },
   {
@@ -682,7 +687,7 @@ window.SS_PRODUCTS = [
       "Reduce calambres y fatiga muscular",
       "Mejora el sueño y el sistema nervioso",
     ],
-    presentations: [{ id: "100g", label: "Envase 100 g", price: 13900 }],
+    presentations: [{ id: "100g", label: "Envase 100 g", price: 23800 }],
     image: "",
   },
   {
@@ -697,7 +702,7 @@ window.SS_PRODUCTS = [
       "Refuerza el sistema inmune",
       "Mejora el rendimiento físico y reduce la fatiga",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 13500 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12740 }],
     image: "",
   },
   {
@@ -712,7 +717,7 @@ window.SS_PRODUCTS = [
       "Mejora la libido y la fertilidad",
       "Adaptógeno natural para el manejo del estrés",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 14000 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 12040 }],
     image: "",
   },
   {
@@ -727,7 +732,7 @@ window.SS_PRODUCTS = [
       "Refuerza el sistema inmune",
       "Contribuye a la desintoxicación celular profunda",
     ],
-    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 15000 }],
+    presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 13020 }],
     image: "",
   },
 ];
@@ -768,6 +773,18 @@ window.SS_DEFAULT_BANNERS = [
     bg: "#F5F0E6",
     fg: "#2D3B2C",
     accent: "#6B4423",
+    active: true,
+  },
+  {
+    id: "b4",
+    eyebrow: "Beneficios por volumen",
+    title: "Más compra, mejor precio",
+    subtitle: "✦ Envío gratis a partir de $150.000  ✦ Mayoristas: desde $250.000 · 30% off + envío gratis  ✦ Distribuidor: desde $500.000 · 45% off + envío gratis",
+    ctaLabel: "Ver beneficios",
+    ctaHref: "#beneficios",
+    bg: "#2D3B2C",
+    fg: "#F5F0E6",
+    accent: "#D9CCB3",
     active: true,
   },
 ];
