@@ -29,13 +29,12 @@ function parseVideoUrl(raw) {
 }
 
 // ---------- Pricing tiers ----------
-// Los umbrales son sobre el SUBTOTAL del carrito (antes de descuento).
-// $150k \u2192 env\u00edo gratis a sucursal, sin descuento
-// $250k \u2192 \u221230%, env\u00edo gratis a sucursal (domicilio paga diferencia)
-// $500k \u2192 \u221245%, env\u00edo gratis a sucursal Y domicilio
+// T_MINORISTA: subtotal >= $150k \u2192 env\u00edo gratis a sucursal, sin descuento
+// T_MAYORISTA: total pagado >= $250k con \u221230% \u2192 subtotal >= $250k / 0.70 \u2248 $357.143
+// T_DISTRIBUIDOR: total pagado >= $500k con \u221245% \u2192 subtotal >= $500k / 0.55 \u2248 $909.091
 const T_MINORISTA    = 150000;
-const T_MAYORISTA    = 250000;
-const T_DISTRIBUIDOR = 500000;
+const T_MAYORISTA    = Math.ceil(250000 / 0.70); // 357143 \u2192 paga $250k con \u221230%
+const T_DISTRIBUIDOR = Math.ceil(500000 / 0.55); // 909091 \u2192 paga $500k con \u221245%
 
 function getPricingTier(subtotal) {
   if (subtotal >= T_DISTRIBUIDOR) {
