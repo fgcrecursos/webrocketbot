@@ -1545,15 +1545,17 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .tier-card.is-highlight .tier-card-cta { color: white; border-color: rgba(255,255,255,0.60); }
 .tier-card-cta:hover { color: white; border-color: white; }
 .tier-card-sub {
-  font-size: 28px;
-  font-family: var(--display);
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-  color: rgba(255,255,255,0.90);
+  font-size: 12px;
+  color: rgba(255,255,255,0.70);
   margin: -6px 0 18px;
+  font-family: var(--mono);
+  letter-spacing: 0.04em;
 }
-.tier-card.is-highlight-mid .tier-card-sub { color: white; }
+.tier-card.is-highlight-mid .tier-card-sub { color: rgba(255,255,255,0.75); }
+.tier-card.is-highlight-mid {
+  padding: 24px 22px 22px;
+}
+.tier-card.is-highlight-mid .tier-card-title { font-size: 20px; }
 .tier-card-andreani {
   display: flex;
   align-items: center;
@@ -1584,7 +1586,6 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   .tier-card.is-highlight-top { transform: none; }
   .tier-card.is-highlight-top:hover { transform: translateY(-2px); }
   .tier-card-title { font-size: 26px; }
-  .tier-card-sub { font-size: 26px; }
   .tier-card-perks { gap: 6px; }
 }
 
