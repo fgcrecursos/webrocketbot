@@ -540,7 +540,6 @@ function HomePage({ store, onQuickAdd }) {
               <ul className="tier-card-perks">
                 <li>✔ <strong>30% de descuento</strong> en todo el pedido</li>
                 <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>
-                <li>→ A domicilio: solo $ 3.000 adicionales</li>
               </ul>
               <div className="tier-card-andreani">
                 <img src="assets/andreani.png" alt="Andreani" className="tier-andreani-logo"/>
