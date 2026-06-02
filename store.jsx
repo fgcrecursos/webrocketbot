@@ -211,6 +211,18 @@ function useStore() {
       .then(({ error }) => { if (error) console.error("❌ Error eliminando pedido:", error.message); });
   }, []);
 
+  // updateOrderRemito: guarda los datos del remito dentro del pedido
+  const updateOrderRemito = useCallback((id, remitoData) => {
+    setOrdersState((prev) => prev.map((o) => o.id === id ? { ...o, remito: remitoData } : o));
+    window.sb.from("ss_orders").select("data").eq("id", id).single()
+      .then(({ data: row }) => {
+        const newData = { ...(row?.data || {}), remito: remitoData };
+        window.sb.from("ss_orders").update({ data: newData }).eq("id", id)
+          .then(({ error }) => { if (error) console.error("❌ Error guardando remito:", error.message);
+                                 else console.log("✅ Remito guardado:", id); });
+      });
+  }, []);
+
   const setDiscountCodes = useCallback((updater) => {
     setDiscountCodesState((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
@@ -259,7 +271,7 @@ function useStore() {
     banners, setBanners,
     config, setConfig,
     cart, setCart, addToCart, updateQty, removeItem, clearCart,
-    orders, addOrder, updateOrderStatus, deleteOrder,
+    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito,
     discountCodes, setDiscountCodes,
     auth,
     dbLoading,

@@ -2193,6 +2193,47 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .modal-body { padding: 24px; }
 .modal-foot { padding: 18px 24px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 10px; background: var(--bg); }
 
+/* Remito modal */
+.modal-remito { max-width: 900px; }
+.remito-items-wrap { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.remito-items-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-2);
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--ink-3);
+  border-bottom: 1px solid var(--line);
+}
+.remito-item-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.remito-item-row:last-of-type { border-bottom: none; }
+.remito-item-row input[type="text"],
+.remito-item-row input[type="number"] {
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--ink);
+  background: white;
+}
+.remito-item-row input[type="text"]:focus,
+.remito-item-row input[type="number"]:focus { outline: none; border-color: var(--primary); }
+.remito-item-row select {
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  padding: 4px 6px;
+  background: var(--bg);
+  color: var(--ink-3);
+}
+@media (max-width: 720px) {
+  .modal-remito { max-width: 100%; }
+  .remito-items-head { display: none; }
+  .remito-item-row { flex-wrap: wrap; }
+}
+
 /* Login */
 .login-shell { min-height: 100vh; display: grid; grid-template-columns: 1fr 1fr; }
 @media (max-width: 880px) {

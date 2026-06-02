@@ -750,16 +750,282 @@ function BannerEditor({ store, bannerId, onClose }) {
 // =====================================================================
 // ORDERS
 // =====================================================================
+// =====================================================================
+// REMITO MODAL
+// =====================================================================
+function RemitoModal({ store, onClose, order }) {
+  const today = new Date();
+  const dateStr = today.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+  const genNumero = () => {
+    const y = today.getFullYear();
+    const m = String(today.getMonth() + 1).padStart(2, "0");
+    const d = String(today.getDate()).padStart(2, "0");
+    const rnd = String(Math.floor(Math.random() * 900 + 100));
+    return `${y}${m}${d}-${rnd}`;
+  };
+
+  const calcDiscountPct = () => {
+    if (!order) return 0;
+    if (order.tierDiscAmt && order.subtotal) return Math.round((order.tierDiscAmt / order.subtotal) * 100);
+    return 0;
+  };
+
+  const initItems = () => {
+    if (order?.remito?.items) return order.remito.items.map((i) => ({ ...i, id: i.id || Math.random().toString(36).slice(2) }));
+    if (order?.items) {
+      return order.items.map((i, idx) => ({
+        id: String(idx + 1),
+        desc: `${i.productName} — ${i.presLabel}`,
+        cant: i.qty,
+        unitario: i.price,
+        lote: "",
+      }));
+    }
+    return [{ id: "1", desc: "", cant: 1, unitario: 0, lote: "" }];
+  };
+
+  const [cliente, setCliente] = useStateA(order?.remito?.cliente || order?.name || "");
+  const [numero, setNumero] = useStateA(order?.remito?.numero || genNumero());
+  const [fecha, setFecha] = useStateA(order?.remito?.fecha || dateStr);
+  const [descuentoPct, setDescuentoPct] = useStateA(order?.remito?.descuentoPct ?? calcDiscountPct());
+  const [items, setItems] = useStateA(initItems);
+  const [saved, setSaved] = useStateA(false);
+
+  const subtotal = items.reduce((s, i) => s + Number(i.cant) * Number(i.unitario), 0);
+  const discAmt  = Math.round(subtotal * Number(descuentoPct) / 100);
+  const total    = subtotal - discAmt;
+  const totalCant = items.reduce((s, i) => s + Number(i.cant), 0);
+
+  const addItem    = () => setItems((prev) => [...prev, { id: Date.now().toString(), desc: "", cant: 1, unitario: 0, lote: "" }]);
+  const removeItem = (id) => setItems((prev) => prev.length > 1 ? prev.filter((i) => i.id !== id) : prev);
+  const updateItem = (id, field, val) => setItems((prev) => prev.map((i) => i.id === id ? { ...i, [field]: val } : i));
+
+  const quickFill = (itemId, productId, presId) => {
+    const prod = store.products.find((p) => p.id === productId);
+    if (!prod) return;
+    const pres = prod.presentations.find((p) => p.id === presId) || prod.presentations[0];
+    setItems((prev) => prev.map((i) => i.id === itemId
+      ? { ...i, desc: `${prod.name} — ${pres?.label || ""}`, unitario: pres?.price || 0 }
+      : i));
+  };
+
+  const handleSave = () => {
+    const remitoData = { numero, fecha, cliente, items, descuentoPct: Number(descuentoPct), subtotal, discAmt, total };
+    if (order?.id) store.updateOrderRemito(order.id, remitoData);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+
+  const handlePrint = () => {
+    handleSave();
+    const logoUrl = window.location.origin + "/assets/logo-color.png";
+
+    const rowsHtml = items.map((item, idx) => `
+      <tr style="background:${idx % 2 === 0 ? "#f0f4f8" : "#fff"}">
+        <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px">${idx + 1}</td>
+        <td style="border:1px solid #bbb;padding:7px 10px;font-size:12px">${item.desc || "—"}</td>
+        <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px">${item.cant}</td>
+        <td style="text-align:right;border:1px solid #bbb;padding:7px 10px;font-size:12px">$${Number(item.unitario).toLocaleString("es-AR")},00</td>
+        <td style="text-align:right;border:1px solid #bbb;padding:7px 10px;font-size:12px;font-weight:600">$${(Number(item.cant) * Number(item.unitario)).toLocaleString("es-AR")},00</td>
+        <td style="border:1px solid #bbb;padding:7px 6px;font-size:11px;color:#888">${item.lote || ""}</td>
+      </tr>`).join("");
+
+    const emptyRows = Array.from({ length: Math.max(0, 6 - items.length) }).map(() =>
+      `<tr><td style="border:1px solid #bbb;padding:14px">&nbsp;</td><td style="border:1px solid #bbb"></td><td style="border:1px solid #bbb"></td><td style="border:1px solid #bbb"></td><td style="border:1px solid #bbb"></td><td style="border:1px solid #bbb"></td></tr>`
+    ).join("");
+
+    const discountRows = Number(descuentoPct) > 0 ? `
+      <tr>
+        <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#555">SUBTOTAL</td>
+        <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px">$${subtotal.toLocaleString("es-AR")},00</td>
+        <td style="border:1px solid #bbb"></td>
+      </tr>
+      <tr>
+        <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#c0392b">DESCUENTO (${descuentoPct}%)</td>
+        <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px;color:#c0392b">− $${discAmt.toLocaleString("es-AR")},00</td>
+        <td style="border:1px solid #bbb"></td>
+      </tr>` : "";
+
+    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
+<title>Remito ${numero} — ${cliente}</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family: Arial, Helvetica, sans-serif; font-size:12px; color:#111; padding:24px; }
+  @media print { body { padding:8px; } }
+</style>
+</head><body>
+<table style="width:100%;border-collapse:collapse;border:2px solid #333">
+  <tr>
+    <td style="border:1px solid #bbb;padding:10px 14px;font-weight:700;font-size:15px;text-transform:uppercase;width:36%">${cliente || "CLIENTE"}</td>
+    <td style="border:1px solid #bbb;padding:10px;font-family:monospace;font-size:11px;text-align:center;width:18%">${numero}</td>
+    <td style="border:1px solid #bbb;padding:10px;text-align:center;font-weight:700;font-size:11px;letter-spacing:2px;width:23%">DESPACHO</td>
+    <td style="border:1px solid #bbb;padding:10px;text-align:center;font-weight:700;font-size:11px;letter-spacing:2px;width:23%">CONTROL</td>
+  </tr>
+  <tr>
+    <td style="border:1px solid #bbb;padding:6px 14px;font-size:11px;color:#555">${fecha}</td>
+    <td style="border:1px solid #bbb;padding:6px"></td>
+    <td style="border:1px solid #bbb;padding:6px"></td>
+    <td style="border:1px solid #bbb;padding:6px"></td>
+  </tr>
+  <tr style="background:#e0e0e0">
+    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;width:5%;text-align:center">N°</td>
+    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px">ITEM</td>
+    <td style="border:1px solid #bbb;padding:8px 4px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center;width:8%">CANT</td>
+    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center;width:14%">UNITARIO</td>
+    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center;width:14%">TOTAL</td>
+    <td style="border:1px solid #bbb;padding:8px 6px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center;width:9%">LOTE</td>
+  </tr>
+  ${rowsHtml}
+  ${emptyRows}
+  ${discountRows}
+  <tr style="background:#f5c842">
+    <td colspan="2" style="border:1px solid #bbb;padding:10px 14px;font-size:10px;font-style:italic">
+      "Las palabras elegantes no son sinceras; las palabras sinceras, no son elegantes." <strong>Lao Tse</strong>
+    </td>
+    <td style="border:1px solid #bbb;padding:10px 4px;text-align:center;font-weight:700;font-size:18px">${totalCant}</td>
+    <td colspan="2" style="border:1px solid #bbb;padding:10px;text-align:right;font-weight:700;font-size:16px">$${total.toLocaleString("es-AR")},00</td>
+    <td style="border:1px solid #bbb;padding:8px 6px">
+      <div style="font-size:9px;font-weight:700;margin-bottom:3px">TRANSFERENCIAS:</div>
+      <div style="font-size:9px">ALIAS: SOMOS.SETAS</div>
+      <div style="font-size:9px">BANCO: GALICIA</div>
+      <div style="font-size:9px">CUIT-20-32122426-2  JUAN SANTI</div>
+    </td>
+  </tr>
+</table>
+<div style="display:flex;justify-content:flex-end">
+  <div style="border:2px solid #333;border-top:none;padding:10px 20px;text-align:center">
+    <img src="${logoUrl}" alt="Somos Setas" style="height:52px;display:block;margin:0 auto" onerror="this.style.display='none'"/>
+  </div>
+</div>
+<script>window.onload=function(){window.print();}<\/script>
+</body></html>`;
+
+    const win = window.open("", "_blank", "width=900,height=720");
+    if (win) { win.document.write(html); win.document.close(); }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal modal-remito" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>🧾 {order ? `Remito — Pedido ${order.id}` : "Remito Manual"}</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+
+        <div className="modal-body" style={{ maxHeight: "70vh", overflowY: "auto" }}>
+          {/* Encabezado del remito */}
+          <div className="field-row" style={{ gap: 10, marginBottom: 16 }}>
+            <div className="field" style={{ flex: 2 }}>
+              <label>Cliente</label>
+              <input type="text" value={cliente} onChange={(e) => setCliente(e.target.value)} placeholder="Nombre del cliente"/>
+            </div>
+            <div className="field">
+              <label>N° Remito</label>
+              <input type="text" value={numero} onChange={(e) => setNumero(e.target.value)}/>
+            </div>
+            <div className="field">
+              <label>Fecha</label>
+              <input type="text" value={fecha} onChange={(e) => setFecha(e.target.value)}/>
+            </div>
+            <div className="field" style={{ maxWidth: 110 }}>
+              <label>Descuento %</label>
+              <input type="number" value={descuentoPct} min="0" max="100" step="1" onChange={(e) => setDescuentoPct(e.target.value)}/>
+            </div>
+          </div>
+
+          {/* Ítems */}
+          <div className="remito-items-wrap">
+            <div className="remito-items-head">
+              <span style={{ flex: 3 }}>Producto / descripción</span>
+              <span style={{ width: 64, textAlign: "center" }}>Cant.</span>
+              <span style={{ width: 120, textAlign: "right" }}>Precio unit.</span>
+              <span style={{ width: 120, textAlign: "right" }}>Total</span>
+              <span style={{ width: 72 }}>Lote</span>
+              <span style={{ width: 30 }}></span>
+            </div>
+            {items.map((item) => (
+              <div key={item.id} className="remito-item-row">
+                <div style={{ flex: 3, display: "flex", flexDirection: "column", gap: 4 }}>
+                  <input
+                    type="text" value={item.desc}
+                    onChange={(e) => updateItem(item.id, "desc", e.target.value)}
+                    placeholder="Descripción del producto…" style={{ width: "100%" }}
+                  />
+                  <select
+                    onChange={(e) => { if (!e.target.value) return; const [pid, prid] = e.target.value.split("::"); quickFill(item.id, pid, prid); e.target.value = ""; }}
+                    style={{ fontSize: 11, color: "var(--ink-3)" }}
+                  >
+                    <option value="">— Seleccionar del catálogo —</option>
+                    {store.products.filter((p) => p.visible !== false).map((p) =>
+                      p.presentations.map((pr) => (
+                        <option key={p.id + pr.id} value={`${p.id}::${pr.id}`}>
+                          {p.name} — {pr.label} ({fmtPrice(pr.price)})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+                <input type="number" value={item.cant} min="1"
+                  onChange={(e) => updateItem(item.id, "cant", e.target.value)}
+                  style={{ width: 64, textAlign: "center" }}
+                />
+                <input type="number" value={item.unitario}
+                  onChange={(e) => updateItem(item.id, "unitario", e.target.value)}
+                  style={{ width: 120, textAlign: "right" }}
+                />
+                <span style={{ width: 120, textAlign: "right", fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", justifyContent: "flex-end", flexShrink: 0 }}>
+                  {fmtPrice(Number(item.cant) * Number(item.unitario))}
+                </span>
+                <input type="text" value={item.lote}
+                  onChange={(e) => updateItem(item.id, "lote", e.target.value)}
+                  placeholder="Lote" style={{ width: 72 }}
+                />
+                <button onClick={() => removeItem(item.id)} style={{ width: 30, background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 20, lineHeight: 1, flexShrink: 0 }}>×</button>
+              </div>
+            ))}
+            <button className="btn-ghost" onClick={addItem} style={{ marginTop: 8, fontSize: 12 }}>+ Agregar ítem</button>
+          </div>
+
+          {/* Preview de totales */}
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16, gap: 20, alignItems: "flex-end" }}>
+            {Number(descuentoPct) > 0 && (
+              <div style={{ textAlign: "right", fontSize: 13, color: "var(--ink-2)" }}>
+                <div>Subtotal: {fmtPrice(subtotal)}</div>
+                <div style={{ color: "#c0392b" }}>Descuento ({descuentoPct}%): − {fmtPrice(discAmt)}</div>
+              </div>
+            )}
+            <div style={{ textAlign: "right" }}>
+              <div style={{ fontSize: 11, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.08em" }}>Total</div>
+              <div style={{ fontSize: 24, fontWeight: 700, fontFamily: "var(--mono)" }}>{fmtPrice(total)}</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cerrar</button>
+          <button className="btn-ghost" onClick={handleSave} style={{ minWidth: 90 }}>{saved ? "✓ Guardado" : "Guardar"}</button>
+          <button className="btn-primary" onClick={handlePrint}>🖨 Imprimir / PDF</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// ORDERS
+// =====================================================================
 function AdminOrders({ store }) {
   const [filter, setFilter] = useStateA("todos");
+  const [remitoOrderId, setRemitoOrderId] = useStateA(null); // id de pedido con remito abierto
+  const [remitoManual, setRemitoManual] = useStateA(false);  // remito manual sin pedido
+
   const filtered = store.orders.filter((o) => filter === "todos" || o.status === filter);
 
-  const updateStatus = (id, status) => {
-    store.updateOrderStatus(id, status);
-  };
-  const removeOrder = (id) => {
-    if (confirm("¿Eliminar este pedido?")) store.deleteOrder(id);
-  };
+  const updateStatus = (id, status) => store.updateOrderStatus(id, status);
+  const removeOrder  = (id) => { if (confirm("¿Eliminar este pedido?")) store.deleteOrder(id); };
+
+  const remitoOrder = remitoOrderId ? store.orders.find((o) => o.id === remitoOrderId) : null;
 
   return (
     <div>
@@ -768,6 +1034,9 @@ function AdminOrders({ store }) {
           <h1>Pedidos</h1>
           <div className="sub">{store.orders.length} pedidos generados.</div>
         </div>
+        <button className="btn-ghost" onClick={() => setRemitoManual(true)} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          🧾 Remito manual
+        </button>
       </div>
 
       <div className="panel">
@@ -779,24 +1048,26 @@ function AdminOrders({ store }) {
           </div>
         </div>
         {filtered.length === 0 ? (
-          <div style={{padding: 80, textAlign: "center", color: "var(--ink-3)"}}>
-            <h4 className="display" style={{fontSize: 28, color: "var(--ink)", margin: "0 0 8px"}}>Sin pedidos todavía</h4>
+          <div style={{ padding: 80, textAlign: "center", color: "var(--ink-3)" }}>
+            <h4 className="display" style={{ fontSize: 28, color: "var(--ink)", margin: "0 0 8px" }}>Sin pedidos todavía</h4>
             <p>Los pedidos enviados por WhatsApp aparecerán acá automáticamente.</p>
           </div>
         ) : (
           <div className="tbl-wrap">
           <table className="tbl">
-            <thead><tr><th>ID</th><th>Fecha</th><th>Cliente</th><th>Items</th><th>Total</th><th>Estado</th><th></th></tr></thead>
+            <thead>
+              <tr><th>ID</th><th>Fecha</th><th>Cliente</th><th>Items</th><th>Total</th><th>Estado</th><th></th></tr>
+            </thead>
             <tbody>
               {filtered.map((o) => (
                 <tr key={o.id}>
-                  <td className="mono" style={{fontSize: 11}}>{o.id}</td>
-                  <td style={{fontSize: 12}}>{new Date(o.ts).toLocaleDateString("es-AR", {day: "2-digit", month: "short", year: "numeric"})}</td>
-                  <td>{o.name || "—"}<div style={{fontSize: 11, color: "var(--ink-3)"}}>{o.city}</div></td>
-                  <td>{o.items.length} líneas / {o.items.reduce((s, i) => s + i.qty, 0)} u.</td>
+                  <td className="mono" style={{ fontSize: 11 }}>{o.id}</td>
+                  <td style={{ fontSize: 12 }}>{new Date(o.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}</td>
+                  <td>{o.name || "—"}<div style={{ fontSize: 11, color: "var(--ink-3)" }}>{o.city}</div></td>
+                  <td>{o.items?.length || 0} líneas / {(o.items || []).reduce((s, i) => s + i.qty, 0)} u.</td>
                   <td className="mono">{fmtPrice(o.total)}</td>
                   <td>
-                    <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{padding: "4px 8px", fontSize: 11, border: "1px solid var(--line-2)", borderRadius: 4}}>
+                    <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{ padding: "4px 8px", fontSize: 11, border: "1px solid var(--line-2)", borderRadius: 4 }}>
                       <option value="nuevo">nuevo</option>
                       <option value="confirmado">confirmado</option>
                       <option value="enviado">enviado</option>
@@ -805,6 +1076,13 @@ function AdminOrders({ store }) {
                   </td>
                   <td>
                     <div className="tbl-actions">
+                      <button
+                        onClick={() => setRemitoOrderId(o.id)}
+                        style={{ background: o.remito ? "var(--primary-soft)" : undefined, color: o.remito ? "var(--primary)" : undefined }}
+                        title={o.remito ? "Ver / editar remito" : "Generar remito"}
+                      >
+                        {o.remito ? "🧾 Remito" : "Remito"}
+                      </button>
                       <button className="danger" onClick={() => removeOrder(o.id)}>Eliminar</button>
                     </div>
                   </td>
@@ -815,6 +1093,15 @@ function AdminOrders({ store }) {
           </div>
         )}
       </div>
+
+      {/* Remito desde pedido */}
+      {remitoOrderId && (
+        <RemitoModal store={store} order={remitoOrder} onClose={() => setRemitoOrderId(null)}/>
+      )}
+      {/* Remito manual */}
+      {remitoManual && (
+        <RemitoModal store={store} order={null} onClose={() => setRemitoManual(false)}/>
+      )}
     </div>
   );
 }
