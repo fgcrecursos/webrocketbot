@@ -753,7 +753,7 @@ function BannerEditor({ store, bannerId, onClose }) {
 // =====================================================================
 // REMITO — generador de HTML reutilizable
 // =====================================================================
-function buildRemitoTableHtml({ numero, fecha, cliente, items, descuentoPct, subtotal, discAmt, total, totalCant, logoUrl }) {
+function buildRemitoTableHtml({ numero, fecha, cliente, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl }) {
   const rowsHtml = items.map((item, idx) => `
     <tr style="background:${idx % 2 === 0 ? "#f0f4f8" : "#fff"}">
       <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px">${idx + 1}</td>
@@ -764,14 +764,17 @@ function buildRemitoTableHtml({ numero, fecha, cliente, items, descuentoPct, sub
       <td style="border:1px solid #bbb;padding:7px 6px;font-size:11px;color:#888">${item.lote || ""}</td>
     </tr>`).join("");
 
-  const discountRows = Number(descuentoPct) > 0 ? `
+  const discountLabel = descuentoMode === "fijo"
+    ? `DESCUENTO`
+    : `DESCUENTO (${descuentoPct}%)`;
+  const discountRows = Number(discAmt) > 0 ? `
     <tr>
       <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#555">SUBTOTAL</td>
       <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px">$${subtotal.toLocaleString("es-AR")},00</td>
       <td style="border:1px solid #bbb"></td>
     </tr>
     <tr>
-      <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#c0392b">DESCUENTO (${descuentoPct}%)</td>
+      <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#c0392b">${discountLabel}</td>
       <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px;color:#c0392b">− $${discAmt.toLocaleString("es-AR")},00</td>
       <td style="border:1px solid #bbb"></td>
     </tr>` : "";
@@ -837,7 +840,7 @@ function buildRemitoFromOrder(order) {
   const subtotal = items.reduce((s, i) => s + i.cant * i.unitario, 0);
   const discAmt  = Math.round(subtotal * descuentoPct / 100);
   const total    = subtotal - discAmt;
-  return { numero, fecha, cliente: order.name || "", items, descuentoPct, subtotal, discAmt, total };
+  return { numero, fecha, cliente: order.name || "", items, descuentoMode: "pct", descuentoPct, descuentoFijo: 0, subtotal, discAmt, total };
 }
 
 function printRemitos(remitos) {
@@ -900,12 +903,17 @@ function RemitoModal({ store, onClose, order }) {
   const [cliente, setCliente] = useStateA(order?.remito?.cliente || order?.name || "");
   const [numero, setNumero] = useStateA(order?.remito?.numero || genNumero());
   const [fecha, setFecha] = useStateA(order?.remito?.fecha || dateStr);
-  const [descuentoPct, setDescuentoPct] = useStateA(order?.remito?.descuentoPct ?? calcDiscountPct());
+  // Descuento puede ser por porcentaje o por monto fijo
+  const [descuentoMode, setDescuentoMode]   = useStateA(order?.remito?.descuentoMode || "pct"); // "pct" | "fijo"
+  const [descuentoPct,  setDescuentoPct]    = useStateA(order?.remito?.descuentoPct ?? calcDiscountPct());
+  const [descuentoFijo, setDescuentoFijo]   = useStateA(order?.remito?.descuentoFijo ?? 0);
   const [items, setItems] = useStateA(initItems);
   const [saved, setSaved] = useStateA(false);
 
   const subtotal = items.reduce((s, i) => s + Number(i.cant) * Number(i.unitario), 0);
-  const discAmt  = Math.round(subtotal * Number(descuentoPct) / 100);
+  const discAmt  = descuentoMode === "fijo"
+    ? Math.min(Number(descuentoFijo) || 0, subtotal)
+    : Math.round(subtotal * Number(descuentoPct) / 100);
   const total    = subtotal - discAmt;
   const totalCant = items.reduce((s, i) => s + Number(i.cant), 0);
 
@@ -923,7 +931,11 @@ function RemitoModal({ store, onClose, order }) {
   };
 
   const handleSave = () => {
-    const remitoData = { numero, fecha, cliente, items, descuentoPct: Number(descuentoPct), subtotal, discAmt, total };
+    const remitoData = {
+      numero, fecha, cliente, items,
+      descuentoMode, descuentoPct: Number(descuentoPct), descuentoFijo: Number(descuentoFijo) || 0,
+      subtotal, discAmt, total,
+    };
     if (order?.id) store.updateOrderRemito(order.id, remitoData);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
@@ -931,7 +943,11 @@ function RemitoModal({ store, onClose, order }) {
 
   const handlePrint = () => {
     handleSave();
-    printRemitos([{ numero, fecha, cliente, items, descuentoPct: Number(descuentoPct), subtotal, discAmt, total }]);
+    printRemitos([{
+      numero, fecha, cliente, items,
+      descuentoMode, descuentoPct: Number(descuentoPct), descuentoFijo: Number(descuentoFijo) || 0,
+      subtotal, discAmt, total,
+    }]);
   };
 
   return (
@@ -944,7 +960,7 @@ function RemitoModal({ store, onClose, order }) {
 
         <div className="modal-body" style={{ maxHeight: "70vh", overflowY: "auto" }}>
           {/* Encabezado del remito */}
-          <div className="field-row" style={{ gap: 10, marginBottom: 16 }}>
+          <div className="field-row" style={{ gap: 10, marginBottom: 12 }}>
             <div className="field" style={{ flex: 2 }}>
               <label>Cliente</label>
               <input type="text" value={cliente} onChange={(e) => setCliente(e.target.value)} placeholder="Nombre del cliente"/>
@@ -957,10 +973,46 @@ function RemitoModal({ store, onClose, order }) {
               <label>Fecha</label>
               <input type="text" value={fecha} onChange={(e) => setFecha(e.target.value)}/>
             </div>
-            <div className="field" style={{ maxWidth: 110 }}>
-              <label>Descuento %</label>
-              <input type="number" value={descuentoPct} min="0" max="100" step="1" onChange={(e) => setDescuentoPct(e.target.value)}/>
+          </div>
+          <div className="field-row" style={{ gap: 10, marginBottom: 16, alignItems: "flex-end" }}>
+            <div className="field" style={{ maxWidth: 200 }}>
+              <label>Tipo de descuento</label>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => setDescuentoMode("pct")}
+                  style={{
+                    flex: 1, padding: "8px 10px", fontSize: 12, fontWeight: 600,
+                    border: "1.5px solid " + (descuentoMode === "pct" ? "var(--primary)" : "var(--line-2)"),
+                    background: descuentoMode === "pct" ? "var(--primary-soft)" : "white",
+                    color: descuentoMode === "pct" ? "var(--primary)" : "var(--ink-3)",
+                    borderRadius: 6, cursor: "pointer",
+                  }}
+                >Porcentaje</button>
+                <button
+                  type="button"
+                  onClick={() => setDescuentoMode("fijo")}
+                  style={{
+                    flex: 1, padding: "8px 10px", fontSize: 12, fontWeight: 600,
+                    border: "1.5px solid " + (descuentoMode === "fijo" ? "var(--primary)" : "var(--line-2)"),
+                    background: descuentoMode === "fijo" ? "var(--primary-soft)" : "white",
+                    color: descuentoMode === "fijo" ? "var(--primary)" : "var(--ink-3)",
+                    borderRadius: 6, cursor: "pointer",
+                  }}
+                >Monto fijo</button>
+              </div>
             </div>
+            {descuentoMode === "pct" ? (
+              <div className="field" style={{ maxWidth: 140 }}>
+                <label>Descuento %</label>
+                <input type="number" value={descuentoPct} min="0" max="100" step="1" onChange={(e) => setDescuentoPct(e.target.value)}/>
+              </div>
+            ) : (
+              <div className="field" style={{ maxWidth: 180 }}>
+                <label>Descuento ($)</label>
+                <input type="number" value={descuentoFijo} min="0" step="100" onChange={(e) => setDescuentoFijo(e.target.value)} placeholder="Ej. 5000"/>
+              </div>
+            )}
           </div>
 
           {/* Ítems */}
@@ -1018,10 +1070,12 @@ function RemitoModal({ store, onClose, order }) {
 
           {/* Preview de totales */}
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16, gap: 20, alignItems: "flex-end" }}>
-            {Number(descuentoPct) > 0 && (
+            {discAmt > 0 && (
               <div style={{ textAlign: "right", fontSize: 13, color: "var(--ink-2)" }}>
                 <div>Subtotal: {fmtPrice(subtotal)}</div>
-                <div style={{ color: "#c0392b" }}>Descuento ({descuentoPct}%): − {fmtPrice(discAmt)}</div>
+                <div style={{ color: "#c0392b" }}>
+                  Descuento {descuentoMode === "pct" ? `(${descuentoPct}%)` : "(monto fijo)"}: − {fmtPrice(discAmt)}
+                </div>
               </div>
             )}
             <div style={{ textAlign: "right" }}>
