@@ -819,7 +819,7 @@ function RemitoModal({ store, onClose, order }) {
 
   const handlePrint = () => {
     handleSave();
-    const logoUrl = window.location.origin + "/assets/logo-color.png";
+    const logoUrl = window.location.origin + "/assets/logo-vertical.png";
 
     const rowsHtml = items.map((item, idx) => `
       <tr style="background:${idx % 2 === 0 ? "#f0f4f8" : "#fff"}">
@@ -851,26 +851,37 @@ function RemitoModal({ store, onClose, order }) {
   @media print { body { padding:8px; } }
 </style>
 </head><body>
-<table style="width:100%;border-collapse:collapse;border:2px solid #333">
+<table style="width:100%;border-collapse:collapse;border:2px solid #333;table-layout:fixed">
+  <colgroup>
+    <col style="width:5%"/>
+    <col style="width:38%"/>
+    <col style="width:9%"/>
+    <col style="width:16%"/>
+    <col style="width:16%"/>
+    <col style="width:16%"/>
+  </colgroup>
   <tr>
-    <td style="border:1px solid #bbb;padding:10px 14px;font-weight:700;font-size:15px;text-transform:uppercase;width:36%">${cliente || "CLIENTE"}</td>
-    <td style="border:1px solid #bbb;padding:10px;font-family:monospace;font-size:11px;text-align:center;width:18%">${numero}</td>
-    <td style="border:1px solid #bbb;padding:10px;text-align:center;font-weight:700;font-size:11px;letter-spacing:2px;width:23%">DESPACHO</td>
-    <td style="border:1px solid #bbb;padding:10px;text-align:center;font-weight:700;font-size:11px;letter-spacing:2px;width:23%">CONTROL</td>
+    <td colspan="2" rowspan="2" style="border:1px solid #bbb;padding:10px 14px;vertical-align:top">
+      <div style="font-weight:700;font-size:15px;text-transform:uppercase">${cliente || "CLIENTE"}</div>
+      <div style="font-size:11px;color:#555;margin-top:6px">${fecha}</div>
+    </td>
+    <td colspan="2" style="border:1px solid #bbb;padding:10px;font-family:monospace;font-size:11px;text-align:center">${numero}</td>
+    <td style="border:1px solid #bbb;padding:10px;text-align:center;font-weight:700;font-size:11px;letter-spacing:2px">DESPACHO</td>
+    <td rowspan="2" style="border:1px solid #bbb;padding:8px;text-align:center;vertical-align:middle">
+      <img src="${logoUrl}" alt="Somos Setas" style="max-height:60px;max-width:100%;display:block;margin:0 auto" onerror="this.style.display='none'"/>
+    </td>
   </tr>
   <tr>
-    <td style="border:1px solid #bbb;padding:6px 14px;font-size:11px;color:#555">${fecha}</td>
-    <td style="border:1px solid #bbb;padding:6px"></td>
-    <td style="border:1px solid #bbb;padding:6px"></td>
-    <td style="border:1px solid #bbb;padding:6px"></td>
+    <td colspan="2" style="border:1px solid #bbb;padding:6px"></td>
+    <td style="border:1px solid #bbb;padding:6px;text-align:center;font-weight:700;font-size:11px;letter-spacing:2px">CONTROL</td>
   </tr>
   <tr style="background:#e0e0e0">
-    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;width:5%;text-align:center">N°</td>
+    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">N°</td>
     <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px">ITEM</td>
-    <td style="border:1px solid #bbb;padding:8px 4px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center;width:8%">CANT</td>
-    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center;width:14%">UNITARIO</td>
-    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center;width:14%">TOTAL</td>
-    <td style="border:1px solid #bbb;padding:8px 6px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center;width:9%">LOTE</td>
+    <td style="border:1px solid #bbb;padding:8px 4px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">CANT</td>
+    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">UNITARIO</td>
+    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">TOTAL</td>
+    <td style="border:1px solid #bbb;padding:8px 6px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">LOTE</td>
   </tr>
   ${rowsHtml}
   ${discountRows}
@@ -882,15 +893,10 @@ function RemitoModal({ store, onClose, order }) {
       <div style="font-size:9px;font-weight:700;margin-bottom:3px">TRANSFERENCIAS:</div>
       <div style="font-size:9px">ALIAS: SOMOS.SETAS</div>
       <div style="font-size:9px">BANCO: GALICIA</div>
-      <div style="font-size:9px">CUIT-20-32122426-2  JUAN SANTI</div>
+      <div style="font-size:9px">CUIT-20-32122426-2 JUAN SANTI</div>
     </td>
   </tr>
 </table>
-<div style="display:flex;justify-content:flex-end">
-  <div style="border:2px solid #333;border-top:none;padding:10px 20px;text-align:center">
-    <img src="${logoUrl}" alt="Somos Setas" style="height:52px;display:block;margin:0 auto" onerror="this.style.display='none'"/>
-  </div>
-</div>
 <script>window.onload=function(){window.print();}<\/script>
 </body></html>`;
 
