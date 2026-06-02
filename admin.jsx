@@ -1016,10 +1016,44 @@ function RemitoModal({ store, onClose, order }) {
 // =====================================================================
 function AdminOrders({ store }) {
   const [filter, setFilter] = useStateA("todos");
+  const [dateFilter, setDateFilter] = useStateA("todos"); // todos | semana | mes | mes-especifico
+  const [selectedMonth, setSelectedMonth] = useStateA(""); // "2026-06"
   const [remitoOrderId, setRemitoOrderId] = useStateA(null); // id de pedido con remito abierto
   const [remitoManual, setRemitoManual] = useStateA(false);  // remito manual sin pedido
 
-  const filtered = store.orders.filter((o) => filter === "todos" || o.status === filter);
+  // Lista de meses únicos en los pedidos (ordenados de más reciente a más antiguo)
+  const availableMonths = useMemoA(() => {
+    const set = new Set();
+    store.orders.forEach((o) => {
+      const d = new Date(o.ts);
+      set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+    });
+    return Array.from(set).sort().reverse();
+  }, [store.orders]);
+
+  const monthLabel = (ym) => {
+    const [y, m] = ym.split("-");
+    const meses = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
+    return `${meses[parseInt(m,10) - 1]} ${y}`;
+  };
+
+  const now = Date.now();
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+
+  const filtered = store.orders.filter((o) => {
+    // Filtro por estado
+    if (filter !== "todos" && o.status !== filter) return false;
+    // Filtro por fecha
+    if (dateFilter === "semana" && (now - o.ts) > WEEK_MS) return false;
+    if (dateFilter === "mes" && (now - o.ts) > MONTH_MS) return false;
+    if (dateFilter === "mes-especifico" && selectedMonth) {
+      const d = new Date(o.ts);
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      if (ym !== selectedMonth) return false;
+    }
+    return true;
+  });
 
   const updateStatus = (id, status) => store.updateOrderStatus(id, status);
   const removeOrder  = (id) => { if (confirm("¿Eliminar este pedido?")) store.deleteOrder(id); };
@@ -1039,11 +1073,31 @@ function AdminOrders({ store }) {
       </div>
 
       <div className="panel">
-        <div className="panel-head">
+        <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
           <div className="chip-row">
             {["todos", "nuevo", "confirmado", "enviado", "entregado"].map((s) => (
               <button key={s} className={"chip" + (filter === s ? " is-active" : "")} onClick={() => setFilter(s)}>{s}</button>
             ))}
+          </div>
+          <div className="chip-row" style={{ alignItems: "center" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginRight: 4 }}>Fecha:</span>
+            <button className={"chip" + (dateFilter === "todos" ? " is-active" : "")} onClick={() => { setDateFilter("todos"); setSelectedMonth(""); }}>Todas</button>
+            <button className={"chip" + (dateFilter === "semana" ? " is-active" : "")} onClick={() => { setDateFilter("semana"); setSelectedMonth(""); }}>Última semana</button>
+            <button className={"chip" + (dateFilter === "mes" ? " is-active" : "")} onClick={() => { setDateFilter("mes"); setSelectedMonth(""); }}>Último mes</button>
+            <select
+              value={dateFilter === "mes-especifico" ? selectedMonth : ""}
+              onChange={(e) => {
+                if (e.target.value) { setDateFilter("mes-especifico"); setSelectedMonth(e.target.value); }
+                else { setDateFilter("todos"); setSelectedMonth(""); }
+              }}
+              style={{ padding: "6px 10px", fontSize: 12, border: "1px solid var(--line-2)", borderRadius: 999, background: dateFilter === "mes-especifico" ? "var(--primary-soft)" : "white", color: dateFilter === "mes-especifico" ? "var(--primary)" : "var(--ink-2)", fontWeight: 600, cursor: "pointer" }}
+            >
+              <option value="">— Mes específico —</option>
+              {availableMonths.map((ym) => <option key={ym} value={ym}>{monthLabel(ym)}</option>)}
+            </select>
+            <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--ink-3)", fontFamily: "var(--mono)" }}>
+              {filtered.length} de {store.orders.length}
+            </span>
           </div>
         </div>
         {filtered.length === 0 ? (
