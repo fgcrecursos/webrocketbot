@@ -831,10 +831,6 @@ function RemitoModal({ store, onClose, order }) {
         <td style="border:1px solid #bbb;padding:7px 6px;font-size:11px;color:#888">${item.lote || ""}</td>
       </tr>`).join("");
 
-    const emptyRows = Array.from({ length: Math.max(0, 6 - items.length) }).map(() =>
-      `<tr><td style="border:1px solid #bbb;padding:14px">&nbsp;</td><td style="border:1px solid #bbb"></td><td style="border:1px solid #bbb"></td><td style="border:1px solid #bbb"></td><td style="border:1px solid #bbb"></td><td style="border:1px solid #bbb"></td></tr>`
-    ).join("");
-
     const discountRows = Number(descuentoPct) > 0 ? `
       <tr>
         <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#555">SUBTOTAL</td>
@@ -877,12 +873,9 @@ function RemitoModal({ store, onClose, order }) {
     <td style="border:1px solid #bbb;padding:8px 6px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center;width:9%">LOTE</td>
   </tr>
   ${rowsHtml}
-  ${emptyRows}
   ${discountRows}
   <tr style="background:#f5c842">
-    <td colspan="2" style="border:1px solid #bbb;padding:10px 14px;font-size:10px;font-style:italic">
-      "Las palabras elegantes no son sinceras; las palabras sinceras, no son elegantes." <strong>Lao Tse</strong>
-    </td>
+    <td colspan="2" style="border:1px solid #bbb;padding:10px 14px"></td>
     <td style="border:1px solid #bbb;padding:10px 4px;text-align:center;font-weight:700;font-size:18px">${totalCant}</td>
     <td colspan="2" style="border:1px solid #bbb;padding:10px;text-align:right;font-weight:700;font-size:16px">$${total.toLocaleString("es-AR")},00</td>
     <td style="border:1px solid #bbb;padding:8px 6px">
