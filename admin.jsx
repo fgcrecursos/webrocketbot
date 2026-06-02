@@ -511,7 +511,7 @@ function ProductEditor({ store, productId, onClose }) {
           </div>
           <div className="field" style={{display: "flex", alignItems: "center", gap: 12}}>
             <div className={"switch" + (form.promoted ? " is-on" : "")} onClick={() => update("promoted", !form.promoted)}></div>
-            <label style={{margin: 0}}>🏷 Marcar en promoción (muestra badge "Promo" en la card)</label>
+            <label style={{margin: 0}}>Marcar en promoción (muestra badge "Promo" en la card)</label>
           </div>
         </div>
         <div className="modal-foot">
@@ -938,7 +938,7 @@ function RemitoModal({ store, onClose, order }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal modal-remito" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h3>🧾 {order ? `Remito — Pedido ${order.id}` : "Remito Manual"}</h3>
+          <h3>{order ? `Remito — Pedido ${order.id}` : "Remito Manual"}</h3>
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
         </div>
 
@@ -1034,7 +1034,7 @@ function RemitoModal({ store, onClose, order }) {
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
           <button className="btn-ghost" onClick={handleSave} style={{ minWidth: 90 }}>{saved ? "✓ Guardado" : "Guardar"}</button>
-          <button className="btn-primary" onClick={handlePrint}>🖨 Imprimir / PDF</button>
+          <button className="btn-primary" onClick={handlePrint}>Imprimir / PDF</button>
         </div>
       </div>
     </div>
@@ -1128,11 +1128,11 @@ function AdminOrders({ store }) {
         <div style={{ display: "flex", gap: 8 }}>
           {selectedIds.size > 0 && (
             <button className="btn-primary" onClick={downloadSelectedRemitos} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              📥 Descargar {selectedIds.size} {selectedIds.size === 1 ? "remito" : "remitos"}
+              Descargar {selectedIds.size} {selectedIds.size === 1 ? "remito" : "remitos"}
             </button>
           )}
           <button className="btn-ghost" onClick={() => setRemitoManual(true)} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            🧾 Remito manual
+            Remito manual
           </button>
         </div>
       </div>
@@ -1218,7 +1218,7 @@ function AdminOrders({ store }) {
                         style={{ background: o.remito ? "var(--primary-soft)" : undefined, color: o.remito ? "var(--primary)" : undefined }}
                         title={o.remito ? "Ver / editar remito" : "Generar remito"}
                       >
-                        {o.remito ? "🧾 Remito" : "Remito"}
+                        Remito
                       </button>
                       <button className="danger" onClick={() => removeOrder(o.id)}>Eliminar</button>
                     </div>
