@@ -1166,7 +1166,9 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
 // =====================================================================
 function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const [name, setName] = useState("");
+  const [dni, setDni] = useState("");
   const [email, setEmail] = useState("");
+  const [domicilio, setDomicilio] = useState("");
   const [city, setCity] = useState("");
   const [postalCode, setPostalCode] = useState("");
   const [contactType, setContactType] = useState("whatsapp");
@@ -1194,7 +1196,9 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       "*🍄 Pedido — SOMOS SETAS*",
       "",
       `*Cliente:* ${name || "—"}`,
+      `*DNI:* ${dni || "—"}`,
       `*Email:* ${email || "—"}`,
+      `*Domicilio:* ${domicilio || "—"}`,
       `*Localidad:* ${city || "—"}`,
       postalCode ? `*Código postal:* ${postalCode}` : null,
       `*Entrega:* ${deliveryType === "local" ? "Retiro en local" : deliveryType === "domicilio" ? "A domicilio" : "Retiro en sucursal Andreani más cercana"}`,
@@ -1217,7 +1221,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     if (notes.trim()) lines.push("", `*Notas:* ${notes}`);
     lines.push("", "_Pedido generado desde la web somossetas.com.ar_");
     return lines.join("\n");
-  }, [name, email, city, postalCode, deliveryType, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total]);
+  }, [name, dni, email, domicilio, city, postalCode, deliveryType, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total]);
 
   if (!open) return null;
 
@@ -1228,7 +1232,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     instagram: "Ej. @usuario",
   }[contactType];
 
-  const canSend = name.trim() && email.trim() && city.trim() && contact.trim();
+  const canSend = name.trim() && dni.trim() && email.trim() && domicilio.trim() && city.trim() && contact.trim();
 
   const send = () => {
     if (!canSend) return;
@@ -1236,7 +1240,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     store.addOrder({
       id: "ORD-" + Date.now().toString(36).toUpperCase(),
       ts: Date.now(),
-      name, email, city, postalCode,
+      name, dni, email, domicilio, city, postalCode,
       entregaTipo: deliveryType,
       contact: `${contactLabel}: ${contact}`, notes,
       items: store.cart,
@@ -1272,8 +1276,18 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
               <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej. María González" required/>
             </div>
             <div className="field">
+              <label>DNI <span style={{color:"var(--primary)"}}>*</span></label>
+              <input type="text" value={dni} onChange={(e) => setDni(e.target.value)} placeholder="Ej. 30.123.456" required/>
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field">
               <label>Email <span style={{color:"var(--primary)"}}>*</span></label>
               <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Ej. nombre@email.com" required/>
+            </div>
+            <div className="field">
+              <label>Domicilio <span style={{color:"var(--primary)"}}>*</span></label>
+              <input type="text" value={domicilio} onChange={(e) => setDomicilio(e.target.value)} placeholder="Ej. San Martín 1234, Piso 2" required/>
             </div>
           </div>
           <div className="field-row">
