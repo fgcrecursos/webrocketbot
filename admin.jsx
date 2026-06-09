@@ -753,31 +753,55 @@ function BannerEditor({ store, bannerId, onClose }) {
 // =====================================================================
 // REMITO — generador de HTML reutilizable
 // =====================================================================
-function buildRemitoTableHtml({ numero, fecha, cliente, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl }) {
-  const rowsHtml = items.map((item, idx) => `
+function buildRemitoTableHtml({ numero, fecha, cliente, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega }) {
+  const rowsHtml = items.map((item, idx) => {
+    const loteShow = item.lote || loteGlobal || "";
+    return `
     <tr style="background:${idx % 2 === 0 ? "#f0f4f8" : "#fff"}">
       <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px">${idx + 1}</td>
       <td style="border:1px solid #bbb;padding:7px 10px;font-size:12px">${item.desc || "—"}</td>
       <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px">${item.cant}</td>
       <td style="text-align:right;border:1px solid #bbb;padding:7px 10px;font-size:12px">$${Number(item.unitario).toLocaleString("es-AR")},00</td>
       <td style="text-align:right;border:1px solid #bbb;padding:7px 10px;font-size:12px;font-weight:600">$${(Number(item.cant) * Number(item.unitario)).toLocaleString("es-AR")},00</td>
-      <td style="border:1px solid #bbb;padding:7px 6px;font-size:11px;color:#888">${item.lote || ""}</td>
-    </tr>`).join("");
+      <td style="border:1px solid #bbb;padding:7px 6px;font-size:11px;color:#888">${loteShow}</td>
+    </tr>`;
+  }).join("");
 
   const discountLabel = descuentoMode === "fijo"
     ? `DESCUENTO`
     : `DESCUENTO (${descuentoPct}%)`;
-  const discountRows = Number(discAmt) > 0 ? `
+  const showDiscount = Number(discAmt) > 0;
+  const showShipping = entregaTipo === "domicilio" && Number(shippingCost) > 0;
+  const showSummary  = showDiscount || showShipping;
+  const summaryRows = showSummary ? `
     <tr>
       <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#555">SUBTOTAL</td>
       <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px">$${subtotal.toLocaleString("es-AR")},00</td>
       <td style="border:1px solid #bbb"></td>
     </tr>
-    <tr>
+    ${showDiscount ? `<tr>
       <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#c0392b">${discountLabel}</td>
       <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px;color:#c0392b">− $${discAmt.toLocaleString("es-AR")},00</td>
       <td style="border:1px solid #bbb"></td>
-    </tr>` : "";
+    </tr>` : ""}
+    ${showShipping ? `<tr>
+      <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#1c6cae">ENVÍO A DOMICILIO</td>
+      <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px;color:#1c6cae">+ $${Number(shippingCost).toLocaleString("es-AR")},00</td>
+      <td style="border:1px solid #bbb"></td>
+    </tr>` : ""}` : "";
+
+  const despachoBlock = (datosDespacho || domicilioEntrega) ? `
+<table style="width:100%;border-collapse:collapse;border:2px solid #333;margin-top:12px;table-layout:fixed">
+  <colgroup><col style="width:50%"/><col style="width:50%"/></colgroup>
+  <tr style="background:#e0e0e0">
+    <td style="border:1px solid #bbb;padding:6px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">DATOS DE DESPACHO</td>
+    <td style="border:1px solid #bbb;padding:6px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">DOMICILIO DE ENTREGA</td>
+  </tr>
+  <tr>
+    <td style="border:1px solid #bbb;padding:10px;font-size:12px;vertical-align:top;white-space:pre-wrap;min-height:50px">${datosDespacho || ""}</td>
+    <td style="border:1px solid #bbb;padding:10px;font-size:12px;vertical-align:top;white-space:pre-wrap;min-height:50px">${domicilioEntrega || ""}</td>
+  </tr>
+</table>` : "";
 
   return `<table style="width:100%;border-collapse:collapse;border:2px solid #333;table-layout:fixed">
   <colgroup>
@@ -807,9 +831,9 @@ function buildRemitoTableHtml({ numero, fecha, cliente, items, descuentoMode, de
     <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">TOTAL</td>
     <td style="border:1px solid #bbb;padding:8px 6px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">LOTE</td>
   </tr>
-  ${rowsHtml}${discountRows}
+  ${rowsHtml}${summaryRows}
   <tr style="background:#f5c842">
-    <td colspan="2" style="border:1px solid #bbb;padding:10px 14px"></td>
+    <td colspan="2" style="border:1px solid #bbb;padding:10px 14px">${loteGlobal ? `<div style="font-size:10px;font-weight:700">LOTE GENERAL</div><div style="font-size:13px;font-weight:700">${loteGlobal}</div>` : ""}</td>
     <td style="border:1px solid #bbb;padding:10px 4px;text-align:center;font-weight:700;font-size:18px">${totalCant}</td>
     <td colspan="2" style="border:1px solid #bbb;padding:10px;text-align:right;font-weight:700;font-size:16px">$${total.toLocaleString("es-AR")},00</td>
     <td style="border:1px solid #bbb;padding:8px 6px">
@@ -819,7 +843,8 @@ function buildRemitoTableHtml({ numero, fecha, cliente, items, descuentoMode, de
       <div style="font-size:9px">CUIT-20-32122426-2 JUAN SANTI</div>
     </td>
   </tr>
-</table>`;
+</table>
+${despachoBlock}`;
 }
 
 // Genera datos de remito a partir de un pedido (usa el remito guardado si existe,
@@ -840,7 +865,48 @@ function buildRemitoFromOrder(order) {
   const subtotal = items.reduce((s, i) => s + i.cant * i.unitario, 0);
   const discAmt  = Math.round(subtotal * descuentoPct / 100);
   const total    = subtotal - discAmt;
-  return { numero, fecha, cliente: order.name || "", items, descuentoMode: "pct", descuentoPct, descuentoFijo: 0, subtotal, discAmt, total };
+  const entregaTipo  = order.entregaTipo || "sucursal";
+  const shippingCost = order.shippingCost || 0;
+  // Domicilio inicial: el del pedido + ciudad/CP si están
+  const domicilioParts = [order.domicilio, order.city, order.postalCode].filter(Boolean);
+  const domicilioEntrega = domicilioParts.join(", ");
+  const datosDespacho = "";
+  const loteGlobal = "";
+  return {
+    numero, fecha, cliente: order.name || "", items,
+    descuentoMode: "pct", descuentoPct, descuentoFijo: 0,
+    subtotal, discAmt, total,
+    loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega,
+  };
+}
+
+function downloadRemitosAsExcel(remitos, filename = "remitos.xls") {
+  const logoUrl = window.location.origin + "/assets/logo-vertical.png";
+  const blocks = remitos.map((r) => {
+    const totalCant = r.items.reduce((s, i) => s + Number(i.cant), 0);
+    return `${buildRemitoTableHtml({ ...r, totalCant, logoUrl })}<br/><br/>`;
+  }).join("");
+
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head><meta charset="UTF-8"/>
+<!--[if gte mso 9]><xml>
+<x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet>
+<x:Name>Remitos</x:Name>
+<x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions>
+</x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook>
+</xml><![endif]-->
+<style>body{font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#111}</style>
+</head><body>${blocks}</body></html>`;
+
+  const blob = new Blob(["﻿" + html], { type: "application/vnd.ms-excel" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function printRemitos(remitos) {
@@ -907,14 +973,34 @@ function RemitoModal({ store, onClose, order }) {
   const [descuentoMode, setDescuentoMode]   = useStateA(order?.remito?.descuentoMode || "pct"); // "pct" | "fijo"
   const [descuentoPct,  setDescuentoPct]    = useStateA(order?.remito?.descuentoPct ?? calcDiscountPct());
   const [descuentoFijo, setDescuentoFijo]   = useStateA(order?.remito?.descuentoFijo ?? 0);
+  // Nuevos campos
+  const [loteGlobal, setLoteGlobal]               = useStateA(order?.remito?.loteGlobal || "");
+  const [entregaTipo, setEntregaTipo]             = useStateA(order?.remito?.entregaTipo || order?.entregaTipo || "sucursal");
+  const [shippingCost, setShippingCost]           = useStateA(order?.remito?.shippingCost ?? order?.shippingCost ?? 0);
+  const [datosDespacho, setDatosDespacho]         = useStateA(order?.remito?.datosDespacho || "");
+  const [domicilioEntrega, setDomicilioEntrega]   = useStateA(
+    order?.remito?.domicilioEntrega ||
+    [order?.domicilio, order?.city, order?.postalCode].filter(Boolean).join(", ") ||
+    ""
+  );
   const [items, setItems] = useStateA(initItems);
   const [saved, setSaved] = useStateA(false);
+
+  // Cuando cambia el tipo de entrega → ajustar shippingCost por defecto
+  useEffectA(() => {
+    if (entregaTipo !== "domicilio") {
+      setShippingCost(0);
+    } else if (Number(shippingCost) === 0) {
+      setShippingCost(7500); // valor default envío a domicilio
+    }
+  }, [entregaTipo]);
 
   const subtotal = items.reduce((s, i) => s + Number(i.cant) * Number(i.unitario), 0);
   const discAmt  = descuentoMode === "fijo"
     ? Math.min(Number(descuentoFijo) || 0, subtotal)
     : Math.round(subtotal * Number(descuentoPct) / 100);
-  const total    = subtotal - discAmt;
+  const shippingAmt = entregaTipo === "domicilio" ? Number(shippingCost) || 0 : 0;
+  const total    = subtotal - discAmt + shippingAmt;
   const totalCant = items.reduce((s, i) => s + Number(i.cant), 0);
 
   const addItem    = () => setItems((prev) => [...prev, { id: Date.now().toString(), desc: "", cant: 1, unitario: 0, lote: "" }]);
@@ -930,24 +1016,29 @@ function RemitoModal({ store, onClose, order }) {
       : i));
   };
 
+  const remitoData = () => ({
+    numero, fecha, cliente, items,
+    descuentoMode, descuentoPct: Number(descuentoPct), descuentoFijo: Number(descuentoFijo) || 0,
+    loteGlobal, entregaTipo, shippingCost: Number(shippingCost) || 0,
+    datosDespacho, domicilioEntrega,
+    subtotal, discAmt, shippingAmt, total,
+  });
+
   const handleSave = () => {
-    const remitoData = {
-      numero, fecha, cliente, items,
-      descuentoMode, descuentoPct: Number(descuentoPct), descuentoFijo: Number(descuentoFijo) || 0,
-      subtotal, discAmt, total,
-    };
-    if (order?.id) store.updateOrderRemito(order.id, remitoData);
+    if (order?.id) store.updateOrderRemito(order.id, remitoData());
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
 
   const handlePrint = () => {
     handleSave();
-    printRemitos([{
-      numero, fecha, cliente, items,
-      descuentoMode, descuentoPct: Number(descuentoPct), descuentoFijo: Number(descuentoFijo) || 0,
-      subtotal, discAmt, total,
-    }]);
+    printRemitos([remitoData()]);
+  };
+
+  const handleExcel = () => {
+    handleSave();
+    const safeName = (cliente || "remito").replace(/[^a-z0-9]/gi, "_").toLowerCase();
+    downloadRemitosAsExcel([remitoData()], `remito_${safeName}_${numero}.xls`);
   };
 
   return (
@@ -972,6 +1063,10 @@ function RemitoModal({ store, onClose, order }) {
             <div className="field">
               <label>Fecha</label>
               <input type="text" value={fecha} onChange={(e) => setFecha(e.target.value)}/>
+            </div>
+            <div className="field">
+              <label>N° de lote</label>
+              <input type="text" value={loteGlobal} onChange={(e) => setLoteGlobal(e.target.value)} placeholder="Lote general"/>
             </div>
           </div>
           <div className="field-row" style={{ gap: 10, marginBottom: 16, alignItems: "flex-end" }}>
@@ -1068,14 +1163,51 @@ function RemitoModal({ store, onClose, order }) {
             <button className="btn-ghost" onClick={addItem} style={{ marginTop: 8, fontSize: 12 }}>+ Agregar ítem</button>
           </div>
 
+          {/* Tipo de entrega + envío */}
+          <div className="field-row" style={{ gap: 10, marginTop: 16, marginBottom: 16, alignItems: "flex-end" }}>
+            <div className="field" style={{ maxWidth: 200 }}>
+              <label>Tipo de entrega</label>
+              <select value={entregaTipo} onChange={(e) => setEntregaTipo(e.target.value)}>
+                <option value="sucursal">Sucursal Andreani</option>
+                <option value="domicilio">A domicilio</option>
+                <option value="local">Retiro en local</option>
+              </select>
+            </div>
+            {entregaTipo === "domicilio" && (
+              <div className="field" style={{ maxWidth: 200 }}>
+                <label>Costo de envío ($)</label>
+                <input type="number" value={shippingCost} min="0" step="100" onChange={(e) => setShippingCost(e.target.value)}/>
+              </div>
+            )}
+          </div>
+
+          {/* Datos de despacho y domicilio */}
+          <div className="field-row" style={{ gap: 10, marginBottom: 16 }}>
+            <div className="field">
+              <label>Datos de despacho</label>
+              <textarea rows="3" value={datosDespacho} onChange={(e) => setDatosDespacho(e.target.value)} placeholder="Transportista, número de seguimiento, fecha estimada, observaciones…" style={{ resize: "vertical" }}/>
+            </div>
+            <div className="field">
+              <label>Domicilio de entrega</label>
+              <textarea rows="3" value={domicilioEntrega} onChange={(e) => setDomicilioEntrega(e.target.value)} placeholder="Calle, número, piso, depto, localidad, CP…" style={{ resize: "vertical" }}/>
+            </div>
+          </div>
+
           {/* Preview de totales */}
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16, gap: 20, alignItems: "flex-end" }}>
-            {discAmt > 0 && (
+            {(discAmt > 0 || shippingAmt > 0) && (
               <div style={{ textAlign: "right", fontSize: 13, color: "var(--ink-2)" }}>
                 <div>Subtotal: {fmtPrice(subtotal)}</div>
-                <div style={{ color: "#c0392b" }}>
-                  Descuento {descuentoMode === "pct" ? `(${descuentoPct}%)` : "(monto fijo)"}: − {fmtPrice(discAmt)}
-                </div>
+                {discAmt > 0 && (
+                  <div style={{ color: "#c0392b" }}>
+                    Descuento {descuentoMode === "pct" ? `(${descuentoPct}%)` : "(monto fijo)"}: − {fmtPrice(discAmt)}
+                  </div>
+                )}
+                {shippingAmt > 0 && (
+                  <div style={{ color: "#1c6cae" }}>
+                    Envío a domicilio: + {fmtPrice(shippingAmt)}
+                  </div>
+                )}
               </div>
             )}
             <div style={{ textAlign: "right" }}>
@@ -1088,6 +1220,7 @@ function RemitoModal({ store, onClose, order }) {
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
           <button className="btn-ghost" onClick={handleSave} style={{ minWidth: 90 }}>{saved ? "✓ Guardado" : "Guardar"}</button>
+          <button className="btn-ghost" onClick={handleExcel}>Descargar Excel</button>
           <button className="btn-primary" onClick={handlePrint}>Imprimir / PDF</button>
         </div>
       </div>
@@ -1169,7 +1302,16 @@ function AdminOrders({ store }) {
     // Ordenar por fecha ascendente para que salga en orden cronológico
     orders.sort((a, b) => a.ts - b.ts);
     const remitos = orders.map(buildRemitoFromOrder);
-    printRemitos(remitos);
+    const today = new Date();
+    const stamp = `${today.getFullYear()}${String(today.getMonth()+1).padStart(2,"0")}${String(today.getDate()).padStart(2,"0")}`;
+    downloadRemitosAsExcel(remitos, `remitos_${stamp}.xls`);
+  };
+
+  const printSelectedRemitos = () => {
+    const orders = store.orders.filter((o) => selectedIds.has(o.id));
+    if (!orders.length) return;
+    orders.sort((a, b) => a.ts - b.ts);
+    printRemitos(orders.map(buildRemitoFromOrder));
   };
 
   return (
@@ -1181,9 +1323,14 @@ function AdminOrders({ store }) {
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           {selectedIds.size > 0 && (
-            <button className="btn-primary" onClick={downloadSelectedRemitos} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              Descargar {selectedIds.size} {selectedIds.size === 1 ? "remito" : "remitos"}
-            </button>
+            <React.Fragment>
+              <button className="btn-ghost" onClick={printSelectedRemitos} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                Imprimir {selectedIds.size}
+              </button>
+              <button className="btn-primary" onClick={downloadSelectedRemitos} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                Excel ({selectedIds.size} {selectedIds.size === 1 ? "remito" : "remitos"})
+              </button>
+            </React.Fragment>
           )}
           <button className="btn-ghost" onClick={() => setRemitoManual(true)} style={{ display: "flex", alignItems: "center", gap: 6 }}>
             Remito manual
