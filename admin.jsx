@@ -753,7 +753,7 @@ function BannerEditor({ store, bannerId, onClose }) {
 // =====================================================================
 // REMITO — generador de HTML reutilizable
 // =====================================================================
-function buildRemitoTableHtml({ numero, fecha, cliente, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega }) {
+function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega }) {
   const rowsHtml = items.map((item, idx) => {
     const loteShow = item.lote || loteGlobal || "";
     return `
@@ -810,7 +810,7 @@ function buildRemitoTableHtml({ numero, fecha, cliente, items, descuentoMode, de
   </colgroup>
   <tr>
     <td colspan="2" rowspan="2" style="border:1px solid #bbb;padding:10px 14px;vertical-align:top">
-      <div style="font-weight:700;font-size:15px;text-transform:uppercase">${cliente || "CLIENTE"}</div>
+      <div style="font-weight:700;font-size:15px;text-transform:uppercase">${cliente || "CLIENTE"}${dni ? ` <span style="font-size:11px;font-weight:600;color:#555;text-transform:none">— DNI ${dni}</span>` : ""}</div>
       <div style="font-size:11px;color:#555;margin-top:6px">${fecha}</div>
     </td>
     <td colspan="2" style="border:1px solid #bbb;padding:10px;font-family:monospace;font-size:11px;text-align:center">${numero}</td>
@@ -873,7 +873,7 @@ function buildRemitoFromOrder(order) {
   const datosDespacho = "";
   const loteGlobal = "";
   return {
-    numero, fecha, cliente: order.name || "", items,
+    numero, fecha, cliente: order.name || "", dni: order.dni || "", items,
     descuentoMode: "pct", descuentoPct, descuentoFijo: 0,
     subtotal, discAmt, total,
     loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega,
@@ -967,6 +967,7 @@ function RemitoModal({ store, onClose, order }) {
   };
 
   const [cliente, setCliente] = useStateA(order?.remito?.cliente || order?.name || "");
+  const [dni, setDni]         = useStateA(order?.remito?.dni || order?.dni || "");
   const [numero, setNumero] = useStateA(order?.remito?.numero || genNumero());
   const [fecha, setFecha] = useStateA(order?.remito?.fecha || dateStr);
   // Descuento puede ser por porcentaje o por monto fijo
@@ -1017,7 +1018,7 @@ function RemitoModal({ store, onClose, order }) {
   };
 
   const remitoData = () => ({
-    numero, fecha, cliente, items,
+    numero, fecha, cliente, dni, items,
     descuentoMode, descuentoPct: Number(descuentoPct), descuentoFijo: Number(descuentoFijo) || 0,
     loteGlobal, entregaTipo, shippingCost: Number(shippingCost) || 0,
     datosDespacho, domicilioEntrega,
@@ -1055,6 +1056,10 @@ function RemitoModal({ store, onClose, order }) {
             <div className="field" style={{ flex: 2 }}>
               <label>Cliente</label>
               <input type="text" value={cliente} onChange={(e) => setCliente(e.target.value)} placeholder="Nombre del cliente"/>
+            </div>
+            <div className="field">
+              <label>DNI</label>
+              <input type="text" value={dni} onChange={(e) => setDni(e.target.value)} placeholder="Ej. 30.123.456"/>
             </div>
             <div className="field">
               <label>N° Remito</label>
