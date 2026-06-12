@@ -793,10 +793,15 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     const code = couponCode ? String(couponCode).toUpperCase() : "";
     discountLines.push({ label: code ? `CUPÓN ${code}` : "CUPÓN", amount: Number(couponDiscAmt) });
   }
-  // Descuento manual: solo se muestra si NO hay tier/cupón (caso remito manual) y hay descAmt > 0
-  if (discountLines.length === 0 && Number(discAmt) > 0) {
-    const manualLbl = descuentoMode === "fijo" ? "DESCUENTO" : `DESCUENTO (${descuentoPct}%)`;
-    discountLines.push({ label: manualLbl, amount: Number(discAmt) });
+  // Descuento manual: SOLO se muestra si no hay tier ni cupón (remito manual)
+  if (discountLines.length === 0) {
+    const manualAmt = descuentoMode === "fijo"
+      ? Math.min(Number(descuentoFijo) || 0, subtotal)
+      : Math.round(subtotal * Number(descuentoPct) / 100);
+    if (manualAmt > 0) {
+      const manualLbl = descuentoMode === "fijo" ? "DESCUENTO" : `DESCUENTO (${descuentoPct}%)`;
+      discountLines.push({ label: manualLbl, amount: manualAmt });
+    }
   }
 
   const showShipping = entregaTipo === "domicilio" && Number(shippingCost) > 0;
@@ -1072,11 +1077,13 @@ function RemitoModal({ store, onClose, order }) {
   }, [entregaTipo]);
 
   const subtotal = items.reduce((s, i) => s + Number(i.cant) * Number(i.unitario), 0);
-  // Descuento manual (siempre 0 cuando viene de pedido con tier/cupón)
-  const manualDiscAmt = descuentoMode === "fijo"
+  // Cuando hay tier o cupón, IGNORAMOS el descuento manual (es un remito derivado de pedido).
+  // El descuento manual solo aplica para remitos manuales sin tier/cupón.
+  const hasOrderDiscounts = Number(tierDiscAmt) > 0 || Number(couponDiscAmt) > 0;
+  const manualDiscAmt = hasOrderDiscounts ? 0 : (descuentoMode === "fijo"
     ? Math.min(Number(descuentoFijo) || 0, subtotal)
-    : Math.round(subtotal * Number(descuentoPct) / 100);
-  // discAmt total = tier + cupón + manual
+    : Math.round(subtotal * Number(descuentoPct) / 100));
+  // discAmt total = tier + cupón + manual (manual=0 cuando hay tier/cupón)
   const discAmt  = Number(tierDiscAmt) + Number(couponDiscAmt) + manualDiscAmt;
   const shippingAmt = entregaTipo === "domicilio" ? Number(shippingCost) || 0 : 0;
   const total    = subtotal - discAmt + shippingAmt;
