@@ -768,7 +768,7 @@ function idxToLetter(idx) {
   return result;
 }
 
-function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega }) {
+function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega, tierDiscAmt, tierName, tierPct, couponDiscAmt, couponCode, couponPct }) {
   const rowsHtml = items.map((item, idx) => {
     const loteShow = item.lote || loteGlobal || "";
     return `
@@ -782,23 +782,40 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     </tr>`;
   }).join("");
 
-  const discountLabel = descuentoMode === "fijo"
-    ? `DESCUENTO`
-    : `DESCUENTO (${descuentoPct}%)`;
-  const showDiscount = Number(discAmt) > 0;
+  // Líneas de descuento dinámicas: cada concepto va por separado (tier, cupón, manual)
+  const discountLines = [];
+  if (Number(tierDiscAmt) > 0) {
+    const pctStr = tierPct ? ` (${tierPct}%)` : "";
+    const tierLbl = tierName ? `DESCUENTO ${String(tierName).toUpperCase()}${pctStr}` : `DESCUENTO${pctStr}`;
+    discountLines.push({ label: tierLbl, amount: Number(tierDiscAmt) });
+  }
+  if (Number(couponDiscAmt) > 0) {
+    const code = couponCode ? String(couponCode).toUpperCase() : "";
+    discountLines.push({ label: code ? `CUPÓN ${code}` : "CUPÓN", amount: Number(couponDiscAmt) });
+  }
+  // Descuento manual: solo se muestra si NO hay tier/cupón (caso remito manual) y hay descAmt > 0
+  if (discountLines.length === 0 && Number(discAmt) > 0) {
+    const manualLbl = descuentoMode === "fijo" ? "DESCUENTO" : `DESCUENTO (${descuentoPct}%)`;
+    discountLines.push({ label: manualLbl, amount: Number(discAmt) });
+  }
+
   const showShipping = entregaTipo === "domicilio" && Number(shippingCost) > 0;
-  const showSummary  = showDiscount || showShipping;
+  const showSummary  = discountLines.length > 0 || showShipping;
+
+  const discountRowsHtml = discountLines.map((d) => `
+    <tr>
+      <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#c0392b">${d.label}</td>
+      <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px;color:#c0392b">− $${d.amount.toLocaleString("es-AR")},00</td>
+      <td style="border:1px solid #bbb"></td>
+    </tr>`).join("");
+
   const summaryRows = showSummary ? `
     <tr>
       <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#555">SUBTOTAL</td>
       <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px">$${subtotal.toLocaleString("es-AR")},00</td>
       <td style="border:1px solid #bbb"></td>
     </tr>
-    ${showDiscount ? `<tr>
-      <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#c0392b">${discountLabel}</td>
-      <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px;color:#c0392b">− $${discAmt.toLocaleString("es-AR")},00</td>
-      <td style="border:1px solid #bbb"></td>
-    </tr>` : ""}
+    ${discountRowsHtml}
     ${showShipping ? `<tr>
       <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#1c6cae">ENVÍO A DOMICILIO</td>
       <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px;color:#1c6cae">+ $${Number(shippingCost).toLocaleString("es-AR")},00</td>
@@ -890,11 +907,14 @@ function buildRemitoFromOrder(order) {
   // Subtotal: usar el del pedido si existe (es lo que realmente se calculó), si no, recalcular
   const subtotalOrder = order.subtotal ?? items.reduce((s, i) => s + i.cant * i.unitario, 0);
 
-  // Descuento total = tier + cupón. Esto es lo que efectivamente descontó el pedido.
-  const tierDisc   = order.tierDiscAmt   || 0;
-  const couponDisc = order.couponDiscAmt || 0;
-  const discAmt    = tierDisc + couponDisc;
-  const descuentoPct = (discAmt && subtotalOrder) ? Math.round((discAmt / subtotalOrder) * 100) : 0;
+  // Descuentos separados: tier (mayorista/distribuidor) y cupón van en líneas distintas
+  const tierDiscAmt   = order.tierDiscAmt   || 0;
+  const couponDiscAmt = order.couponDiscAmt || 0;
+  const tierName  = order.tierName  || "";
+  const couponCode = order.couponCode || "";
+  const tierPct   = (tierDiscAmt   && subtotalOrder) ? Math.round((tierDiscAmt   / subtotalOrder) * 100) : 0;
+  const couponPct = (couponDiscAmt && subtotalOrder) ? Math.round((couponDiscAmt / subtotalOrder) * 100) : 0;
+  const discAmt   = tierDiscAmt + couponDiscAmt;
 
   // Envío
   const entregaTipo  = order.entregaTipo  || "sucursal";
@@ -908,6 +928,8 @@ function buildRemitoFromOrder(order) {
   if (order.remito) {
     return {
       datosDespacho: REMITO_DESPACHO_DEFAULT,
+      tierDiscAmt, tierName, tierPct,
+      couponDiscAmt, couponCode, couponPct,
       ...order.remito,
       dni: order.remito.dni || order.dni || "",
     };
@@ -917,7 +939,11 @@ function buildRemitoFromOrder(order) {
     numero, fecha,
     cliente: order.name || "", dni: order.dni || "",
     items,
-    descuentoMode: "pct", descuentoPct, descuentoFijo: 0,
+    // Descuento manual = 0 cuando viene de pedido (tier y cupón ya están separados)
+    descuentoMode: "pct", descuentoPct: 0, descuentoFijo: 0,
+    // Descuentos del pedido para mostrar en líneas separadas
+    tierDiscAmt, tierName, tierPct,
+    couponDiscAmt, couponCode, couponPct,
     subtotal: subtotalOrder, discAmt, total,
     loteGlobal: "",
     entregaTipo, shippingCost,
@@ -992,14 +1018,9 @@ function RemitoModal({ store, onClose, order }) {
     return `${y}${m}${d}-${rnd}`;
   };
 
-  const calcDiscountPct = () => {
-    if (!order) return 0;
-    const tier = order.tierDiscAmt || 0;
-    const coupon = order.couponDiscAmt || 0;
-    const totalDisc = tier + coupon;
-    if (totalDisc && order.subtotal) return Math.round((totalDisc / order.subtotal) * 100);
-    return 0;
-  };
+  // Cuando viene un pedido con tier/cupón, no usamos un descuento manual: cada concepto
+  // se muestra como línea separada. Por eso devolvemos 0 acá.
+  const calcDiscountPct = () => 0;
 
   const initItems = () => {
     if (order?.remito?.items) return order.remito.items.map((i) => ({ ...i, id: i.id || Math.random().toString(36).slice(2) }));
@@ -1023,6 +1044,11 @@ function RemitoModal({ store, onClose, order }) {
   const [descuentoMode, setDescuentoMode]   = useStateA(order?.remito?.descuentoMode || "pct"); // "pct" | "fijo"
   const [descuentoPct,  setDescuentoPct]    = useStateA(order?.remito?.descuentoPct ?? calcDiscountPct());
   const [descuentoFijo, setDescuentoFijo]   = useStateA(order?.remito?.descuentoFijo ?? 0);
+  // Descuentos del pedido (tier y cupón) — se muestran en líneas separadas y no se editan acá
+  const tierDiscAmt   = order?.remito?.tierDiscAmt   ?? order?.tierDiscAmt   ?? 0;
+  const couponDiscAmt = order?.remito?.couponDiscAmt ?? order?.couponDiscAmt ?? 0;
+  const tierName      = order?.remito?.tierName      ?? order?.tierName      ?? "";
+  const couponCode    = order?.remito?.couponCode    ?? order?.couponCode    ?? "";
   // Nuevos campos
   const [loteGlobal, setLoteGlobal]               = useStateA(order?.remito?.loteGlobal || "");
   const [entregaTipo, setEntregaTipo]             = useStateA(order?.remito?.entregaTipo || order?.entregaTipo || "sucursal");
@@ -1046,12 +1072,18 @@ function RemitoModal({ store, onClose, order }) {
   }, [entregaTipo]);
 
   const subtotal = items.reduce((s, i) => s + Number(i.cant) * Number(i.unitario), 0);
-  const discAmt  = descuentoMode === "fijo"
+  // Descuento manual (siempre 0 cuando viene de pedido con tier/cupón)
+  const manualDiscAmt = descuentoMode === "fijo"
     ? Math.min(Number(descuentoFijo) || 0, subtotal)
     : Math.round(subtotal * Number(descuentoPct) / 100);
+  // discAmt total = tier + cupón + manual
+  const discAmt  = Number(tierDiscAmt) + Number(couponDiscAmt) + manualDiscAmt;
   const shippingAmt = entregaTipo === "domicilio" ? Number(shippingCost) || 0 : 0;
   const total    = subtotal - discAmt + shippingAmt;
   const totalCant = items.reduce((s, i) => s + Number(i.cant), 0);
+  // Porcentajes para mostrar en líneas separadas
+  const tierPct   = (tierDiscAmt   && subtotal) ? Math.round((Number(tierDiscAmt)   / subtotal) * 100) : 0;
+  const couponPct = (couponDiscAmt && subtotal) ? Math.round((Number(couponDiscAmt) / subtotal) * 100) : 0;
 
   const addItem    = () => setItems((prev) => [...prev, { id: Date.now().toString(), desc: "", cant: 1, unitario: 0, lote: "" }]);
   const removeItem = (id) => setItems((prev) => prev.length > 1 ? prev.filter((i) => i.id !== id) : prev);
@@ -1069,6 +1101,8 @@ function RemitoModal({ store, onClose, order }) {
   const remitoData = () => ({
     numero, fecha, cliente, dni, items,
     descuentoMode, descuentoPct: Number(descuentoPct), descuentoFijo: Number(descuentoFijo) || 0,
+    tierDiscAmt: Number(tierDiscAmt) || 0, tierName, tierPct,
+    couponDiscAmt: Number(couponDiscAmt) || 0, couponCode, couponPct,
     loteGlobal, entregaTipo, shippingCost: Number(shippingCost) || 0,
     datosDespacho, domicilioEntrega,
     subtotal, discAmt, shippingAmt, total,
@@ -1252,9 +1286,19 @@ function RemitoModal({ store, onClose, order }) {
             {(discAmt > 0 || shippingAmt > 0) && (
               <div style={{ textAlign: "right", fontSize: 13, color: "var(--ink-2)" }}>
                 <div>Subtotal: {fmtPrice(subtotal)}</div>
-                {discAmt > 0 && (
+                {Number(tierDiscAmt) > 0 && (
                   <div style={{ color: "#c0392b" }}>
-                    Descuento {descuentoMode === "pct" ? `(${descuentoPct}%)` : "(monto fijo)"}: − {fmtPrice(discAmt)}
+                    Descuento {tierName || ""}{tierPct ? ` (${tierPct}%)` : ""}: − {fmtPrice(Number(tierDiscAmt))}
+                  </div>
+                )}
+                {Number(couponDiscAmt) > 0 && (
+                  <div style={{ color: "#c0392b" }}>
+                    Cupón {couponCode}: − {fmtPrice(Number(couponDiscAmt))}
+                  </div>
+                )}
+                {manualDiscAmt > 0 && (
+                  <div style={{ color: "#c0392b" }}>
+                    Descuento {descuentoMode === "pct" ? `(${descuentoPct}%)` : "(monto fijo)"}: − {fmtPrice(manualDiscAmt)}
                   </div>
                 )}
                 {shippingAmt > 0 && (
