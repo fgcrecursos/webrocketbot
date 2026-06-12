@@ -753,12 +753,27 @@ function BannerEditor({ store, bannerId, onClose }) {
 // =====================================================================
 // REMITO — generador de HTML reutilizable
 // =====================================================================
+const REMITO_COLOR = "#ef7911"; // color institucional de la marca para casillas destacadas
+const REMITO_LAO_TSE = "\"Las palabras elegantes no son sinceras; las palabras sinceras, no son elegantes.\"  \"Lao Tse\"";
+const REMITO_DESPACHO_DEFAULT = "DESPACHO PRODUCTO FINAL  R-DPF-BPN.01";
+
+// Convierte índice 0..N en letras A, B, C, ..., Z, AA, AB, ...
+function idxToLetter(idx) {
+  let n = idx;
+  let result = "";
+  do {
+    result = String.fromCharCode(65 + (n % 26)) + result;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return result;
+}
+
 function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega }) {
   const rowsHtml = items.map((item, idx) => {
     const loteShow = item.lote || loteGlobal || "";
     return `
     <tr style="background:${idx % 2 === 0 ? "#f0f4f8" : "#fff"}">
-      <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px">${idx + 1}</td>
+      <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px;font-weight:700">${idxToLetter(idx)}</td>
       <td style="border:1px solid #bbb;padding:7px 10px;font-size:12px">${item.desc || "—"}</td>
       <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px">${item.cant}</td>
       <td style="text-align:right;border:1px solid #bbb;padding:7px 10px;font-size:12px">$${Number(item.unitario).toLocaleString("es-AR")},00</td>
@@ -824,19 +839,22 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     <td style="border:1px solid #bbb;padding:6px;text-align:center;font-weight:700;font-size:11px;letter-spacing:2px">CONTROL</td>
   </tr>
   <tr style="background:#e0e0e0">
-    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">N°</td>
-    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px">ITEM</td>
+    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">ÍTEM</td>
+    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px">DESCRIPCIÓN</td>
     <td style="border:1px solid #bbb;padding:8px 4px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">CANT</td>
     <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">UNITARIO</td>
     <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">TOTAL</td>
     <td style="border:1px solid #bbb;padding:8px 6px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">LOTE</td>
   </tr>
   ${rowsHtml}${summaryRows}
-  <tr style="background:#f5c842">
-    <td colspan="2" style="border:1px solid #bbb;padding:10px 14px">${loteGlobal ? `<div style="font-size:10px;font-weight:700">LOTE GENERAL</div><div style="font-size:13px;font-weight:700">${loteGlobal}</div>` : ""}</td>
-    <td style="border:1px solid #bbb;padding:10px 4px;text-align:center;font-weight:700;font-size:18px">${totalCant}</td>
-    <td colspan="2" style="border:1px solid #bbb;padding:10px;text-align:right;font-weight:700;font-size:16px">$${total.toLocaleString("es-AR")},00</td>
-    <td style="border:1px solid #bbb;padding:8px 6px">
+  <tr style="background:${REMITO_COLOR};color:#fff">
+    <td colspan="2" style="border:1px solid #bbb;padding:10px 14px;vertical-align:middle">
+      <div style="font-size:10px;font-style:italic;line-height:1.4">${REMITO_LAO_TSE}</div>
+      ${loteGlobal ? `<div style="margin-top:6px;font-size:10px;font-weight:700;letter-spacing:1px">LOTE GENERAL: <span style="font-weight:700">${loteGlobal}</span></div>` : ""}
+    </td>
+    <td style="border:1px solid #bbb;padding:10px 4px;text-align:center;font-weight:700;font-size:18px;color:#fff">${totalCant}</td>
+    <td colspan="2" style="border:1px solid #bbb;padding:10px;text-align:right;font-weight:700;font-size:16px;color:#fff">$${total.toLocaleString("es-AR")},00</td>
+    <td style="border:1px solid #bbb;padding:8px 6px;color:#fff">
       <div style="font-size:9px;font-weight:700;margin-bottom:3px">TRANSFERENCIAS:</div>
       <div style="font-size:9px">ALIAS: SOMOS.SETAS</div>
       <div style="font-size:9px">BANCO: GALICIA</div>
@@ -847,10 +865,20 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
 ${despachoBlock}`;
 }
 
-// Genera datos de remito a partir de un pedido (usa el remito guardado si existe,
-// sino lo deriva del pedido con descuento del tier)
+// Genera datos de remito a partir de un pedido.
+// Si ya existe un remito guardado (order.remito), lo retorna pero garantiza que tenga
+// los campos nuevos (datosDespacho default, totales recalculados con shipping, etc).
+// Para pedidos sin remito guardado, deriva los valores DIRECTAMENTE del pedido para
+// que el remito coincida exactamente con lo que pagó el cliente.
 function buildRemitoFromOrder(order) {
-  if (order.remito) return order.remito;
+  // Datos comunes
+  const today  = new Date(order.ts);
+  const fecha  = today.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const numero = `${today.getFullYear()}${String(today.getMonth()+1).padStart(2,"0")}${String(today.getDate()).padStart(2,"0")}-${order.id.slice(-3).toUpperCase()}`;
+  const domicilioParts = [order.domicilio, order.city, order.postalCode].filter(Boolean);
+  const domicilioEntregaAuto = domicilioParts.join(", ");
+
+  // Items SIEMPRE desde los del pedido original (precios reales pagados)
   const items = (order.items || []).map((i, idx) => ({
     id: String(idx + 1),
     desc: `${i.productName} — ${i.presLabel}`,
@@ -858,25 +886,43 @@ function buildRemitoFromOrder(order) {
     unitario: i.price,
     lote: "",
   }));
-  const today = new Date(order.ts);
-  const fecha = today.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
-  const numero = `${today.getFullYear()}${String(today.getMonth()+1).padStart(2,"0")}${String(today.getDate()).padStart(2,"0")}-${order.id.slice(-3).toUpperCase()}`;
-  const descuentoPct = (order.tierDiscAmt && order.subtotal) ? Math.round((order.tierDiscAmt / order.subtotal) * 100) : 0;
-  const subtotal = items.reduce((s, i) => s + i.cant * i.unitario, 0);
-  const discAmt  = Math.round(subtotal * descuentoPct / 100);
-  const total    = subtotal - discAmt;
-  const entregaTipo  = order.entregaTipo || "sucursal";
+
+  // Subtotal: usar el del pedido si existe (es lo que realmente se calculó), si no, recalcular
+  const subtotalOrder = order.subtotal ?? items.reduce((s, i) => s + i.cant * i.unitario, 0);
+
+  // Descuento total = tier + cupón. Esto es lo que efectivamente descontó el pedido.
+  const tierDisc   = order.tierDiscAmt   || 0;
+  const couponDisc = order.couponDiscAmt || 0;
+  const discAmt    = tierDisc + couponDisc;
+  const descuentoPct = (discAmt && subtotalOrder) ? Math.round((discAmt / subtotalOrder) * 100) : 0;
+
+  // Envío
+  const entregaTipo  = order.entregaTipo  || "sucursal";
   const shippingCost = order.shippingCost || 0;
-  // Domicilio inicial: el del pedido + ciudad/CP si están
-  const domicilioParts = [order.domicilio, order.city, order.postalCode].filter(Boolean);
-  const domicilioEntrega = domicilioParts.join(", ");
-  const datosDespacho = "";
-  const loteGlobal = "";
+  const shippingAmt  = entregaTipo === "domicilio" ? shippingCost : 0;
+
+  // Total: el del pedido es la verdad. Si no está, lo reconstruimos.
+  const total = order.total ?? (subtotalOrder - discAmt + shippingAmt);
+
+  // Si ya tiene remito guardado, lo respetamos pero garantizamos defaults para los campos nuevos
+  if (order.remito) {
+    return {
+      datosDespacho: REMITO_DESPACHO_DEFAULT,
+      ...order.remito,
+      dni: order.remito.dni || order.dni || "",
+    };
+  }
+
   return {
-    numero, fecha, cliente: order.name || "", dni: order.dni || "", items,
+    numero, fecha,
+    cliente: order.name || "", dni: order.dni || "",
+    items,
     descuentoMode: "pct", descuentoPct, descuentoFijo: 0,
-    subtotal, discAmt, total,
-    loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega,
+    subtotal: subtotalOrder, discAmt, total,
+    loteGlobal: "",
+    entregaTipo, shippingCost,
+    datosDespacho: REMITO_DESPACHO_DEFAULT,
+    domicilioEntrega: domicilioEntregaAuto,
   };
 }
 
@@ -948,7 +994,10 @@ function RemitoModal({ store, onClose, order }) {
 
   const calcDiscountPct = () => {
     if (!order) return 0;
-    if (order.tierDiscAmt && order.subtotal) return Math.round((order.tierDiscAmt / order.subtotal) * 100);
+    const tier = order.tierDiscAmt || 0;
+    const coupon = order.couponDiscAmt || 0;
+    const totalDisc = tier + coupon;
+    if (totalDisc && order.subtotal) return Math.round((totalDisc / order.subtotal) * 100);
     return 0;
   };
 
@@ -978,7 +1027,7 @@ function RemitoModal({ store, onClose, order }) {
   const [loteGlobal, setLoteGlobal]               = useStateA(order?.remito?.loteGlobal || "");
   const [entregaTipo, setEntregaTipo]             = useStateA(order?.remito?.entregaTipo || order?.entregaTipo || "sucursal");
   const [shippingCost, setShippingCost]           = useStateA(order?.remito?.shippingCost ?? order?.shippingCost ?? 0);
-  const [datosDespacho, setDatosDespacho]         = useStateA(order?.remito?.datosDespacho || "");
+  const [datosDespacho, setDatosDespacho]         = useStateA(order?.remito?.datosDespacho || "DESPACHO PRODUCTO FINAL  R-DPF-BPN.01");
   const [domicilioEntrega, setDomicilioEntrega]   = useStateA(
     order?.remito?.domicilioEntrega ||
     [order?.domicilio, order?.city, order?.postalCode].filter(Boolean).join(", ") ||
