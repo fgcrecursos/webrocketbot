@@ -1842,21 +1842,567 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
 // =====================================================================
 // ADMIN SHELL / ROUTER
 // =====================================================================
+// =====================================================================
+// CUSTOMERS — helpers
+// =====================================================================
+function groupCustomersFromOrders(orders) {
+  const map = new Map();
+  for (const o of orders) {
+    const key = (o.dni || o.email || o.name || "").trim().toLowerCase();
+    if (!key) continue;
+    if (!map.has(key)) {
+      map.set(key, {
+        key, name: o.name || "", dni: o.dni || "", email: o.email || "",
+        contact: o.contact || "", domicilio: o.domicilio || "", city: o.city || "", postalCode: o.postalCode || "",
+        orderCount: 0, totalSpent: 0, totalPaid: 0, totalPending: 0,
+        firstOrder: o.ts, lastOrder: o.ts, orders: [],
+      });
+    }
+    const c = map.get(key);
+    c.orderCount++;
+    const total = Number(o.total) || 0;
+    const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+    c.totalSpent += total;
+    c.totalPaid += paid;
+    if (o.paymentStatus !== "anulado") c.totalPending += (total - paid);
+    if (o.ts < c.firstOrder) c.firstOrder = o.ts;
+    if (o.ts > c.lastOrder) {
+      c.lastOrder = o.ts;
+      // Tomar los datos más recientes del cliente
+      if (o.name) c.name = o.name;
+      if (o.email) c.email = o.email;
+      if (o.contact) c.contact = o.contact;
+      if (o.domicilio) c.domicilio = o.domicilio;
+      if (o.city) c.city = o.city;
+      if (o.postalCode) c.postalCode = o.postalCode;
+    }
+    c.orders.push(o);
+  }
+  return Array.from(map.values()).sort((a, b) => b.lastOrder - a.lastOrder);
+}
+
+function exportCustomersAsExcel(customers, filename = "clientes.xls") {
+  const headers = `<tr style="background:#ef7911;color:#fff;font-weight:700">
+    <th style="border:1px solid #888;padding:6px 10px">Nombre</th>
+    <th style="border:1px solid #888;padding:6px 10px">DNI</th>
+    <th style="border:1px solid #888;padding:6px 10px">Email</th>
+    <th style="border:1px solid #888;padding:6px 10px">Contacto</th>
+    <th style="border:1px solid #888;padding:6px 10px">Domicilio</th>
+    <th style="border:1px solid #888;padding:6px 10px">Localidad</th>
+    <th style="border:1px solid #888;padding:6px 10px">CP</th>
+    <th style="border:1px solid #888;padding:6px 10px">Pedidos</th>
+    <th style="border:1px solid #888;padding:6px 10px">Total comprado</th>
+    <th style="border:1px solid #888;padding:6px 10px">Pagado</th>
+    <th style="border:1px solid #888;padding:6px 10px">Saldo pendiente</th>
+    <th style="border:1px solid #888;padding:6px 10px">Primera compra</th>
+    <th style="border:1px solid #888;padding:6px 10px">Última compra</th>
+  </tr>`;
+  const rows = customers.map(c => `<tr>
+    <td style="border:1px solid #bbb;padding:5px 10px">${c.name || "—"}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px">${c.dni || ""}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px">${c.email || ""}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px">${c.contact || ""}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px">${c.domicilio || ""}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px">${c.city || ""}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px">${c.postalCode || ""}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px;text-align:center">${c.orderCount}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px;text-align:right">$${c.totalSpent.toLocaleString("es-AR")}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px;text-align:right;color:#2a9d5c">$${c.totalPaid.toLocaleString("es-AR")}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px;text-align:right;color:#c0392b">$${c.totalPending.toLocaleString("es-AR")}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px">${new Date(c.firstOrder).toLocaleDateString("es-AR")}</td>
+    <td style="border:1px solid #bbb;padding:5px 10px">${new Date(c.lastOrder).toLocaleDateString("es-AR")}</td>
+  </tr>`).join("");
+
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head><meta charset="UTF-8"/>
+<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet>
+<x:Name>Clientes</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions>
+</x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->
+</head><body><table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px">
+${headers}${rows}</table></body></html>`;
+  const blob = new Blob(["﻿" + html], { type: "application/vnd.ms-excel" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a"); a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// =====================================================================
+// CLIENTES
+// =====================================================================
+function AdminClientes({ store }) {
+  const [search, setSearch] = useStateA("");
+  const [selectedKeys, setSelectedKeys] = useStateA(() => new Set());
+
+  const customers = useMemoA(() => groupCustomersFromOrders(store.orders), [store.orders]);
+  const filtered = useMemoA(() => {
+    if (!search.trim()) return customers;
+    const q = search.toLowerCase();
+    return customers.filter(c =>
+      (c.name || "").toLowerCase().includes(q) ||
+      (c.dni || "").toLowerCase().includes(q) ||
+      (c.email || "").toLowerCase().includes(q) ||
+      (c.contact || "").toLowerCase().includes(q) ||
+      (c.city || "").toLowerCase().includes(q)
+    );
+  }, [customers, search]);
+
+  const toggle = (key) => setSelectedKeys(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const allVisibleSelected = filtered.length > 0 && filtered.every(c => selectedKeys.has(c.key));
+  const toggleAll = () => setSelectedKeys(prev => {
+    if (allVisibleSelected) { const n = new Set(prev); filtered.forEach(c => n.delete(c.key)); return n; }
+    const n = new Set(prev); filtered.forEach(c => n.add(c.key)); return n;
+  });
+
+  const exportSelected = () => {
+    const selected = customers.filter(c => selectedKeys.has(c.key));
+    if (!selected.length) return;
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    exportCustomersAsExcel(selected, `clientes_${stamp}.xls`);
+  };
+  const exportAll = () => {
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    exportCustomersAsExcel(customers, `clientes_todos_${stamp}.xls`);
+  };
+
+  return (
+    <div>
+      <div className="admin-head">
+        <div>
+          <h1>Clientes</h1>
+          <div className="sub">{customers.length} clientes únicos derivados de los pedidos.</div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          {selectedKeys.size > 0 && (
+            <button className="btn-primary" onClick={exportSelected}>
+              Exportar {selectedKeys.size} seleccionados
+            </button>
+          )}
+          <button className="btn-ghost" onClick={exportAll}>Exportar todos</button>
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-head">
+          <input
+            type="text" placeholder="Buscar por nombre, DNI, email, contacto…"
+            value={search} onChange={(e) => setSearch(e.target.value)}
+            style={{border: "1px solid var(--line-2)", borderRadius: 6, padding: "8px 12px", fontSize: 13, width: 360}}
+          />
+          <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--ink-3)", fontFamily: "var(--mono)" }}>
+            {filtered.length} de {customers.length}
+          </span>
+        </div>
+        {customers.length === 0 ? (
+          <div style={{ padding: 60, textAlign: "center", color: "var(--ink-3)" }}>
+            <p>No hay clientes todavía. Los pedidos generarán clientes automáticamente.</p>
+          </div>
+        ) : (
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th style={{ width: 32 }}>
+                    <input type="checkbox" checked={allVisibleSelected} onChange={toggleAll} style={{ cursor: "pointer" }}/>
+                  </th>
+                  <th>Cliente</th>
+                  <th>DNI</th>
+                  <th>Email</th>
+                  <th>Contacto</th>
+                  <th style={{ textAlign: "right" }}>Pedidos</th>
+                  <th style={{ textAlign: "right" }}>Total</th>
+                  <th style={{ textAlign: "right" }}>Pagado</th>
+                  <th style={{ textAlign: "right" }}>Saldo</th>
+                  <th>Última compra</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map(c => (
+                  <tr key={c.key} style={selectedKeys.has(c.key) ? { background: "var(--primary-soft)" } : undefined}>
+                    <td>
+                      <input type="checkbox" checked={selectedKeys.has(c.key)} onChange={() => toggle(c.key)} style={{ cursor: "pointer" }}/>
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{c.name || "—"}</div>
+                      <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{c.city}</div>
+                    </td>
+                    <td className="mono" style={{ fontSize: 11 }}>{c.dni || "—"}</td>
+                    <td style={{ fontSize: 12 }}>{c.email || "—"}</td>
+                    <td style={{ fontSize: 12 }}>{c.contact || "—"}</td>
+                    <td style={{ textAlign: "right" }} className="mono">{c.orderCount}</td>
+                    <td style={{ textAlign: "right" }} className="mono">{fmtPrice(c.totalSpent)}</td>
+                    <td style={{ textAlign: "right", color: "#2a9d5c" }} className="mono">{fmtPrice(c.totalPaid)}</td>
+                    <td style={{ textAlign: "right", color: c.totalPending > 0 ? "#c0392b" : "var(--ink-3)", fontWeight: c.totalPending > 0 ? 700 : 400 }} className="mono">
+                      {fmtPrice(c.totalPending)}
+                    </td>
+                    <td style={{ fontSize: 12 }}>{new Date(c.lastOrder).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// CUENTA CORRIENTE
+// =====================================================================
+function AdminCuentaCorriente({ store }) {
+  const [selectedCustomerKey, setSelectedCustomerKey] = useStateA(null);
+  const [monthFilter, setMonthFilter] = useStateA("todos"); // "todos" | "YYYY-MM"
+  const [filterSaldo, setFilterSaldo] = useStateA("todos"); // "todos" | "con-saldo" | "sin-saldo"
+
+  const customers = useMemoA(() => groupCustomersFromOrders(store.orders), [store.orders]);
+
+  // Meses con pedidos
+  const months = useMemoA(() => {
+    const set = new Set();
+    store.orders.forEach(o => {
+      const d = new Date(o.ts);
+      set.add(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`);
+    });
+    return Array.from(set).sort().reverse();
+  }, [store.orders]);
+
+  const monthLabel = (ym) => {
+    const [y, m] = ym.split("-");
+    const meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+    return `${meses[parseInt(m,10)-1]} ${y}`;
+  };
+
+  const filteredCustomers = useMemoA(() => {
+    return customers.filter(c => {
+      if (filterSaldo === "con-saldo" && c.totalPending <= 0) return false;
+      if (filterSaldo === "sin-saldo" && c.totalPending > 0) return false;
+      return true;
+    });
+  }, [customers, filterSaldo]);
+
+  const selectedCustomer = customers.find(c => c.key === selectedCustomerKey);
+
+  // Totales del mes seleccionado
+  const monthTotals = useMemoA(() => {
+    if (monthFilter === "todos") return null;
+    const monthOrders = store.orders.filter(o => {
+      const d = new Date(o.ts);
+      return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}` === monthFilter;
+    });
+    let ventas = 0, cobrado = 0, pendiente = 0, efectivo = 0, transferencia = 0, anulado = 0;
+    monthOrders.forEach(o => {
+      if (o.paymentStatus === "anulado") { anulado++; return; }
+      const total = Number(o.total) || 0;
+      ventas += total;
+      const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto)||0), 0);
+      cobrado += paid;
+      pendiente += (total - paid);
+      (o.payments || []).forEach(p => {
+        if (p.metodo === "Efectivo") efectivo += Number(p.monto)||0;
+        else if (p.metodo === "Transferencia") transferencia += Number(p.monto)||0;
+      });
+    });
+    return { ventas, cobrado, pendiente, efectivo, transferencia, anulado, count: monthOrders.length };
+  }, [store.orders, monthFilter]);
+
+  return (
+    <div>
+      <div className="admin-head">
+        <div>
+          <h1>Cuenta corriente</h1>
+          <div className="sub">Saldos pendientes por cliente — ventas y pagos por mes.</div>
+        </div>
+      </div>
+
+      {/* Filtros y resumen mensual */}
+      <div className="panel">
+        <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+          <div className="chip-row" style={{ alignItems: "center" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>Mes:</span>
+            <button className={"chip" + (monthFilter === "todos" ? " is-active" : "")} onClick={() => setMonthFilter("todos")}>Todos</button>
+            {months.slice(0, 6).map(ym => (
+              <button key={ym} className={"chip" + (monthFilter === ym ? " is-active" : "")} onClick={() => setMonthFilter(ym)}>{monthLabel(ym)}</button>
+            ))}
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 16 }}>Saldo:</span>
+            <button className={"chip" + (filterSaldo === "todos" ? " is-active" : "")} onClick={() => setFilterSaldo("todos")}>Todos</button>
+            <button className={"chip" + (filterSaldo === "con-saldo" ? " is-active" : "")} onClick={() => setFilterSaldo("con-saldo")}>Con deuda</button>
+            <button className={"chip" + (filterSaldo === "sin-saldo" ? " is-active" : "")} onClick={() => setFilterSaldo("sin-saldo")}>Saldadas</button>
+          </div>
+        </div>
+        {monthTotals && (
+          <div style={{ padding: "16px 24px", borderBottom: "1px solid var(--line)", display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12, background: "var(--bg-2)" }}>
+            <CCStat label="Ventas mes" value={fmtPrice(monthTotals.ventas)}/>
+            <CCStat label="Cobrado"    value={fmtPrice(monthTotals.cobrado)} color="#2a9d5c"/>
+            <CCStat label="Pendiente"  value={fmtPrice(monthTotals.pendiente)} color="#c0392b"/>
+            <CCStat label="Efectivo"   value={fmtPrice(monthTotals.efectivo)}/>
+            <CCStat label="Transfer."  value={fmtPrice(monthTotals.transferencia)}/>
+            <CCStat label="Anulados"   value={String(monthTotals.anulado)}/>
+          </div>
+        )}
+
+        {/* Layout: lista de clientes + detalle */}
+        <div style={{ display: "grid", gridTemplateColumns: selectedCustomer ? "320px 1fr" : "1fr", minHeight: 400 }}>
+          <div style={{ borderRight: selectedCustomer ? "1px solid var(--line)" : "none", overflowY: "auto", maxHeight: 600 }}>
+            {filteredCustomers.length === 0 ? (
+              <div style={{ padding: 40, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Sin clientes para mostrar.</div>
+            ) : filteredCustomers.map(c => (
+              <button
+                key={c.key}
+                onClick={() => setSelectedCustomerKey(c.key)}
+                style={{
+                  display: "block", width: "100%", textAlign: "left",
+                  padding: "12px 16px", border: "none", borderBottom: "1px solid var(--line)",
+                  background: selectedCustomerKey === c.key ? "var(--primary-soft)" : "white",
+                  cursor: "pointer", fontFamily: "inherit",
+                }}
+              >
+                <div style={{ fontWeight: 600, fontSize: 13 }}>{c.name || "—"}</div>
+                <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 2 }}>{c.dni && `DNI ${c.dni} · `}{c.orderCount} pedido{c.orderCount !== 1 ? "s" : ""}</div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6 }}>
+                  <span style={{ fontSize: 11, color: "var(--ink-3)" }}>Saldo</span>
+                  <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: c.totalPending > 0 ? "#c0392b" : "#2a9d5c" }}>
+                    {fmtPrice(c.totalPending)}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {selectedCustomer && (
+            <CustomerAccountDetail
+              customer={selectedCustomer}
+              monthFilter={monthFilter}
+              store={store}
+              onClose={() => setSelectedCustomerKey(null)}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CCStat({ label, value, color }) {
+  return (
+    <div>
+      <div style={{ fontSize: 10, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}>{label}</div>
+      <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: color || "var(--ink)", marginTop: 2 }}>{value}</div>
+    </div>
+  );
+}
+
+function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
+  const [paymentOrderId, setPaymentOrderId] = useStateA(null);
+
+  // Filtrar pedidos del cliente por mes si aplica
+  const orders = useMemoA(() => {
+    let list = [...customer.orders].sort((a, b) => b.ts - a.ts);
+    if (monthFilter !== "todos") {
+      list = list.filter(o => {
+        const d = new Date(o.ts);
+        return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}` === monthFilter;
+      });
+    }
+    return list;
+  }, [customer.orders, monthFilter]);
+
+  const paymentOrder = paymentOrderId ? store.orders.find(o => o.id === paymentOrderId) : null;
+
+  return (
+    <div style={{ padding: 24 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
+        <div>
+          <h3 style={{ fontFamily: "var(--display)", fontSize: 22, fontWeight: 500, margin: 0 }}>{customer.name}</h3>
+          <div style={{ fontSize: 12, color: "var(--ink-3)", marginTop: 4 }}>
+            {customer.dni && <span>DNI {customer.dni} · </span>}
+            {customer.email && <span>{customer.email} · </span>}
+            {customer.contact && <span>{customer.contact}</span>}
+          </div>
+          {(customer.domicilio || customer.city) && (
+            <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+              📍 {[customer.domicilio, customer.city, customer.postalCode].filter(Boolean).join(", ")}
+            </div>
+          )}
+        </div>
+        <button className="icon-btn" onClick={onClose}><Icon.close width="16" height="16"/></button>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 16 }}>
+        <CCStat label="Total comprado" value={fmtPrice(customer.totalSpent)}/>
+        <CCStat label="Total pagado"   value={fmtPrice(customer.totalPaid)} color="#2a9d5c"/>
+        <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
+      </div>
+
+      {orders.length === 0 ? (
+        <div style={{ padding: 30, textAlign: "center", color: "var(--ink-3)" }}>Sin pedidos en el período seleccionado.</div>
+      ) : (
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead><tr>
+              <th>Fecha</th><th>Remito</th><th style={{textAlign:"right"}}>Monto</th>
+              <th style={{textAlign:"right"}}>Pagado</th><th style={{textAlign:"right"}}>Saldo</th>
+              <th>Estado</th><th></th>
+            </tr></thead>
+            <tbody>
+              {orders.map(o => {
+                const total = Number(o.total) || 0;
+                const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto)||0), 0);
+                const saldo = total - paid;
+                const status = o.paymentStatus || (saldo === 0 ? "pagado" : paid > 0 ? "parcial" : "pendiente");
+                const statusColor = { pagado: "#2a9d5c", parcial: "#e8a317", pendiente: "#c0392b", anulado: "var(--ink-3)" }[status] || "var(--ink-3)";
+                return (
+                  <tr key={o.id}>
+                    <td style={{ fontSize: 12 }}>{new Date(o.ts).toLocaleDateString("es-AR", {day:"2-digit", month:"short", year:"2-digit"})}</td>
+                    <td className="mono" style={{ fontSize: 11 }}>{o.remito?.numero || o.id}</td>
+                    <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(total)}</td>
+                    <td className="mono" style={{ textAlign: "right", color: "#2a9d5c" }}>{fmtPrice(paid)}</td>
+                    <td className="mono" style={{ textAlign: "right", fontWeight: saldo > 0 ? 700 : 400, color: saldo > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(saldo)}</td>
+                    <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: statusColor }}>{status}</span></td>
+                    <td>
+                      <button onClick={() => setPaymentOrderId(o.id)} style={{ fontSize: 11 }}>Pagos</button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {paymentOrder && (
+        <PaymentModal order={paymentOrder} store={store} onClose={() => setPaymentOrderId(null)}/>
+      )}
+    </div>
+  );
+}
+
+function PaymentModal({ order, store, onClose }) {
+  const [payments, setPayments] = useStateA(order.payments || []);
+  const [paymentStatus, setPaymentStatus] = useStateA(order.paymentStatus || "pendiente");
+  const [adminNotes, setAdminNotes] = useStateA(order.adminNotes || "");
+  const [saved, setSaved] = useStateA(false);
+
+  const total = Number(order.total) || 0;
+  const totalPaid = payments.reduce((s, p) => s + (Number(p.monto)||0), 0);
+  const saldo = total - totalPaid;
+
+  const addPayment = () => setPayments(prev => [...prev, {
+    ts: Date.now(),
+    fecha: new Date().toLocaleDateString("es-AR", {day:"2-digit", month:"2-digit", year:"numeric"}),
+    monto: saldo > 0 ? saldo : 0,
+    metodo: "Transferencia",
+    notas: "",
+  }]);
+  const updatePay = (idx, field, val) => setPayments(prev => prev.map((p, i) => i === idx ? { ...p, [field]: val } : p));
+  const removePay = (idx) => setPayments(prev => prev.filter((_, i) => i !== idx));
+
+  // Auto-derivar status según saldo
+  useEffectA(() => {
+    if (paymentStatus === "anulado") return;
+    if (saldo <= 0 && totalPaid > 0) setPaymentStatus("pagado");
+    else if (totalPaid > 0) setPaymentStatus("parcial");
+    else setPaymentStatus("pendiente");
+  }, [totalPaid, saldo]);
+
+  const save = () => {
+    store.updateOrderPayments(order.id, {
+      payments: payments.map(p => ({ ...p, monto: Number(p.monto) || 0 })),
+      paymentStatus,
+      adminNotes,
+    });
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1500);
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 720 }}>
+        <div className="modal-head">
+          <h3>Pagos — {order.remito?.numero || order.id}</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 20 }}>
+            <CCStat label="Monto total" value={fmtPrice(total)}/>
+            <CCStat label="Pagado" value={fmtPrice(totalPaid)} color="#2a9d5c"/>
+            <CCStat label="Saldo" value={fmtPrice(saldo)} color={saldo > 0 ? "#c0392b" : "#2a9d5c"}/>
+          </div>
+
+          <div className="field">
+            <label>Estado del pago</label>
+            <select value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value)}>
+              <option value="pendiente">Pendiente</option>
+              <option value="parcial">Pago parcial</option>
+              <option value="pagado">Pagado</option>
+              <option value="anulado">Anulado</option>
+            </select>
+          </div>
+
+          <div style={{ marginTop: 16 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+              <strong>Pagos registrados</strong>
+              <button className="btn-ghost" onClick={addPayment} style={{ fontSize: 12 }}>+ Agregar pago</button>
+            </div>
+            {payments.length === 0 ? (
+              <p style={{ fontSize: 12, color: "var(--ink-3)" }}>No hay pagos registrados.</p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {payments.map((p, i) => (
+                  <div key={i} style={{ display: "grid", gridTemplateColumns: "110px 1fr 1fr 1.5fr 30px", gap: 6, alignItems: "center", padding: 8, border: "1px solid var(--line)", borderRadius: 6 }}>
+                    <input type="text" value={p.fecha} onChange={(e) => updatePay(i, "fecha", e.target.value)} placeholder="dd/mm/aaaa" style={{ fontSize: 12 }}/>
+                    <input type="number" value={p.monto} onChange={(e) => updatePay(i, "monto", e.target.value)} placeholder="Monto" style={{ fontSize: 12, textAlign: "right" }}/>
+                    <select value={p.metodo} onChange={(e) => updatePay(i, "metodo", e.target.value)} style={{ fontSize: 12 }}>
+                      <option value="Transferencia">Transferencia</option>
+                      <option value="Efectivo">Efectivo</option>
+                      <option value="MercadoPago">MercadoPago</option>
+                      <option value="Otro">Otro</option>
+                    </select>
+                    <input type="text" value={p.notas} onChange={(e) => updatePay(i, "notas", e.target.value)} placeholder="Notas" style={{ fontSize: 12 }}/>
+                    <button onClick={() => removePay(i)} style={{ background: "none", border: "none", color: "var(--ink-3)", cursor: "pointer", fontSize: 18 }}>×</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="field" style={{ marginTop: 16 }}>
+            <label>Notas administrativas</label>
+            <textarea rows="2" value={adminNotes} onChange={(e) => setAdminNotes(e.target.value)} placeholder="Observaciones internas…"/>
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cerrar</button>
+          <button className="btn-primary" onClick={save}>{saved ? "✓ Guardado" : "Guardar pagos"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AdminShell({ store, section }) {
   const [sideOpen, setSideOpen] = useStateA(false);
 
   const items = [
-    { id: "dashboard",  label: "Resumen",        href: "#admin" },
-    { id: "productos",  label: "Productos",       href: "#admin/productos" },
-    { id: "banners",    label: "Banners",         href: "#admin/banners" },
-    { id: "pedidos",    label: "Pedidos",         href: "#admin/pedidos" },
-    { id: "descuentos", label: "Descuentos",      href: "#admin/descuentos" },
-    { id: "config",     label: "Configuración",   href: "#admin/config" },
+    { id: "dashboard",   label: "Resumen",         href: "#admin" },
+    { id: "productos",   label: "Productos",       href: "#admin/productos" },
+    { id: "banners",     label: "Banners",         href: "#admin/banners" },
+    { id: "pedidos",     label: "Pedidos",         href: "#admin/pedidos" },
+    { id: "clientes",    label: "Clientes",        href: "#admin/clientes" },
+    { id: "cuenta",      label: "Cuenta corriente",href: "#admin/cuenta" },
+    { id: "descuentos",  label: "Descuentos",      href: "#admin/descuentos" },
+    { id: "config",      label: "Configuración",   href: "#admin/config" },
   ];
   let content;
   if (section === "productos")  content = <AdminProducts store={store}/>;
   else if (section === "banners")    content = <AdminBanners store={store}/>;
   else if (section === "pedidos")    content = <AdminOrders store={store}/>;
+  else if (section === "clientes")   content = <AdminClientes store={store}/>;
+  else if (section === "cuenta")     content = <AdminCuentaCorriente store={store}/>;
   else if (section === "descuentos") content = <AdminDiscountCodes store={store}/>;
   else if (section === "config")     content = <AdminConfig store={store}/>;
   else content = <AdminDashboard store={store}/>;

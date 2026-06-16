@@ -223,6 +223,19 @@ function useStore() {
       });
   }, []);
 
+  // updateOrderPayments: guarda los datos de pagos (cuenta corriente) dentro del pedido
+  const updateOrderPayments = useCallback((id, paymentData) => {
+    // paymentData: { paymentStatus, payments: [{ ts, monto, metodo, notas }], adminNotes }
+    setOrdersState((prev) => prev.map((o) => o.id === id ? { ...o, ...paymentData } : o));
+    window.sb.from("ss_orders").select("data").eq("id", id).single()
+      .then(({ data: row }) => {
+        const newData = { ...(row?.data || {}), ...paymentData };
+        window.sb.from("ss_orders").update({ data: newData }).eq("id", id)
+          .then(({ error }) => { if (error) console.error("❌ Error guardando pagos:", error.message);
+                                 else console.log("✅ Pagos actualizados:", id); });
+      });
+  }, []);
+
   const setDiscountCodes = useCallback((updater) => {
     setDiscountCodesState((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
@@ -271,7 +284,7 @@ function useStore() {
     banners, setBanners,
     config, setConfig,
     cart, setCart, addToCart, updateQty, removeItem, clearCart,
-    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito,
+    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments,
     discountCodes, setDiscountCodes,
     auth,
     dbLoading,
