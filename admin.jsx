@@ -2078,12 +2078,36 @@ function AdminCuentaCorriente({ store }) {
   };
 
   const filteredCustomers = useMemoA(() => {
-    return customers.filter(c => {
+    let list = customers;
+    // Si filtramos por mes, recalculamos los totales SOLO con pedidos de ese mes
+    // y excluimos clientes sin pedidos en el período.
+    if (monthFilter !== "todos") {
+      const recalc = [];
+      customers.forEach(c => {
+        const ordersInMonth = c.orders.filter(o => {
+          const d = new Date(o.ts);
+          return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}` === monthFilter;
+        });
+        if (ordersInMonth.length === 0) return;
+        let totalSpent = 0, totalPaid = 0, totalPending = 0;
+        ordersInMonth.forEach(o => {
+          const total = Number(o.total) || 0;
+          const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+          if (o.paymentStatus === "anulado") return;
+          totalSpent  += total;
+          totalPaid   += paid;
+          totalPending += (total - paid);
+        });
+        recalc.push({ ...c, orderCount: ordersInMonth.length, totalSpent, totalPaid, totalPending });
+      });
+      list = recalc;
+    }
+    return list.filter(c => {
       if (filterSaldo === "con-saldo" && c.totalPending <= 0) return false;
       if (filterSaldo === "sin-saldo" && c.totalPending > 0) return false;
       return true;
     });
-  }, [customers, filterSaldo]);
+  }, [customers, filterSaldo, monthFilter]);
 
   const selectedCustomer = customers.find(c => c.key === selectedCustomerKey);
 
@@ -2264,7 +2288,19 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
                     <td className="mono" style={{ textAlign: "right", fontWeight: saldo > 0 ? 700 : 400, color: saldo > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(saldo)}</td>
                     <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: statusColor }}>{status}</span></td>
                     <td>
-                      <button onClick={() => setPaymentOrderId(o.id)} style={{ fontSize: 11 }}>Pagos</button>
+                      <button
+                        onClick={() => setPaymentOrderId(o.id)}
+                        style={{
+                          fontSize: 11, fontWeight: 700, letterSpacing: "0.04em",
+                          padding: "6px 14px", borderRadius: 6,
+                          border: "1.5px solid var(--primary)",
+                          background: status === "pagado" ? "transparent" : "var(--primary)",
+                          color: status === "pagado" ? "var(--primary)" : "white",
+                          cursor: "pointer", textTransform: "uppercase",
+                        }}
+                      >
+                        {status === "pagado" ? "Ver pagos" : "Registrar pago"}
+                      </button>
                     </td>
                   </tr>
                 );
