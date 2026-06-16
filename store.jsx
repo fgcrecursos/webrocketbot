@@ -31,18 +31,18 @@ function parseVideoUrl(raw) {
 // ---------- Pricing tiers ----------
 // T_MINORISTA: subtotal >= $150k \u2192 env\u00edo gratis a sucursal, sin descuento
 // T_MAYORISTA: total pagado >= $250k con \u221230% \u2192 subtotal >= $250k / 0.70 \u2248 $357.143
-// T_DISTRIBUIDOR: total pagado >= $500k con \u221245% \u2192 subtotal >= $500k / 0.55 \u2248 $909.091
+// T_DISTRIBUIDOR: total pagado >= $500k con \u221240% \u2192 subtotal >= $500k / 0.60 \u2248 $833.334
 const T_MINORISTA    = 150000;
 const T_MAYORISTA    = Math.ceil(250000 / 0.70); // 357143 \u2192 paga $250k con \u221230%
-const T_DISTRIBUIDOR = Math.ceil(500000 / 0.55); // 909091 \u2192 paga $500k con \u221245%
+const T_DISTRIBUIDOR = Math.ceil(500000 / 0.60); // 833334 \u2192 paga $500k con \u221240%
 
 function getPricingTier(subtotal) {
   if (subtotal >= T_DISTRIBUIDOR) {
-    return { id: "distribuidor", name: "Distribuidor", discount: 0.45, freeShipping: true, freeToBranch: true, next: null };
+    return { id: "distribuidor", name: "Distribuidor", discount: 0.40, freeShipping: true, freeToBranch: true, next: null };
   }
   if (subtotal >= T_MAYORISTA) {
     return { id: "mayorista", name: "Mayorista", discount: 0.30, freeShipping: false, freeToBranch: true,
-      next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \u221245% + env\u00edo gratis \ud83c\udfc6" } };
+      next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \u221240% + env\u00edo gratis \ud83c\udfc6" } };
   }
   if (subtotal >= T_MINORISTA) {
     return { id: "minorista", name: null, discount: 0, freeShipping: false, freeToBranch: true,
@@ -576,7 +576,7 @@ function HomePage({ store, onQuickAdd }) {
               <h3 className="tier-card-title">Distribuidor</h3>
               <p className="tier-card-sub">En compras de $500.000 o más</p>
               <ul className="tier-card-perks">
-                <li>✔ <strong>45% de descuento</strong> en todo el pedido</li>
+                <li>✔ <strong>40% de descuento</strong> en todo el pedido</li>
                 <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>
                 <li>✔ <strong>Envío gratis</strong> a domicilio también</li>
               </ul>
@@ -1078,7 +1078,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                 </div>
               ) : (
                 <div className="tier-reached">
-                  🏆 Precio Distribuidor activo — 45% de descuento + envío gratis
+                  🏆 Precio Distribuidor activo — 40% de descuento + envío gratis
                 </div>
               )}
 

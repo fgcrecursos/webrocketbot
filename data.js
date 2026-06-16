@@ -779,7 +779,7 @@ window.SS_DEFAULT_BANNERS = [
     id: "b4",
     eyebrow: "Beneficios por volumen",
     title: "Más compra, mejor precio",
-    subtitle: "✦ Envío gratis a partir de $150.000  ✦ Mayoristas: desde $250.000 · 30% off + envío gratis  ✦ Distribuidor: desde $500.000 · 45% off + envío gratis",
+    subtitle: "✦ Envío gratis a partir de $150.000  ✦ Mayoristas: desde $250.000 · 30% off + envío gratis  ✦ Distribuidor: desde $500.000 · 40% off + envío gratis",
     ctaLabel: "Ver beneficios",
     ctaHref: "#beneficios",
     bg: "#2D3B2C",
