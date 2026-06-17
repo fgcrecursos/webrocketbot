@@ -773,7 +773,7 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     const loteShow = item.lote || loteGlobal || "";
     return `
     <tr style="background:${idx % 2 === 0 ? "#f0f4f8" : "#fff"}">
-      <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px;font-weight:700">${idxToLetter(idx)}</td>
+      <td width="28" style="width:28px;text-align:center;border:1px solid #bbb;padding:7px 2px;font-size:12px;font-weight:700">${idxToLetter(idx)}</td>
       <td style="border:1px solid #bbb;padding:7px 10px;font-size:12px">${item.desc || "—"}</td>
       <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px">${item.cant}</td>
       <td style="text-align:right;border:1px solid #bbb;padding:7px 10px;font-size:12px">$${Number(item.unitario).toLocaleString("es-AR")},00</td>
@@ -842,7 +842,7 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
 
   return `<table style="width:100%;border-collapse:collapse;border:2px solid #333;table-layout:fixed">
   <colgroup>
-    <col style="width:3%"/><col style="width:36%"/><col style="width:8%"/>
+    <col style="width:28px"/><col style="width:38%"/><col style="width:8%"/>
     <col style="width:16%"/><col style="width:17%"/><col style="width:20%"/>
   </colgroup>
   <tr>
@@ -861,7 +861,7 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     <td style="border:1px solid #bbb;padding:6px;text-align:center;font-weight:700;font-size:11px;letter-spacing:2px">CONTROL</td>
   </tr>
   <tr style="background:#e0e0e0">
-    <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">ÍTEM</td>
+    <td width="28" style="width:28px;border:1px solid #bbb;padding:8px 2px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">ÍTEM</td>
     <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px">DESCRIPCIÓN</td>
     <td style="border:1px solid #bbb;padding:8px 4px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">CANT</td>
     <td style="border:1px solid #bbb;padding:8px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">UNITARIO</td>
