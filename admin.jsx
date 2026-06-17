@@ -754,7 +754,7 @@ function BannerEditor({ store, bannerId, onClose }) {
 // REMITO — generador de HTML reutilizable
 // =====================================================================
 const REMITO_COLOR = "#ef7911"; // color institucional de la marca para casillas destacadas
-const REMITO_LAO_TSE = "\"Las palabras elegantes no son sinceras; las palabras sinceras, no son elegantes.\"  \"Lao Tse\"";
+const REMITO_LAO_TSE = "\"Nada es más blando o flexible que el agua, pero nada puede resistirla.\"  \"Lao Tsu\"";
 const REMITO_DESPACHO_DEFAULT = "DESPACHO PRODUCTO FINAL  R-DPF-BPN.01";
 
 // Convierte índice 0..N en letras A, B, C, ..., Z, AA, AB, ...
@@ -842,8 +842,8 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
 
   return `<table style="width:100%;border-collapse:collapse;border:2px solid #333;table-layout:fixed">
   <colgroup>
-    <col style="width:5%"/><col style="width:38%"/><col style="width:9%"/>
-    <col style="width:16%"/><col style="width:16%"/><col style="width:16%"/>
+    <col style="width:5%"/><col style="width:30%"/><col style="width:9%"/>
+    <col style="width:17%"/><col style="width:17%"/><col style="width:22%"/>
   </colgroup>
   <tr>
     <td colspan="2" rowspan="2" style="border:1px solid #bbb;padding:10px 14px;vertical-align:top">
