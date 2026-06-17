@@ -842,8 +842,8 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
 
   return `<table style="width:100%;border-collapse:collapse;border:2px solid #333;table-layout:fixed">
   <colgroup>
-    <col style="width:5%"/><col style="width:30%"/><col style="width:9%"/>
-    <col style="width:17%"/><col style="width:17%"/><col style="width:22%"/>
+    <col style="width:3%"/><col style="width:36%"/><col style="width:8%"/>
+    <col style="width:16%"/><col style="width:17%"/><col style="width:20%"/>
   </colgroup>
   <tr>
     <td colspan="2" rowspan="2" style="border:1px solid #bbb;padding:10px 14px;vertical-align:top">
