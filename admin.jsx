@@ -829,14 +829,17 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
 
   const despachoBlock = (datosDespacho || domicilioEntrega) ? `
 <table style="width:100%;border-collapse:collapse;border:2px solid #333;margin-top:12px;table-layout:fixed">
-  <colgroup><col style="width:50%"/><col style="width:50%"/></colgroup>
+  <colgroup>
+    <col style="width:28px"/><col style="width:38%"/><col style="width:8%"/>
+    <col style="width:16%"/><col style="width:17%"/><col style="width:20%"/>
+  </colgroup>
   <tr style="background:#e0e0e0">
-    <td style="border:1px solid #bbb;padding:6px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">DATOS DE DESPACHO</td>
-    <td style="border:1px solid #bbb;padding:6px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">DOMICILIO DE ENTREGA</td>
+    <td colspan="3" style="border:1px solid #bbb;padding:6px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">DATOS DE DESPACHO</td>
+    <td colspan="3" style="border:1px solid #bbb;padding:6px 10px;font-weight:700;font-size:11px;letter-spacing:1px;text-align:center">DOMICILIO DE ENTREGA</td>
   </tr>
   <tr>
-    <td style="border:1px solid #bbb;padding:10px;font-size:12px;vertical-align:top;white-space:pre-wrap;min-height:50px">${datosDespacho || ""}</td>
-    <td style="border:1px solid #bbb;padding:10px;font-size:12px;vertical-align:top;white-space:pre-wrap;min-height:50px">${domicilioEntrega || ""}</td>
+    <td colspan="3" style="border:1px solid #bbb;padding:10px;font-size:12px;vertical-align:top;white-space:pre-wrap">${datosDespacho || ""}</td>
+    <td colspan="3" style="border:1px solid #bbb;padding:10px;font-size:12px;vertical-align:top;white-space:pre-wrap">${domicilioEntrega || ""}</td>
   </tr>
 </table>` : "";
 
