@@ -768,6 +768,30 @@ function idxToLetter(idx) {
   return result;
 }
 
+// Genera el número de remito con formato NN-DDMMYY:
+// NN = secuencia del pedido dentro del día (01, 02, ...) según orden cronológico.
+// DDMMYY = fecha del pedido. allOrders se usa para calcular la secuencia diaria.
+function genRemitoNumero(order, allOrders) {
+  const d = order ? new Date(order.ts) : new Date();
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yy = String(d.getFullYear()).slice(-2);
+  const fechaStr = `${dd}${mm}${yy}`;
+
+  let seq = 1;
+  if (order && Array.isArray(allOrders)) {
+    const sameDay = allOrders
+      .filter((o) => {
+        const od = new Date(o.ts);
+        return od.getDate() === d.getDate() && od.getMonth() === d.getMonth() && od.getFullYear() === d.getFullYear();
+      })
+      .sort((a, b) => a.ts - b.ts);
+    const idx = sameDay.findIndex((o) => o.id === order.id);
+    seq = idx >= 0 ? idx + 1 : sameDay.length + 1;
+  }
+  return `${String(seq).padStart(2, "0")}-${fechaStr}`;
+}
+
 function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega, tierDiscAmt, tierName, tierPct, couponDiscAmt, couponCode, couponPct }) {
   const rowsHtml = items.map((item, idx) => {
     const loteShow = item.lote || loteGlobal || "";
@@ -804,8 +828,15 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     }
   }
 
-  const showShipping = entregaTipo === "domicilio" && Number(shippingCost) > 0;
-  const showSummary  = discountLines.length > 0 || showShipping;
+  // Envío: SIEMPRE se muestra una línea según el tipo de entrega seleccionado.
+  const envioLabel = entregaTipo === "domicilio"
+    ? "ENVÍO A DOMICILIO"
+    : entregaTipo === "local"
+      ? "RETIRO EN LOCAL"
+      : "ENVÍO A SUCURSAL";
+  const envioMonto = Number(shippingCost) || 0;
+  const envioValorTxt = envioMonto > 0 ? `+ $${envioMonto.toLocaleString("es-AR")},00` : "GRATIS";
+  const envioColor = envioMonto > 0 ? "#1c6cae" : "#2a9d5c";
 
   const discountRowsHtml = discountLines.map((d) => `
     <tr>
@@ -814,18 +845,18 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
       <td style="border:1px solid #bbb"></td>
     </tr>`).join("");
 
-  const summaryRows = showSummary ? `
+  const summaryRows = `
     <tr>
       <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#555">SUBTOTAL</td>
       <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px">$${subtotal.toLocaleString("es-AR")},00</td>
       <td style="border:1px solid #bbb"></td>
     </tr>
     ${discountRowsHtml}
-    ${showShipping ? `<tr>
-      <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:#1c6cae">ENVÍO A DOMICILIO</td>
-      <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px;color:#1c6cae">+ $${Number(shippingCost).toLocaleString("es-AR")},00</td>
+    <tr>
+      <td colspan="3" style="border:1px solid #bbb;padding:5px 10px;font-size:11px;text-align:right;color:${envioColor}">${envioLabel}</td>
+      <td colspan="2" style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-size:12px;color:${envioColor}">${envioValorTxt}</td>
       <td style="border:1px solid #bbb"></td>
-    </tr>` : ""}` : "";
+    </tr>`;
 
   const despachoBlock = (datosDespacho || domicilioEntrega) ? `
 <table style="width:100%;border-collapse:collapse;border:2px solid #333;margin-top:12px;table-layout:fixed">
@@ -895,11 +926,11 @@ ${despachoBlock}`;
 // los campos nuevos (datosDespacho default, totales recalculados con shipping, etc).
 // Para pedidos sin remito guardado, deriva los valores DIRECTAMENTE del pedido para
 // que el remito coincida exactamente con lo que pagó el cliente.
-function buildRemitoFromOrder(order) {
+function buildRemitoFromOrder(order, allOrders) {
   // Datos comunes
   const today  = new Date(order.ts);
   const fecha  = today.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
-  const numero = `${today.getFullYear()}${String(today.getMonth()+1).padStart(2,"0")}${String(today.getDate()).padStart(2,"0")}-${order.id.slice(-3).toUpperCase()}`;
+  const numero = genRemitoNumero(order, allOrders);
   const domicilioParts = [order.domicilio, order.city, order.postalCode].filter(Boolean);
   const domicilioEntregaAuto = domicilioParts.join(", ");
 
@@ -938,7 +969,10 @@ function buildRemitoFromOrder(order) {
       datosDespacho: REMITO_DESPACHO_DEFAULT,
       tierDiscAmt, tierName, tierPct,
       couponDiscAmt, couponCode, couponPct,
+      entregaTipo, shippingCost,
       ...order.remito,
+      // Número con el formato NN-DDMMYY (corrige remitos guardados con formato viejo)
+      numero,
       dni: order.remito.dni || order.dni || "",
     };
   }
@@ -1018,13 +1052,8 @@ function RemitoModal({ store, onClose, order }) {
   const today = new Date();
   const dateStr = today.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
 
-  const genNumero = () => {
-    const y = today.getFullYear();
-    const m = String(today.getMonth() + 1).padStart(2, "0");
-    const d = String(today.getDate()).padStart(2, "0");
-    const rnd = String(Math.floor(Math.random() * 900 + 100));
-    return `${y}${m}${d}-${rnd}`;
-  };
+  // Número con formato NN-DDMMYY. Si viene de pedido, usa la secuencia diaria; si es manual, 01-DDMMYY de hoy.
+  const genNumero = () => genRemitoNumero(order || null, store?.orders);
 
   // Cuando viene un pedido con tier/cupón, no usamos un descuento manual: cada concepto
   // se muestra como línea separada. Por eso devolvemos 0 acá.
@@ -1046,7 +1075,8 @@ function RemitoModal({ store, onClose, order }) {
 
   const [cliente, setCliente] = useStateA(order?.remito?.cliente || order?.name || "");
   const [dni, setDni]         = useStateA(order?.remito?.dni || order?.dni || "");
-  const [numero, setNumero] = useStateA(order?.remito?.numero || genNumero());
+  // Siempre con el formato NN-DDMMYY (corrige también remitos guardados con formato viejo)
+  const [numero, setNumero] = useStateA(genNumero());
   const [fecha, setFecha] = useStateA(order?.remito?.fecha || dateStr);
   // Descuento puede ser por porcentaje o por monto fijo
   const [descuentoMode, setDescuentoMode]   = useStateA(order?.remito?.descuentoMode || "pct"); // "pct" | "fijo"
@@ -1409,7 +1439,7 @@ function AdminOrders({ store }) {
     if (!orders.length) return;
     // Ordenar por fecha ascendente para que salga en orden cronológico
     orders.sort((a, b) => a.ts - b.ts);
-    const remitos = orders.map(buildRemitoFromOrder);
+    const remitos = orders.map((o) => buildRemitoFromOrder(o, store.orders));
     const today = new Date();
     const stamp = `${today.getFullYear()}${String(today.getMonth()+1).padStart(2,"0")}${String(today.getDate()).padStart(2,"0")}`;
     downloadRemitosAsExcel(remitos, `remitos_${stamp}.xls`);
@@ -1419,7 +1449,7 @@ function AdminOrders({ store }) {
     const orders = store.orders.filter((o) => selectedIds.has(o.id));
     if (!orders.length) return;
     orders.sort((a, b) => a.ts - b.ts);
-    printRemitos(orders.map(buildRemitoFromOrder));
+    printRemitos(orders.map((o) => buildRemitoFromOrder(o, store.orders)));
   };
 
   return (
