@@ -1149,7 +1149,17 @@ function RemitoModal({ store, onClose, order }) {
   });
 
   const handleSave = () => {
-    if (order?.id) store.updateOrderRemito(order.id, remitoData());
+    if (order?.id) {
+      // Sincronizar con el pedido del dashboard: nombre, DNI, total y entrega
+      const overrides = {
+        name: cliente,
+        dni,
+        total,
+        entregaTipo,
+        shippingCost: Number(shippingCost) || 0,
+      };
+      store.updateOrderRemito(order.id, remitoData(), overrides);
+    }
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };

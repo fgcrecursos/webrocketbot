@@ -211,12 +211,14 @@ function useStore() {
       .then(({ error }) => { if (error) console.error("❌ Error eliminando pedido:", error.message); });
   }, []);
 
-  // updateOrderRemito: guarda los datos del remito dentro del pedido
-  const updateOrderRemito = useCallback((id, remitoData) => {
-    setOrdersState((prev) => prev.map((o) => o.id === id ? { ...o, remito: remitoData } : o));
+  // updateOrderRemito: guarda los datos del remito dentro del pedido.
+  // orderOverrides: campos de nivel superior del pedido (name, dni, total, etc.)
+  // que se sincronizan para que el dashboard de pedidos refleje las ediciones del remito.
+  const updateOrderRemito = useCallback((id, remitoData, orderOverrides = {}) => {
+    setOrdersState((prev) => prev.map((o) => o.id === id ? { ...o, ...orderOverrides, remito: remitoData } : o));
     window.sb.from("ss_orders").select("data").eq("id", id).single()
       .then(({ data: row }) => {
-        const newData = { ...(row?.data || {}), remito: remitoData };
+        const newData = { ...(row?.data || {}), ...orderOverrides, remito: remitoData };
         window.sb.from("ss_orders").update({ data: newData }).eq("id", id)
           .then(({ error }) => { if (error) console.error("❌ Error guardando remito:", error.message);
                                  else console.log("✅ Remito guardado:", id); });
