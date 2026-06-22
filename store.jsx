@@ -1249,9 +1249,15 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
 
   const canSend = name.trim() && dni.trim() && email.trim() && domicilio.trim() && city.trim() && contact.trim();
 
-  const send = () => {
-    if (!canSend) return;
-    const url = `https://wa.me/${store.config.whatsapp}?text=${encodeURIComponent(message)}`;
+  // URL de WhatsApp — se calcula en cada render con el mensaje actual.
+  const waUrl = `https://wa.me/${store.config.whatsapp}?text=${encodeURIComponent(message)}`;
+
+  // El botón es un <a href={waUrl}>: la apertura de WhatsApp la hace el navegador
+  // de forma nativa (acción directa del usuario), evitando que los bloqueadores de
+  // pop-ups móviles la cancelen — que era la causa de pedidos que no llegaban a WhatsApp.
+  const handleSendClick = (e) => {
+    if (!canSend) { e.preventDefault(); return; }
+    // 1. Guardar el pedido SIEMPRE (independiente de si WhatsApp abre o no)
     store.addOrder({
       id: "ORD-" + Date.now().toString(36).toUpperCase(),
       ts: Date.now(),
@@ -1265,15 +1271,15 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       total,
       status: "nuevo",
     });
-    // Incrementar contador de usos del cupón
+    // 2. Incrementar contador de usos del cupón
     if (appliedCode) {
       store.setDiscountCodes((prev) =>
         prev.map((dc) => dc.id === appliedCode.id ? { ...dc, usedCount: (dc.usedCount || 0) + 1 } : dc)
       );
     }
-    window.open(url, "_blank");
-    store.clearCart();
-    onClose();
+    // 3. Limpiar carrito y cerrar el modal DESPUÉS de que el navegador inicie la
+    //    navegación al link (target=_blank). Se difiere para no interferir con la apertura.
+    setTimeout(() => { store.clearCart(); onClose(); }, 250);
   };
 
   return (
@@ -1352,9 +1358,24 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
         </div>
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cancelar</button>
-          <button className="btn-primary" style={{background: canSend ? "#25D366" : "var(--line)", cursor: canSend ? "pointer" : "not-allowed"}} onClick={send} disabled={!canSend} title={!canSend ? "Completá los campos obligatorios (*)" : ""}>
+          <a
+            href={waUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-primary"
+            onClick={handleSendClick}
+            aria-disabled={!canSend}
+            title={!canSend ? "Completá los campos obligatorios (*)" : ""}
+            style={{
+              background: canSend ? "#25D366" : "var(--line)",
+              cursor: canSend ? "pointer" : "not-allowed",
+              pointerEvents: canSend ? "auto" : "none",
+              display: "inline-flex", alignItems: "center", gap: 8,
+              textDecoration: "none",
+            }}
+          >
             <img src="assets/whatsapp-logo.png" alt="" style={{width:16,height:16,display:"block"}}/> Enviar por WhatsApp
-          </button>
+          </a>
         </div>
       </div>
     </div>
