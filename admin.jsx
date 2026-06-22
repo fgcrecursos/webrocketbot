@@ -1407,6 +1407,9 @@ function AdminOrders({ store }) {
   const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
   const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 
+  // Pedidos sin gestionar (estado "nuevo"): los que requieren atención.
+  const nuevosCount = store.orders.filter((o) => (o.status || "nuevo") === "nuevo").length;
+
   const filtered = store.orders.filter((o) => {
     // Filtro por estado
     if (filter !== "todos" && o.status !== filter) return false;
@@ -1486,11 +1489,39 @@ function AdminOrders({ store }) {
         </div>
       </div>
 
+      {nuevosCount > 0 && (
+        <div
+          onClick={() => setFilter("nuevo")}
+          style={{
+            display: "flex", alignItems: "center", gap: 12,
+            background: "#fff4e6", border: "1.5px solid #ef7911", borderRadius: "var(--radius)",
+            padding: "14px 18px", marginBottom: 16, cursor: "pointer",
+          }}
+        >
+          <span style={{
+            display: "inline-flex", alignItems: "center", justifyContent: "center",
+            width: 28, height: 28, borderRadius: "50%", background: "#ef7911", color: "white",
+            fontWeight: 700, fontSize: 14, flexShrink: 0,
+          }}>{nuevosCount}</span>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, color: "#b35500", fontSize: 14 }}>
+              {nuevosCount === 1 ? "Tenés 1 pedido sin gestionar" : `Tenés ${nuevosCount} pedidos sin gestionar`}
+            </div>
+            <div style={{ fontSize: 12, color: "#8a5a2b" }}>
+              Hacé clic para verlos. Cambiá su estado a “confirmado” a medida que los proceses.
+            </div>
+          </div>
+          <span style={{ fontSize: 12, fontWeight: 700, color: "#ef7911", textTransform: "uppercase" }}>Ver →</span>
+        </div>
+      )}
+
       <div className="panel">
         <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
           <div className="chip-row">
             {["todos", "nuevo", "confirmado", "enviado", "entregado"].map((s) => (
-              <button key={s} className={"chip" + (filter === s ? " is-active" : "")} onClick={() => setFilter(s)}>{s}</button>
+              <button key={s} className={"chip" + (filter === s ? " is-active" : "")} onClick={() => setFilter(s)}>
+                {s}{s === "nuevo" && nuevosCount > 0 ? ` (${nuevosCount})` : ""}
+              </button>
             ))}
           </div>
           <div className="chip-row" style={{ alignItems: "center" }}>
@@ -1537,8 +1568,15 @@ function AdminOrders({ store }) {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((o) => (
-                <tr key={o.id} style={selectedIds.has(o.id) ? { background: "var(--primary-soft)" } : undefined}>
+              {filtered.map((o) => {
+                const esNuevo = (o.status || "nuevo") === "nuevo";
+                const rowStyle = selectedIds.has(o.id)
+                  ? { background: "var(--primary-soft)" }
+                  : esNuevo
+                    ? { background: "#fff8f0", boxShadow: "inset 3px 0 0 #ef7911" }
+                    : undefined;
+                return (
+                <tr key={o.id} style={rowStyle}>
                   <td>
                     <input
                       type="checkbox"
@@ -1547,7 +1585,10 @@ function AdminOrders({ store }) {
                       style={{ cursor: "pointer" }}
                     />
                   </td>
-                  <td className="mono" style={{ fontSize: 11 }}>{o.id}</td>
+                  <td className="mono" style={{ fontSize: 11 }}>
+                    {esNuevo && <span style={{ display: "inline-block", marginRight: 6, padding: "1px 6px", borderRadius: 4, background: "#ef7911", color: "white", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", verticalAlign: "middle" }}>NUEVO</span>}
+                    {o.id}
+                  </td>
                   <td style={{ fontSize: 12 }}>{new Date(o.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}</td>
                   <td>{o.name || "—"}<div style={{ fontSize: 11, color: "var(--ink-3)" }}>{o.city}</div></td>
                   <td>{o.items?.length || 0} líneas / {(o.items || []).reduce((s, i) => s + i.qty, 0)} u.</td>
@@ -1573,7 +1614,8 @@ function AdminOrders({ store }) {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           </div>
@@ -2466,11 +2508,14 @@ function PaymentModal({ order, store, onClose }) {
 function AdminShell({ store, section }) {
   const [sideOpen, setSideOpen] = useStateA(false);
 
+  // Pedidos sin gestionar (estado "nuevo") para el badge del menú
+  const nuevosCount = (store.orders || []).filter((o) => (o.status || "nuevo") === "nuevo").length;
+
   const items = [
     { id: "dashboard",   label: "Resumen",         href: "#admin" },
     { id: "productos",   label: "Productos",       href: "#admin/productos" },
     { id: "banners",     label: "Banners",         href: "#admin/banners" },
-    { id: "pedidos",     label: "Pedidos",         href: "#admin/pedidos" },
+    { id: "pedidos",     label: "Pedidos",         href: "#admin/pedidos", badge: nuevosCount },
     { id: "clientes",    label: "Clientes",        href: "#admin/clientes" },
     { id: "cuenta",      label: "Cuenta corriente",href: "#admin/cuenta" },
     { id: "descuentos",  label: "Descuentos",      href: "#admin/descuentos" },
@@ -2503,8 +2548,15 @@ function AdminShell({ store, section }) {
         <nav className="admin-nav">
           {items.map((it) => (
             <a key={it.id} href={it.href} style={{textDecoration: "none"}} onClick={() => setSideOpen(false)}>
-              <button className={section === it.id || (!section && it.id === "dashboard") ? "is-active" : ""}>
-                {it.label}
+              <button className={section === it.id || (!section && it.id === "dashboard") ? "is-active" : ""} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
+                <span>{it.label}</span>
+                {it.badge > 0 && (
+                  <span style={{
+                    display: "inline-flex", alignItems: "center", justifyContent: "center",
+                    minWidth: 20, height: 20, padding: "0 6px", borderRadius: 10,
+                    background: "#ef7911", color: "white", fontSize: 11, fontWeight: 700,
+                  }}>{it.badge}</span>
+                )}
               </button>
             </a>
           ))}
