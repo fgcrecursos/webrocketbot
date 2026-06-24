@@ -797,12 +797,12 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     const loteShow = item.lote || loteGlobal || "";
     return `
     <tr style="background:${idx % 2 === 0 ? "#f0f4f8" : "#fff"}">
-      <td width="28" style="width:28px;text-align:center;border:1px solid #bbb;padding:7px 2px;font-size:12px;font-weight:700">${idxToLetter(idx)}</td>
-      <td style="border:1px solid #bbb;padding:7px 10px;font-size:12px">${item.desc || "—"}</td>
-      <td style="text-align:center;border:1px solid #bbb;padding:7px 4px;font-size:12px">${item.cant}</td>
-      <td style="text-align:right;border:1px solid #bbb;padding:7px 10px;font-size:12px">$${Number(item.unitario).toLocaleString("es-AR")},00</td>
-      <td style="text-align:right;border:1px solid #bbb;padding:7px 10px;font-size:12px;font-weight:600">$${(Number(item.cant) * Number(item.unitario)).toLocaleString("es-AR")},00</td>
-      <td style="border:1px solid #bbb;padding:7px 6px;font-size:11px;color:#888">${loteShow}</td>
+      <td width="28" style="width:28px;text-align:center;border:1px solid #999;padding:7px 2px;font-size:12px;font-weight:700;color:#000">${idxToLetter(idx)}</td>
+      <td style="border:1px solid #999;padding:7px 10px;font-size:12px;font-weight:600;color:#000">${item.desc || "—"}</td>
+      <td style="text-align:center;border:1px solid #999;padding:7px 4px;font-size:12px;font-weight:700;color:#000">${item.cant}</td>
+      <td style="text-align:right;border:1px solid #999;padding:7px 10px;font-size:12px;font-weight:600;color:#000">$${Number(item.unitario).toLocaleString("es-AR")},00</td>
+      <td style="text-align:right;border:1px solid #999;padding:7px 10px;font-size:12px;font-weight:700;color:#000">$${(Number(item.cant) * Number(item.unitario)).toLocaleString("es-AR")},00</td>
+      <td style="border:1px solid #999;padding:7px 6px;font-size:11px;font-weight:600;color:#333">${loteShow}</td>
     </tr>`;
   }).join("");
 
@@ -1009,7 +1009,7 @@ function downloadRemitosAsExcel(remitos, filename = "remitos.xls") {
 <x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions>
 </x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook>
 </xml><![endif]-->
-<style>body{font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#111}</style>
+<style>body{font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#000;font-weight:600}</style>
 </head><body>${blocks}</body></html>`;
 
   const blob = new Blob(["﻿" + html], { type: "application/vnd.ms-excel" });
@@ -1035,7 +1035,7 @@ function printRemitos(remitos) {
 <title>Remitos (${remitos.length})</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
-  body { font-family: Arial, Helvetica, sans-serif; font-size:12px; color:#111; padding:24px; }
+  body { font-family: Arial, Helvetica, sans-serif; font-size:12px; color:#000; font-weight:600; padding:24px; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
   @media print { body { padding:8px; } }
 </style></head><body>${blocks}
 <script>window.onload=function(){window.print();}<\/script>
@@ -1099,6 +1099,9 @@ function RemitoModal({ store, onClose, order }) {
   );
   const [items, setItems] = useStateA(initItems);
   const [saved, setSaved] = useStateA(false);
+  // Para remitos manuales (sin pedido), guardamos el id del pedido creado en un ref
+  // (síncrono) así clics rápidos de Guardar/Imprimir no crean pedidos duplicados.
+  const manualOrderIdRef = React.useRef(null);
 
   // Cuando cambia el tipo de entrega → ajustar shippingCost por defecto
   useEffectA(() => {
@@ -1148,17 +1151,44 @@ function RemitoModal({ store, onClose, order }) {
     subtotal, discAmt, shippingAmt, total,
   });
 
+  // Convierte los ítems del remito al formato que usa el dashboard de pedidos.
+  const orderItemsFromRemito = () => items.map((i) => ({
+    productId: "", presId: "",
+    productName: i.desc || "—", presLabel: "",
+    price: Number(i.unitario) || 0, qty: Number(i.cant) || 0,
+  }));
+
   const handleSave = () => {
+    const rd = remitoData();
+    const overrides = {
+      name: cliente, dni, total,
+      entregaTipo, shippingCost: Number(shippingCost) || 0,
+    };
+
     if (order?.id) {
-      // Sincronizar con el pedido del dashboard: nombre, DNI, total y entrega
-      const overrides = {
-        name: cliente,
-        dni,
-        total,
-        entregaTipo,
+      // Remito de un pedido existente → sincroniza con el dashboard
+      store.updateOrderRemito(order.id, rd, overrides);
+    } else if (manualOrderIdRef.current) {
+      // Remito manual ya creado → actualiza el mismo pedido
+      store.updateOrderRemito(manualOrderIdRef.current, rd, { ...overrides, items: orderItemsFromRemito(), subtotal });
+    } else {
+      // Remito manual nuevo → crea un pedido para que aparezca en la lista
+      const newId = "ORD-" + Date.now().toString(36).toUpperCase();
+      manualOrderIdRef.current = newId;
+      store.addOrder({
+        id: newId, ts: Date.now(),
+        name: cliente, dni, email: "", domicilio: domicilioEntrega, city: "", postalCode: "",
+        entregaTipo, contact: "", notes: "",
+        items: orderItemsFromRemito(),
+        subtotal,
+        tierDiscAmt: Number(tierDiscAmt) || 0, tierName,
+        couponCode: couponCode || null, couponDiscAmt: Number(couponDiscAmt) || 0,
         shippingCost: Number(shippingCost) || 0,
-      };
-      store.updateOrderRemito(order.id, remitoData(), overrides);
+        total,
+        status: "nuevo",
+        origen: "manual",       // marca: este pedido nació de un remito manual
+        remito: rd,
+      });
     }
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
@@ -1587,6 +1617,7 @@ function AdminOrders({ store }) {
                   </td>
                   <td className="mono" style={{ fontSize: 11 }}>
                     {esNuevo && <span style={{ display: "inline-block", marginRight: 6, padding: "1px 6px", borderRadius: 4, background: "#ef7911", color: "white", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", verticalAlign: "middle" }}>NUEVO</span>}
+                    {o.origen === "manual" && <span style={{ display: "inline-block", marginRight: 6, padding: "1px 6px", borderRadius: 4, background: "#5b6b7a", color: "white", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", verticalAlign: "middle" }}>MANUAL</span>}
                     {o.id}
                   </td>
                   <td style={{ fontSize: 12 }}>{new Date(o.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}</td>
