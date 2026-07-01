@@ -1052,6 +1052,8 @@ function ProductSearchSelect({ products, onSelect }) {
   const [query, setQuery] = useStateA("");
   const [open, setOpen] = useStateA(false);
   const [highlight, setHighlight] = useStateA(0);
+  const [rect, setRect] = useStateA(null);
+  const inputRef = React.useRef(null);
 
   const options = useMemoA(() => {
     const all = (products || []).filter((p) => p.visible !== false).flatMap((p) =>
@@ -1069,6 +1071,21 @@ function ProductSearchSelect({ products, onSelect }) {
 
   useEffectA(() => { setHighlight(0); }, [query]);
 
+  // Reposicionar el dropdown cuando se abre / cambia el input / scrollea el modal
+  useEffectA(() => {
+    if (!open) return;
+    const measure = () => {
+      if (inputRef.current) setRect(inputRef.current.getBoundingClientRect());
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [open, query]);
+
   const choose = (o) => {
     onSelect(o.productId, o.presId);
     setQuery("");
@@ -1082,9 +1099,24 @@ function ProductSearchSelect({ products, onSelect }) {
     else if (e.key === "Escape")   { setOpen(false); }
   };
 
+  // Ancho y posición del dropdown flotante (position: fixed, escapa del modal-body)
+  const dropdownWidth = rect ? Math.max(rect.width, 420) : 420;
+  const dropdownStyle = rect ? {
+    position: "fixed",
+    top: rect.bottom + 2,
+    left: Math.min(rect.left, window.innerWidth - dropdownWidth - 12),
+    width: dropdownWidth,
+    zIndex: 9999,
+    background: "white",
+    border: "1px solid var(--line-2)",
+    borderRadius: 6,
+    boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
+  } : { display: "none" };
+
   return (
     <div style={{ position: "relative" }}>
       <input
+        ref={inputRef}
         type="text"
         value={query}
         onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
@@ -1095,23 +1127,18 @@ function ProductSearchSelect({ products, onSelect }) {
         style={{ fontSize: 12, color: "var(--ink-3)", width: "100%" }}
       />
       {open && options.length > 0 && (
-        <div style={{
-          position: "absolute", top: "100%", left: 0, right: 0, zIndex: 50, marginTop: 2,
-          background: "white", border: "1px solid var(--line-2)", borderRadius: 6,
-          maxHeight: 460, overflowY: "auto", boxShadow: "0 6px 18px rgba(0,0,0,0.14)",
-          minWidth: 340,
-        }}>
+        <div style={{ ...dropdownStyle, maxHeight: 460, overflowY: "auto" }}>
           {options.map((o, i) => (
             <div
               key={o.productId + "::" + o.presId}
               onMouseDown={(e) => { e.preventDefault(); choose(o); }}
               onMouseEnter={() => setHighlight(i)}
               style={{
-                padding: "10px 12px", cursor: "pointer", fontSize: 13,
+                padding: "10px 14px", cursor: "pointer", fontSize: 13,
                 background: i === highlight ? "var(--primary-soft)" : "white",
                 color: i === highlight ? "var(--primary)" : "var(--ink-1)",
                 borderBottom: "1px solid #f0f0f0",
-                display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10,
+                display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12,
               }}
             >
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.label}</span>
@@ -1121,12 +1148,7 @@ function ProductSearchSelect({ products, onSelect }) {
         </div>
       )}
       {open && options.length === 0 && (
-        <div style={{
-          position: "absolute", top: "100%", left: 0, right: 0, zIndex: 50, marginTop: 2,
-          background: "white", border: "1px solid var(--line-2)", borderRadius: 6,
-          padding: "10px 12px", fontSize: 13, color: "var(--ink-3)",
-          boxShadow: "0 6px 18px rgba(0,0,0,0.14)", minWidth: 340,
-        }}>
+        <div style={{ ...dropdownStyle, padding: "10px 14px", fontSize: 13, color: "var(--ink-3)" }}>
           Sin resultados para “{query}”
         </div>
       )}
