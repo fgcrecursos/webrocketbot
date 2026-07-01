@@ -1062,9 +1062,9 @@ function ProductSearchSelect({ products, onSelect }) {
         searchText: `${p.name} ${pr.label}`.toLowerCase(),
       }))
     );
-    if (!query.trim()) return all.slice(0, 12);
+    if (!query.trim()) return all.slice(0, 30);
     const q = query.toLowerCase();
-    return all.filter((o) => o.searchText.includes(q)).slice(0, 12);
+    return all.filter((o) => o.searchText.includes(q)).slice(0, 30);
   }, [products, query]);
 
   useEffectA(() => { setHighlight(0); }, [query]);
@@ -1092,13 +1092,14 @@ function ProductSearchSelect({ products, onSelect }) {
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={onKey}
         placeholder="Buscar producto del catálogo…"
-        style={{ fontSize: 11, color: "var(--ink-3)", width: "100%" }}
+        style={{ fontSize: 12, color: "var(--ink-3)", width: "100%" }}
       />
       {open && options.length > 0 && (
         <div style={{
           position: "absolute", top: "100%", left: 0, right: 0, zIndex: 50, marginTop: 2,
           background: "white", border: "1px solid var(--line-2)", borderRadius: 6,
-          maxHeight: 240, overflowY: "auto", boxShadow: "0 4px 12px rgba(0,0,0,0.12)",
+          maxHeight: 460, overflowY: "auto", boxShadow: "0 6px 18px rgba(0,0,0,0.14)",
+          minWidth: 340,
         }}>
           {options.map((o, i) => (
             <div
@@ -1106,15 +1107,15 @@ function ProductSearchSelect({ products, onSelect }) {
               onMouseDown={(e) => { e.preventDefault(); choose(o); }}
               onMouseEnter={() => setHighlight(i)}
               style={{
-                padding: "8px 10px", cursor: "pointer", fontSize: 11,
+                padding: "10px 12px", cursor: "pointer", fontSize: 13,
                 background: i === highlight ? "var(--primary-soft)" : "white",
                 color: i === highlight ? "var(--primary)" : "var(--ink-1)",
                 borderBottom: "1px solid #f0f0f0",
-                display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8,
+                display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10,
               }}
             >
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.label}</span>
-              <span style={{ fontSize: 10, color: "var(--ink-3)", fontFamily: "var(--mono)", flexShrink: 0 }}>{fmtPrice(o.price)}</span>
+              <span style={{ fontSize: 12, color: "var(--ink-3)", fontFamily: "var(--mono)", flexShrink: 0, fontWeight: 600 }}>{fmtPrice(o.price)}</span>
             </div>
           ))}
         </div>
@@ -1123,8 +1124,8 @@ function ProductSearchSelect({ products, onSelect }) {
         <div style={{
           position: "absolute", top: "100%", left: 0, right: 0, zIndex: 50, marginTop: 2,
           background: "white", border: "1px solid var(--line-2)", borderRadius: 6,
-          padding: "8px 10px", fontSize: 11, color: "var(--ink-3)",
-          boxShadow: "0 4px 12px rgba(0,0,0,0.12)",
+          padding: "10px 12px", fontSize: 13, color: "var(--ink-3)",
+          boxShadow: "0 6px 18px rgba(0,0,0,0.14)", minWidth: 340,
         }}>
           Sin resultados para “{query}”
         </div>
@@ -1308,8 +1309,8 @@ function RemitoModal({ store, onClose, order }) {
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal modal-remito" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-overlay">
+      <div className="modal modal-remito">
         <div className="modal-head">
           <h3>{order ? `Remito — Pedido ${order.id}` : "Remito Manual"}</h3>
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
