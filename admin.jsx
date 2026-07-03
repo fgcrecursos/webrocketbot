@@ -362,7 +362,13 @@ function ProductEditor({ store, productId, onClose }) {
     presentations[i] = { ...presentations[i], [k]: k === "price" ? Number(v) : v };
     return { ...f, presentations };
   });
-  const addPres = () => setForm((f) => ({ ...f, presentations: [...f.presentations, { id: "p" + (f.presentations.length + 1), label: "", price: 0 }] }));
+  const addPres = () => setForm((f) => {
+    const existingIds = new Set(f.presentations.map((p) => p.id));
+    let n = f.presentations.length + 1;
+    let candidate = "p" + n;
+    while (existingIds.has(candidate)) { n += 1; candidate = "p" + n; }
+    return { ...f, presentations: [...f.presentations, { id: candidate, label: "", price: 0 }] };
+  });
   const removePres = (i) => setForm((f) => ({ ...f, presentations: f.presentations.filter((_, idx) => idx !== i) }));
   const addBenefit = () => setForm((f) => ({ ...f, benefits: [...f.benefits, ""] }));
   const removeBenefit = (i) => setForm((f) => ({ ...f, benefits: f.benefits.filter((_, idx) => idx !== i) }));
@@ -396,6 +402,13 @@ function ProductEditor({ store, productId, onClose }) {
   });
 
   const save = () => {
+    // Validar IDs de presentaciones únicos dentro del producto
+    const presIds = form.presentations.map((p) => (p.id || "").trim());
+    const empty = presIds.some((id) => !id);
+    const dupes = presIds.filter((id, i) => id && presIds.indexOf(id) !== i);
+    if (empty) { alert("Cada presentación necesita un ID (columna izquierda)."); return; }
+    if (dupes.length) { alert(`IDs de presentación duplicados: ${[...new Set(dupes)].join(", ")}.\nCada presentación necesita un ID único dentro del producto.`); return; }
+
     const cleaned = { ...form, benefits: form.benefits.filter((b) => b.trim()) };
     if (!cleaned.gallery) cleaned.gallery = cleaned.image ? [cleaned.image] : [];
     cleaned.image = cleaned.gallery[0] || "";

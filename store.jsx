@@ -8,6 +8,23 @@ const { useState, useEffect, useMemo, useRef, useCallback } = React;
 const fmtPrice = (n) => "$ " + Math.round(n).toLocaleString("es-AR");
 const slug = (s) => s.toString().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
+// Asegura que cada presentaci\u00f3n de un producto tenga un id \u00fanico.
+// Si detecta duplicados (bug hist\u00f3rico de datos), agrega sufijo -2, -3, etc.
+function normalizeProducts(list) {
+  if (!Array.isArray(list)) return list;
+  return list.map((p) => {
+    if (!Array.isArray(p?.presentations)) return p;
+    const seen = new Map();
+    const fixed = p.presentations.map((pr, i) => {
+      const rawId = String(pr?.id ?? `p${i + 1}`);
+      const count = (seen.get(rawId) || 0) + 1;
+      seen.set(rawId, count);
+      return count === 1 ? pr : { ...pr, id: `${rawId}-${count}` };
+    });
+    return { ...p, presentations: fixed };
+  });
+}
+
 // ---------- Video URL parser ----------
 // Devuelve { type: "youtube"|"vimeo"|"direct", embed, url } o null
 function parseVideoUrl(raw) {
@@ -100,7 +117,7 @@ const navigate = (h) => { window.location.hash = h; };
 
 // ---------- App-wide stores ----------
 function useStore() {
-  const [products,       setProductsState]       = useState(window.SS_PRODUCTS);
+  const [products,       setProductsState]       = useState(normalizeProducts(window.SS_PRODUCTS));
   const [banners,        setBannersState]        = useState(window.SS_DEFAULT_BANNERS);
   const [config,         setConfigState]         = useState(window.SS_DEFAULT_CONFIG);
   const [orders,         setOrdersState]         = useState([]);
@@ -125,7 +142,7 @@ function useStore() {
       window.sb.from("ss_orders").select("*").order("ts", { ascending: false }),
     ]).then(([{ data }, { data: ordersRows, error: ordErr }]) => {
         if (data) {
-          const prods  = data.products?.length ? data.products : window.SS_PRODUCTS;
+          const prods  = normalizeProducts(data.products?.length ? data.products : window.SS_PRODUCTS);
           const bans   = data.banners?.length  ? data.banners  : window.SS_DEFAULT_BANNERS;
           const cfg    = data.config && Object.keys(data.config).length
                           ? { ...window.SS_DEFAULT_CONFIG, ...data.config }
