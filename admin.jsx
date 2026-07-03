@@ -112,8 +112,72 @@ function AdminLogin() {
 function AdminDashboard({ store }) {
   const totalProducts = store.products.length;
   const activeBanners = store.banners.filter((b) => b.active).length;
-  const recentOrders = store.orders.slice(0, 5);
-  const totalRevenue = store.orders.reduce((s, o) => s + o.total, 0);
+
+  // Filtro de período para facturación / pedidos
+  // "todo" | "mes-actual" | "mes-anterior" | "ult-30" | "anio" | "YYYY-MM"
+  const [periodo, setPeriodo] = useStateA("mes-actual");
+
+  const monthsWithOrders = useMemoA(() => {
+    const set = new Set();
+    (store.orders || []).forEach(o => {
+      const d = new Date(o.ts);
+      set.add(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`);
+    });
+    return Array.from(set).sort().reverse();
+  }, [store.orders]);
+
+  const monthLabel = (ym) => {
+    const [y, m] = ym.split("-");
+    const meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+    return `${meses[parseInt(m,10)-1]} ${y}`;
+  };
+
+  const periodBounds = useMemoA(() => {
+    const now = new Date();
+    const y = now.getFullYear(), m = now.getMonth();
+    if (periodo === "todo") return null;
+    if (periodo === "mes-actual") {
+      return { from: new Date(y, m, 1).getTime(), to: new Date(y, m + 1, 1).getTime() - 1 };
+    }
+    if (periodo === "mes-anterior") {
+      return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime() - 1 };
+    }
+    if (periodo === "ult-30") {
+      return { from: Date.now() - 30 * 24 * 3600 * 1000, to: Date.now() };
+    }
+    if (periodo === "anio") {
+      return { from: new Date(y, 0, 1).getTime(), to: new Date(y + 1, 0, 1).getTime() - 1 };
+    }
+    if (/^\d{4}-\d{2}$/.test(periodo)) {
+      const [yy, mm] = periodo.split("-").map(Number);
+      return { from: new Date(yy, mm - 1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 };
+    }
+    return null;
+  }, [periodo]);
+
+  const filteredOrders = useMemoA(() => {
+    const list = store.orders || [];
+    if (!periodBounds) return list;
+    return list.filter(o => {
+      const t = Number(o.ts) || 0;
+      return t >= periodBounds.from && t <= periodBounds.to;
+    });
+  }, [store.orders, periodBounds]);
+
+  const totalRevenue = filteredOrders.reduce((s, o) => s + (Number(o.total) || 0), 0);
+  const manualCount = filteredOrders.filter(o => o.origen === "manual").length;
+  const webCount = filteredOrders.length - manualCount;
+  const recentOrders = filteredOrders.slice(0, 5);
+
+  const periodoLabel = () => {
+    if (periodo === "todo") return "Histórico total";
+    if (periodo === "mes-actual") return "Mes en curso";
+    if (periodo === "mes-anterior") return "Mes anterior";
+    if (periodo === "ult-30") return "Últimos 30 días";
+    if (periodo === "anio") return "Año en curso";
+    if (/^\d{4}-\d{2}$/.test(periodo)) return monthLabel(periodo);
+    return "";
+  };
 
   return (
     <div>
@@ -125,6 +189,28 @@ function AdminDashboard({ store }) {
         <div style={{display: "flex", gap: 8}}>
           <a href="#" className="btn-ghost">↗ Ver sitio</a>
           <button className="btn-primary" onClick={() => navigate("admin/productos/nuevo")}><Icon.plus width="12" height="12"/> Nuevo producto</button>
+        </div>
+      </div>
+
+      {/* Filtro de período */}
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+          <div className="chip-row" style={{ alignItems: "center", flexWrap: "wrap" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>Período:</span>
+            <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
+            <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
+            <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
+            <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
+            <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
+            {monthsWithOrders.length > 0 && (
+              <>
+                <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Mes específico:</span>
+                {monthsWithOrders.slice(0, 6).map(ym => (
+                  <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => setPeriodo(ym)}>{monthLabel(ym)}</button>
+                ))}
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -141,13 +227,13 @@ function AdminDashboard({ store }) {
         </div>
         <div className="stat-card">
           <div className="stat-label">Pedidos</div>
-          <div className="stat-val">{store.orders.length}</div>
-          <div className="stat-meta">Histórico total</div>
+          <div className="stat-val">{filteredOrders.length}</div>
+          <div className="stat-meta">{webCount} web + {manualCount} manual · {periodoLabel()}</div>
         </div>
         <div className="stat-card">
           <div className="stat-label">Facturación est.</div>
           <div className="stat-val mono" style={{fontSize: 28, fontFamily: "var(--mono)"}}>{fmtPrice(totalRevenue)}</div>
-          <div className="stat-meta">Suma de pedidos recibidos</div>
+          <div className="stat-meta">Pedidos web + remitos manuales · {periodoLabel()}</div>
         </div>
       </div>
 
