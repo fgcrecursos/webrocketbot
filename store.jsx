@@ -147,12 +147,11 @@ function useStore() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Carga inicial desde Supabase + auto-seed si la DB está vacía
+  // Carga inicial de la tienda (catálogo, banners, config, cupones).
+  // Es información pública: la lee cualquier visitante.
   useEffect(() => {
-    Promise.all([
-      window.sb.from("ss_store").select("*").eq("id", 1).maybeSingle(),
-      window.sb.from("ss_orders").select("*").order("ts", { ascending: false }),
-    ]).then(([{ data }, { data: ordersRows, error: ordErr }]) => {
+    window.sb.from("ss_store").select("*").eq("id", 1).maybeSingle()
+      .then(({ data }) => {
         if (data) {
           const prods  = normalizeProducts(data.products?.length ? data.products : window.SS_PRODUCTS);
           const bans   = data.banners?.length  ? data.banners  : window.SS_DEFAULT_BANNERS;
@@ -171,13 +170,26 @@ function useStore() {
             }).eq("id", 1).then();
           }
         }
-        // Pedidos: tabla dedicada ss_orders (cada pedido es una fila)
-        if (!ordErr && ordersRows?.length) {
-          setOrdersState(ordersRows.map((r) => ({ ...r.data, status: r.status, id: r.id, ts: r.ts })));
-        }
       })
       .finally(() => setDbLoading(false));
   }, []);
+
+  // Carga de PEDIDOS: contienen datos personales de clientes (nombre, DNI,
+  // dirección, teléfono), así que solo se traen cuando hay un admin autenticado.
+  // Se re-ejecuta cuando `auth` cambia: al iniciar sesión, se cargan; al cerrarla,
+  // se limpian de memoria. Esto permite restringir la lectura de ss_orders a
+  // usuarios autenticados en el RLS sin dejar el panel sin datos.
+  useEffect(() => {
+    if (!auth) { setOrdersState([]); ordersRef.current = []; return; }
+    window.sb.from("ss_orders").select("*").order("ts", { ascending: false })
+      .then(({ data: ordersRows, error: ordErr }) => {
+        if (!ordErr && ordersRows) {
+          setOrdersState(ordersRows.map((r) => ({ ...r.data, status: r.status, id: r.id, ts: r.ts })));
+        } else if (ordErr) {
+          console.error("❌ Error cargando pedidos:", ordErr.message);
+        }
+      });
+  }, [auth]);
 
   // Setters: actualizan el estado local al instante y persisten en Supabase en background
   const setProducts = useCallback((updater) => {
@@ -224,16 +236,23 @@ function useStore() {
     try { localStorage.setItem("ss_orders_backup", JSON.stringify(nextList)); } catch {}
   };
 
-  // addOrder: inserta UN pedido nuevo — guarda en localStorage como backup Y en ss_orders
+  // addOrder: inserta UN pedido nuevo — guarda en localStorage como backup Y en ss_orders.
+  // Usa INSERT puro (no upsert) porque lo llama el checkout público (anon), que en el
+  // RLS solo tiene permiso de insertar pedidos nuevos, nunca de modificarlos.
   const addOrder = useCallback((order) => {
     const normalized = { ...order, status: order.status || "nuevo" };
     commitOrders([normalized, ...ordersRef.current]);
-    persistOrder(normalized, {
-      onError: () => {
-        // El pedido queda en el backup de localStorage; avisamos para no perderlo en silencio.
-        alert("⚠️ No se pudo guardar el pedido en el servidor. Quedó una copia local. Revisá tu conexión y volvé a intentarlo.");
-      },
-    });
+    window.sb.from("ss_orders")
+      .insert({ id: normalized.id, ts: normalized.ts, status: normalized.status, data: normalized })
+      .then(({ error }) => {
+        if (error) {
+          console.error("❌ Error guardando pedido:", error.message);
+          // El pedido queda en el backup de localStorage; avisamos para no perderlo en silencio.
+          alert("⚠️ No se pudo guardar el pedido en el servidor. Quedó una copia local. Revisá tu conexión y volvé a intentarlo.");
+        } else {
+          console.log("✅ Pedido guardado:", normalized.id);
+        }
+      });
   }, []);
 
   // updateOrderStatus: actualiza el estado de un pedido específico (columna + data.status)
