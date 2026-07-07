@@ -4,6 +4,15 @@
 
 const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA } = React;
 
+// Costos de envío por defecto para remitos (coinciden con la tienda / store.jsx).
+const REMITO_SHIP_SUCURSAL  = 4500;
+const REMITO_SHIP_DOMICILIO = 8000;
+// Devuelve el costo por defecto según el tipo de entrega. "local" (retiro) es gratis.
+const shippingDefaultFor = (tipo) =>
+  tipo === "domicilio" ? REMITO_SHIP_DOMICILIO
+  : tipo === "sucursal" ? REMITO_SHIP_SUCURSAL
+  : 0;
+
 // Redimensiona una imagen con canvas.
 // Si es PNG (puede tener transparencia) → exporta como PNG.
 // Si es JPG/WEBP/etc → exporta como JPEG comprimido.
@@ -1066,10 +1075,10 @@ function buildRemitoFromOrder(order, allOrders) {
   const couponPct = (couponDiscAmt && subtotalOrder) ? Math.round((couponDiscAmt / subtotalOrder) * 100) : 0;
   const discAmt   = tierDiscAmt + couponDiscAmt;
 
-  // Envío
+  // Envío: se cobra para sucursal y domicilio; solo el retiro en local es gratis.
   const entregaTipo  = order.entregaTipo  || "sucursal";
   const shippingCost = order.shippingCost || 0;
-  const shippingAmt  = entregaTipo === "domicilio" ? shippingCost : 0;
+  const shippingAmt  = entregaTipo === "local" ? 0 : shippingCost;
 
   // Total: el del pedido es la verdad. Si no está, lo reconstruimos.
   const total = order.total ?? (subtotalOrder - discAmt + shippingAmt);
@@ -1332,13 +1341,13 @@ function RemitoModal({ store, onClose, order }) {
   // (síncrono) así clics rápidos de Guardar/Imprimir no crean pedidos duplicados.
   const manualOrderIdRef = React.useRef(null);
 
-  // Cuando cambia el tipo de entrega → ajustar shippingCost por defecto
+  // Al cambiar el tipo de entrega → aplicar el costo por defecto de ese tipo.
+  // Se saltea la primera ejecución (al abrir) para NO pisar el costo ya guardado
+  // del pedido/remito. El admin siempre puede editar el monto a mano.
+  const shippingFirstRun = React.useRef(true);
   useEffectA(() => {
-    if (entregaTipo !== "domicilio") {
-      setShippingCost(0);
-    } else if (Number(shippingCost) === 0) {
-      setShippingCost(7500); // valor default envío a domicilio
-    }
+    if (shippingFirstRun.current) { shippingFirstRun.current = false; return; }
+    setShippingCost(shippingDefaultFor(entregaTipo));
   }, [entregaTipo]);
 
   const subtotal = items.reduce((s, i) => s + Number(i.cant) * Number(i.unitario), 0);
@@ -1354,7 +1363,8 @@ function RemitoModal({ store, onClose, order }) {
     Number(descuentoFijo) !== Number(appliedFijo);
   // discAmt total = tier + cupón + manual
   const discAmt  = Number(tierDiscAmt) + Number(couponDiscAmt) + manualDiscAmt;
-  const shippingAmt = entregaTipo === "domicilio" ? Number(shippingCost) || 0 : 0;
+  // El envío se cobra para sucursal Y domicilio; solo el retiro en local es gratis.
+  const shippingAmt = entregaTipo === "local" ? 0 : Number(shippingCost) || 0;
   const total    = subtotal - discAmt + shippingAmt;
   const totalCant = items.reduce((s, i) => s + Number(i.cant), 0);
   // Porcentajes para mostrar en líneas separadas
@@ -1609,7 +1619,7 @@ function RemitoModal({ store, onClose, order }) {
                 <option value="local">Retiro en local</option>
               </select>
             </div>
-            {entregaTipo === "domicilio" && (
+            {entregaTipo !== "local" && (
               <div className="field" style={{ maxWidth: 200 }}>
                 <label>Costo de envío ($)</label>
                 <input type="number" value={shippingCost} min="0" step="100" onChange={(e) => setShippingCost(e.target.value)}/>
@@ -1651,7 +1661,7 @@ function RemitoModal({ store, onClose, order }) {
                 )}
                 {shippingAmt > 0 && (
                   <div style={{ color: "#1c6cae" }}>
-                    Envío a domicilio: + {fmtPrice(shippingAmt)}
+                    {entregaTipo === "domicilio" ? "Envío a domicilio" : "Envío a sucursal"}: + {fmtPrice(shippingAmt)}
                   </div>
                 )}
               </div>

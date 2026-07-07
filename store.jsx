@@ -1012,8 +1012,8 @@ function ProductDetailPage({ store, productId }) {
 // CART DRAWER
 // =====================================================================
 const SHIPPING_BRANCH       = 4500;
-const SHIPPING_HOME         = 7500;
-const SHIPPING_HOME_UPGRADE = 3000; // diferencia domicilio − sucursal (para tiers con sucursal gratis)
+const SHIPPING_HOME         = 8000;
+const SHIPPING_HOME_UPGRADE = 3500; // diferencia domicilio − sucursal (para tiers con sucursal gratis)
 
 function CartDrawer({ open, store, onClose, onCheckout }) {
   const [codeInput, setCodeInput] = useState("");
