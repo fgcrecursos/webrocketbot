@@ -5,7 +5,7 @@
 const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA } = React;
 
 // Costos de envío por defecto para remitos (coinciden con la tienda / store.jsx).
-const REMITO_SHIP_SUCURSAL  = 4500;
+const REMITO_SHIP_SUCURSAL  = 5500;
 const REMITO_SHIP_DOMICILIO = 8000;
 // Devuelve el costo por defecto según el tipo de entrega. "local" (retiro) es gratis.
 const shippingDefaultFor = (tipo) =>
