@@ -8,14 +8,21 @@ const { useState, useEffect, useMemo, useRef, useCallback } = React;
 const fmtPrice = (n) => "$ " + Math.round(n).toLocaleString("es-AR");
 const slug = (s) => s.toString().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-// Asegura que cada presentaci\u00f3n de un producto tenga un id \u00fanico.
-// Si detecta duplicados (bug hist\u00f3rico de datos), agrega sufijo -2, -3, etc.
+// Normaliza las presentaciones de cada producto:
+//  1) Descarta presentaciones basura (sin label) para que no lleguen a la tienda
+//     \u2014 protege del bug de datos aunque la DB todav\u00eda tenga la fila vac\u00eda.
+//  2) Garantiza ids \u00fanicos dentro del producto (si hay duplicados hist\u00f3ricos,
+//     agrega sufijo -2, -3, \u2026) para que la selecci\u00f3n en el detalle no se cruce.
 function normalizeProducts(list) {
   if (!Array.isArray(list)) return list;
   return list.map((p) => {
     if (!Array.isArray(p?.presentations)) return p;
+    // Filtramos presentaciones sin label; si el filtro dejara el producto sin
+    // ninguna, conservamos la lista original (mejor mostrar algo que romper la ficha).
+    const usable = p.presentations.filter((pr) => (pr?.label || "").trim() !== "");
+    const base = usable.length ? usable : p.presentations;
     const seen = new Map();
-    const fixed = p.presentations.map((pr, i) => {
+    const fixed = base.map((pr, i) => {
       const rawId = String(pr?.id ?? `p${i + 1}`);
       const count = (seen.get(rawId) || 0) + 1;
       seen.set(rawId, count);
@@ -125,6 +132,11 @@ function useStore() {
   const [dbLoading, setDbLoading]    = useState(true);
   const [auth, setAuth]              = useState(false);
 
+  // Espejo síncrono de `orders` para poder construir la fila completa a persistir
+  // sin releer de la DB (evita el race SELECT→UPDATE y que un guardado pise otro).
+  const ordersRef = useRef([]);
+  useEffect(() => { ordersRef.current = orders; }, [orders]);
+
   // Cart se mantiene en localStorage (es por dispositivo)
   const [cart, setCart] = useLocalState("ss_cart_v1", []);
 
@@ -192,67 +204,73 @@ function useStore() {
     });
   }, []);
 
+  // Persiste una fila COMPLETA de pedido en ss_orders (upsert = insert o update).
+  // Escribir la fila entera desde el estado local evita releer de la DB y elimina
+  // el race SELECT→UPDATE y el clobbering entre guardados. Mantiene la columna
+  // `status` y `data.status` siempre sincronizadas.
+  const persistOrder = (order, { onError, onOk } = {}) => {
+    window.sb.from("ss_orders")
+      .upsert({ id: order.id, ts: order.ts, status: order.status || "nuevo", data: { ...order, status: order.status || "nuevo" } })
+      .then(({ error }) => {
+        if (error) { console.error("❌ Error guardando pedido:", error.message); onError && onError(error); }
+        else { console.log("✅ Pedido guardado:", order.id); onOk && onOk(); }
+      });
+  };
+
+  // Reemplaza (o inserta) un pedido en el estado local + espejo + backup localStorage.
+  const commitOrders = (nextList) => {
+    ordersRef.current = nextList;
+    setOrdersState(nextList);
+    try { localStorage.setItem("ss_orders_backup", JSON.stringify(nextList)); } catch {}
+  };
+
   // addOrder: inserta UN pedido nuevo — guarda en localStorage como backup Y en ss_orders
   const addOrder = useCallback((order) => {
-    // 1. Estado local inmediato
-    setOrdersState((prev) => {
-      const next = [order, ...prev];
-      // 2. Backup en localStorage (nunca se pierde aunque Supabase falle)
-      try { localStorage.setItem("ss_orders_backup", JSON.stringify(next)); } catch {}
-      return next;
+    const normalized = { ...order, status: order.status || "nuevo" };
+    commitOrders([normalized, ...ordersRef.current]);
+    persistOrder(normalized, {
+      onError: () => {
+        // El pedido queda en el backup de localStorage; avisamos para no perderlo en silencio.
+        alert("⚠️ No se pudo guardar el pedido en el servidor. Quedó una copia local. Revisá tu conexión y volvé a intentarlo.");
+      },
     });
-    // 3. Persistir en tabla dedicada ss_orders
-    window.sb.from("ss_orders")
-      .insert({ id: order.id, ts: order.ts, status: order.status || "nuevo", data: order })
-      .then(({ error }) => {
-        if (error) {
-          console.error("❌ Error guardando pedido en Supabase:", error.message);
-          console.warn("⚠️ Pedido guardado solo en localStorage como backup. Crear tabla ss_orders en Supabase.");
-        } else {
-          console.log("✅ Pedido guardado en Supabase:", order.id);
-        }
-      });
   }, []);
 
-  // updateOrderStatus: actualiza el estado de un pedido específico
+  // updateOrderStatus: actualiza el estado de un pedido específico (columna + data.status)
   const updateOrderStatus = useCallback((id, status) => {
-    setOrdersState((prev) => prev.map((o) => o.id === id ? { ...o, status } : o));
-    window.sb.from("ss_orders").update({ status }).eq("id", id)
-      .then(({ error }) => { if (error) console.error("❌ Error actualizando pedido:", error.message); });
+    const base = ordersRef.current.find((o) => o.id === id);
+    if (!base) return;
+    const updated = { ...base, status };
+    commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
+    persistOrder(updated);
   }, []);
 
   // deleteOrder: elimina un pedido específico
   const deleteOrder = useCallback((id) => {
-    setOrdersState((prev) => prev.filter((o) => o.id !== id));
+    commitOrders(ordersRef.current.filter((o) => o.id !== id));
     window.sb.from("ss_orders").delete().eq("id", id)
       .then(({ error }) => { if (error) console.error("❌ Error eliminando pedido:", error.message); });
   }, []);
 
   // updateOrderRemito: guarda los datos del remito dentro del pedido.
-  // orderOverrides: campos de nivel superior del pedido (name, dni, total, etc.)
+  // orderOverrides: campos de nivel superior del pedido (name, dni, total, items, etc.)
   // que se sincronizan para que el dashboard de pedidos refleje las ediciones del remito.
   const updateOrderRemito = useCallback((id, remitoData, orderOverrides = {}) => {
-    setOrdersState((prev) => prev.map((o) => o.id === id ? { ...o, ...orderOverrides, remito: remitoData } : o));
-    window.sb.from("ss_orders").select("data").eq("id", id).single()
-      .then(({ data: row }) => {
-        const newData = { ...(row?.data || {}), ...orderOverrides, remito: remitoData };
-        window.sb.from("ss_orders").update({ data: newData }).eq("id", id)
-          .then(({ error }) => { if (error) console.error("❌ Error guardando remito:", error.message);
-                                 else console.log("✅ Remito guardado:", id); });
-      });
+    const base = ordersRef.current.find((o) => o.id === id);
+    if (!base) { console.error("❌ Remito: pedido no encontrado en estado local:", id); return; }
+    const updated = { ...base, ...orderOverrides, remito: remitoData };
+    commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
+    persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar el remito en el servidor. Revisá tu conexión.") });
   }, []);
 
   // updateOrderPayments: guarda los datos de pagos (cuenta corriente) dentro del pedido
   const updateOrderPayments = useCallback((id, paymentData) => {
     // paymentData: { paymentStatus, payments: [{ ts, monto, metodo, notas }], adminNotes }
-    setOrdersState((prev) => prev.map((o) => o.id === id ? { ...o, ...paymentData } : o));
-    window.sb.from("ss_orders").select("data").eq("id", id).single()
-      .then(({ data: row }) => {
-        const newData = { ...(row?.data || {}), ...paymentData };
-        window.sb.from("ss_orders").update({ data: newData }).eq("id", id)
-          .then(({ error }) => { if (error) console.error("❌ Error guardando pagos:", error.message);
-                                 else console.log("✅ Pagos actualizados:", id); });
-      });
+    const base = ordersRef.current.find((o) => o.id === id);
+    if (!base) { console.error("❌ Pagos: pedido no encontrado en estado local:", id); return; }
+    const updated = { ...base, ...paymentData };
+    commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
+    persistOrder(updated, { onError: () => alert("⚠️ No se pudieron guardar los pagos en el servidor. Revisá tu conexión.") });
   }, []);
 
   const setDiscountCodes = useCallback((updater) => {
@@ -1288,11 +1306,14 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       total,
       status: "nuevo",
     });
-    // 2. Incrementar contador de usos del cupón
+    // 2. Incrementar contador de usos del cupón de forma ATÓMICA en el servidor.
+    //    Antes se reescribía todo el array de cupones desde el navegador del cliente,
+    //    lo que (a) fallaba en silencio por RLS y (b) permitía que dos compras
+    //    simultáneas se pisaran. La RPC hace usedCount = usedCount + 1 del lado del
+    //    servidor, sin importar cuántas compras ocurran a la vez.
     if (appliedCode) {
-      store.setDiscountCodes((prev) =>
-        prev.map((dc) => dc.id === appliedCode.id ? { ...dc, usedCount: (dc.usedCount || 0) + 1 } : dc)
-      );
+      window.sb.rpc("increment_coupon_use", { p_code: appliedCode.code })
+        .then(({ error }) => { if (error) console.error("Error incrementando uso de cupón:", error.message); });
     }
     // 3. Limpiar carrito y cerrar el modal DESPUÉS de que el navegador inicie la
     //    navegación al link (target=_blank). Se difiere para no interferir con la apertura.

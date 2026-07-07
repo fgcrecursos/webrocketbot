@@ -488,14 +488,19 @@ function ProductEditor({ store, productId, onClose }) {
   });
 
   const save = () => {
-    // Validar IDs de presentaciones únicos dentro del producto
-    const presIds = form.presentations.map((p) => (p.id || "").trim());
-    const empty = presIds.some((id) => !id);
+    // Descartar filas de presentación totalmente vacías (sin nombre y sin precio).
+    const pres = form.presentations.filter((p) => (p.label || "").trim() !== "" || Number(p.price) > 0);
+    if (pres.length === 0) { alert("El producto necesita al menos una presentación con nombre y precio."); return; }
+    // Validar que cada presentación tenga nombre y precio > 0.
+    if (pres.some((p) => (p.label || "").trim() === "")) { alert("Hay presentaciones sin descripción. Completá el nombre o eliminá la fila."); return; }
+    if (pres.some((p) => !(Number(p.price) > 0))) { alert("Hay presentaciones con precio 0 o inválido. Poné un precio mayor a 0 o eliminá la fila."); return; }
+    // Validar IDs de presentaciones únicos y no vacíos dentro del producto.
+    const presIds = pres.map((p) => (p.id || "").trim());
+    if (presIds.some((id) => !id)) { alert("Cada presentación necesita un ID (columna izquierda)."); return; }
     const dupes = presIds.filter((id, i) => id && presIds.indexOf(id) !== i);
-    if (empty) { alert("Cada presentación necesita un ID (columna izquierda)."); return; }
     if (dupes.length) { alert(`IDs de presentación duplicados: ${[...new Set(dupes)].join(", ")}.\nCada presentación necesita un ID único dentro del producto.`); return; }
 
-    const cleaned = { ...form, benefits: form.benefits.filter((b) => b.trim()) };
+    const cleaned = { ...form, presentations: pres, benefits: form.benefits.filter((b) => b.trim()) };
     if (!cleaned.gallery) cleaned.gallery = cleaned.image ? [cleaned.image] : [];
     cleaned.image = cleaned.gallery[0] || "";
     if (!cleaned.id) cleaned.id = window.slug(cleaned.name) || "producto-" + Date.now().toString(36);
@@ -871,24 +876,32 @@ function idxToLetter(idx) {
 // NN = secuencia del pedido dentro del día (01, 02, ...) según orden cronológico.
 // DDMMYY = fecha del pedido. allOrders se usa para calcular la secuencia diaria.
 function genRemitoNumero(order, allOrders) {
+  // Si el pedido ya tiene un número de remito asignado, se conserva SIEMPRE.
+  // Evita renumerar remitos ya impresos/entregados al reabrirlos.
+  const existing = order?.remito?.numero;
+  if (existing && /^\d{2}-\d{6}$/.test(existing)) return existing;
+
   const d = order ? new Date(order.ts) : new Date();
   const dd = String(d.getDate()).padStart(2, "0");
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const yy = String(d.getFullYear()).slice(-2);
   const fechaStr = `${dd}${mm}${yy}`;
 
-  let seq = 1;
-  if (order && Array.isArray(allOrders)) {
-    const sameDay = allOrders
-      .filter((o) => {
-        const od = new Date(o.ts);
-        return od.getDate() === d.getDate() && od.getMonth() === d.getMonth() && od.getFullYear() === d.getFullYear();
-      })
-      .sort((a, b) => a.ts - b.ts);
-    const idx = sameDay.findIndex((o) => o.id === order.id);
-    seq = idx >= 0 ? idx + 1 : sameDay.length + 1;
+  // Secuencia = máximo número YA usado ese día + 1 (estable y sin colisiones,
+  // tanto para remitos manuales como los generados desde un pedido web).
+  let maxSeq = 0;
+  if (Array.isArray(allOrders)) {
+    allOrders.forEach((o) => {
+      const num = o?.remito?.numero;
+      if (!num || o.id === order?.id) return;
+      const m = /^(\d{2})-(\d{6})$/.exec(num);
+      if (m && m[2] === fechaStr) {
+        const n = parseInt(m[1], 10);
+        if (n > maxSeq) maxSeq = n;
+      }
+    });
   }
-  return `${String(seq).padStart(2, "0")}-${fechaStr}`;
+  return `${String(maxSeq + 1).padStart(2, "0")}-${fechaStr}`;
 }
 
 function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega, tierDiscAmt, tierName, tierPct, couponDiscAmt, couponCode, couponPct }) {
@@ -1361,8 +1374,13 @@ function RemitoModal({ store, onClose, order }) {
       : i));
   };
 
+  // Ítems válidos: descartamos filas vacías (sin descripción) para no persistir basura.
+  const cleanItems = () => items.filter((i) => (i.desc || "").trim() !== "");
+  // Subtotal recalculado desde los ítems limpios (coincide con la suma de líneas).
+  const cleanSubtotal = () => cleanItems().reduce((s, i) => s + (Number(i.cant) || 0) * (Number(i.unitario) || 0), 0);
+
   const remitoData = () => ({
-    numero, fecha, cliente, dni, items,
+    numero, fecha, cliente, dni, items: cleanItems(),
     // Persistimos los valores APLICADOS (lo que afecta al total impreso),
     // no los que están pendientes en el input.
     descuentoMode: appliedMode,
@@ -1376,7 +1394,7 @@ function RemitoModal({ store, onClose, order }) {
   });
 
   // Convierte los ítems del remito al formato que usa el dashboard de pedidos.
-  const orderItemsFromRemito = () => items.map((i) => ({
+  const orderItemsFromRemito = () => cleanItems().map((i) => ({
     productId: "", presId: "",
     productName: i.desc || "—", presLabel: "",
     price: Number(i.unitario) || 0, qty: Number(i.cant) || 0,
@@ -1387,6 +1405,11 @@ function RemitoModal({ store, onClose, order }) {
     const overrides = {
       name: cliente, dni, total,
       entregaTipo, shippingCost: Number(shippingCost) || 0,
+      // Sincronizamos SIEMPRE los ítems y el subtotal del pedido con lo que
+      // muestra el remito, así el dashboard y las estadísticas por producto
+      // reflejan cualquier edición (cantidades, líneas agregadas, etc.).
+      items: orderItemsFromRemito(),
+      subtotal: cleanSubtotal(),
     };
 
     if (order?.id) {
@@ -1394,17 +1417,19 @@ function RemitoModal({ store, onClose, order }) {
       store.updateOrderRemito(order.id, rd, overrides);
     } else if (manualOrderIdRef.current) {
       // Remito manual ya creado → actualiza el mismo pedido
-      store.updateOrderRemito(manualOrderIdRef.current, rd, { ...overrides, items: orderItemsFromRemito(), subtotal });
+      store.updateOrderRemito(manualOrderIdRef.current, rd, overrides);
     } else {
-      // Remito manual nuevo → crea un pedido para que aparezca en la lista
-      const newId = "ORD-" + Date.now().toString(36).toUpperCase();
+      // Remito manual nuevo → crea un pedido para que aparezca en la lista.
+      // ID con sufijo aleatorio para que dos remitos en el mismo milisegundo
+      // no colisionen en la clave primaria (que perdería uno silenciosamente).
+      const newId = "ORD-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase();
       manualOrderIdRef.current = newId;
       store.addOrder({
         id: newId, ts: Date.now(),
         name: cliente, dni, email: "", domicilio: domicilioEntrega, city: "", postalCode: "",
         entregaTipo, contact: "", notes: "",
         items: orderItemsFromRemito(),
-        subtotal,
+        subtotal: cleanSubtotal(),
         tierDiscAmt: Number(tierDiscAmt) || 0, tierName,
         couponCode: couponCode || null, couponDiscAmt: Number(couponDiscAmt) || 0,
         shippingCost: Number(shippingCost) || 0,
