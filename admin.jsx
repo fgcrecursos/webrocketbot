@@ -975,7 +975,7 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     : entregaTipo === "local"
       ? "RETIRO EN LOCAL"
       : entregaTipo === "dietetica"
-        ? "RETIRO EN DIETÉTICA"
+        ? "ENVÍO A DIETÉTICA"
         : "ENVÍO A SUCURSAL";
   const envioMonto = Number(shippingCost) || 0;
   const envioValorTxt = envioMonto > 0 ? `+ $${envioMonto.toLocaleString("es-AR")},00` : "GRATIS";
@@ -1709,7 +1709,7 @@ function RemitoModal({ store, onClose, order }) {
                 )}
                 {isFreeDelivery(entregaTipo) && (
                   <div style={{ color: "#2a9d5c" }}>
-                    {entregaTipo === "dietetica" ? "Retiro en dietética" : "Retiro en local"}: gratis
+                    {entregaTipo === "dietetica" ? "Envío a dietética" : "Retiro en local"}: gratis
                   </div>
                 )}
               </div>
