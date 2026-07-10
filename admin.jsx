@@ -274,11 +274,14 @@ function AdminDashboard({ store }) {
             </div>
           ) : (
             <table className="tbl">
-              <thead><tr><th>ID</th><th>Cliente</th><th>Items</th><th>Total</th><th>Estado</th></tr></thead>
+              <thead><tr><th>N° Remito</th><th>Cliente</th><th>Items</th><th>Total</th><th>Estado</th></tr></thead>
               <tbody>
                 {recentOrders.map((o) => (
                   <tr key={o.id}>
-                    <td className="mono" style={{fontSize: 11}}>{o.id}</td>
+                    <td className="mono" style={{fontSize: 11}}>
+                      <span style={{fontWeight: 700}}>{o.remito?.numero || "—"}</span>
+                      <div style={{fontSize: 9, color: "var(--ink-3)"}}>{o.id}</div>
+                    </td>
                     <td>{o.name || "—"}<div style={{fontSize: 11, color: "var(--ink-3)"}}>{o.city}</div></td>
                     <td>{o.items.reduce((s, i) => s + i.qty, 0)} prod.</td>
                     <td className="mono">{fmtPrice(o.total)}</td>
