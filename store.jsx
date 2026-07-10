@@ -131,6 +131,7 @@ function useStore() {
   const [discountCodes,  setDiscountCodesState]  = useState([]);
   const [dbLoading, setDbLoading]    = useState(true);
   const [auth, setAuth]              = useState(false);
+  const [userEmail, setUserEmail]    = useState("");
 
   // Espejo síncrono de `orders` para poder construir la fila completa a persistir
   // sin releer de la DB (evita el race SELECT→UPDATE y que un guardado pise otro).
@@ -142,8 +143,14 @@ function useStore() {
 
   // Auth: derivada de la sesión de Supabase (no localStorage)
   useEffect(() => {
-    window.sb.auth.getSession().then(({ data: { session } }) => setAuth(!!session));
-    const { data: { subscription } } = window.sb.auth.onAuthStateChange((_e, session) => setAuth(!!session));
+    window.sb.auth.getSession().then(({ data: { session } }) => {
+      setAuth(!!session);
+      setUserEmail(session?.user?.email || "");
+    });
+    const { data: { subscription } } = window.sb.auth.onAuthStateChange((_e, session) => {
+      setAuth(!!session);
+      setUserEmail(session?.user?.email || "");
+    });
     return () => subscription.unsubscribe();
   }, []);
 
@@ -342,7 +349,7 @@ function useStore() {
     cart, setCart, addToCart, updateQty, removeItem, clearCart,
     orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments,
     discountCodes, setDiscountCodes,
-    auth,
+    auth, userEmail,
     dbLoading,
   };
 }
@@ -436,15 +443,27 @@ function SearchModal({ open, store, onClose }) {
   }, [onClose]);
 
   const q = query.trim().toLowerCase();
-  const results = q.length < 2 ? [] : store.products.filter((p) => p.visible !== false).filter((p) => {
-    const cat = window.SS_CATEGORIES.find((c) => c.id === p.category);
-    return (
-      p.name.toLowerCase().includes(q) ||
-      (p.tagline || "").toLowerCase().includes(q) ||
-      (p.description || "").toLowerCase().includes(q) ||
-      (cat?.name || "").toLowerCase().includes(q)
-    );
-  });
+  // Resultados a nivel PRESENTACIÓN: cada presentación del producto es una fila
+  // propia, así el cliente ve directo "Tremella — Polvo", "Tremella — Cápsulas", etc.
+  const results = q.length < 2 ? [] : store.products
+    .filter((p) => p.visible !== false)
+    .filter((p) => {
+      const cat = window.SS_CATEGORIES.find((c) => c.id === p.category);
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.tagline || "").toLowerCase().includes(q) ||
+        (p.description || "").toLowerCase().includes(q) ||
+        (cat?.name || "").toLowerCase().includes(q) ||
+        (p.presentations || []).some((pr) => (pr.label || "").toLowerCase().includes(q))
+      );
+    })
+    .flatMap((p) => {
+      const cat = window.SS_CATEGORIES.find((c) => c.id === p.category);
+      return (p.presentations || []).map((pr) => ({
+        product: p, pres: pr, catName: cat?.name || "",
+      }));
+    })
+    .slice(0, 40);
 
   if (!open) return null;
 
@@ -467,21 +486,18 @@ function SearchModal({ open, store, onClose }) {
           <div className="search-results">
             {results.length === 0 ? (
               <div className="search-empty">Sin resultados para "<strong>{query}</strong>"</div>
-            ) : results.map((p) => {
-              const cat = window.SS_CATEGORIES.find((c) => c.id === p.category);
-              return (
-                <a key={p.id} href={`#producto/${p.id}`} className="search-result-item" onClick={onClose}>
-                  <div className={"search-result-img" + (p.image ? "" : " empty")}>
-                    {p.image && <img src={p.image} alt={p.name}/>}
-                  </div>
-                  <div className="search-result-info">
-                    <div className="search-result-name">{p.name}</div>
-                    <div className="search-result-meta">{cat?.name}{p.tagline ? ` · ${p.tagline}` : ""}</div>
-                  </div>
-                  <Icon.arrow width="16" height="16" style={{color: "var(--ink-3)", flexShrink: 0}}/>
-                </a>
-              );
-            })}
+            ) : results.map(({ product: p, pres: pr, catName }) => (
+              <a key={p.id + "::" + pr.id} href={`#producto/${p.id}/${pr.id}`} className="search-result-item" onClick={onClose}>
+                <div className={"search-result-img" + (p.image ? "" : " empty")}>
+                  {p.image && <img src={p.image} alt={p.name}/>}
+                </div>
+                <div className="search-result-info">
+                  <div className="search-result-name">{p.name} — {pr.label}</div>
+                  <div className="search-result-meta">{catName}{pr.price ? ` · ${fmtPrice(pr.price)}` : ""}</div>
+                </div>
+                <Icon.arrow width="16" height="16" style={{color: "var(--ink-3)", flexShrink: 0}}/>
+              </a>
+            ))}
           </div>
         ) : (
           <div className="search-hint">Escribí al menos 2 caracteres para buscar</div>
@@ -805,13 +821,23 @@ function CatalogPage({ store, onQuickAdd, slug: catSlug }) {
 // =====================================================================
 // PRODUCT DETAIL
 // =====================================================================
-function ProductDetailPage({ store, productId }) {
+function ProductDetailPage({ store, productId, initialPres }) {
   const product = store.products.find((p) => p.id === productId);
   const [selections, setSelections] = useState({});
   const [added, setAdded] = useState(false);
   const [mediaIdx, setMediaIdx] = useState(0);
 
-  useEffect(() => { setSelections({}); setMediaIdx(0); }, [productId]);
+  // Al entrar (o cambiar de producto/presentación): si venimos desde el buscador
+  // con una presentación en la URL y existe en el producto, la dejamos ya marcada.
+  useEffect(() => {
+    setMediaIdx(0);
+    const prod = store.products.find((p) => p.id === productId);
+    if (initialPres && prod?.presentations?.some((pr) => pr.id === initialPres)) {
+      setSelections({ [initialPres]: 1 });
+    } else {
+      setSelections({});
+    }
+  }, [productId, initialPres]);
 
   if (!product) {
     return (

@@ -62,7 +62,7 @@ function App() {
     page = <CatalogPage store={store} onQuickAdd={handleQuickAdd} slug={parts[1]}/>;
     currentRoute = "catalogo";
   } else if (root === "producto") {
-    page = <ProductDetailPage store={store} productId={parts[1]}/>;
+    page = <ProductDetailPage store={store} productId={parts[1]} initialPres={parts[2]}/>;
     currentRoute = "catalogo";
   } else if (root === "filosofia") {
     page = <HomePage store={store} onQuickAdd={handleQuickAdd}/>;

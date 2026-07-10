@@ -4,6 +4,17 @@
 
 const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA } = React;
 
+// Email con permiso para ELIMINAR pedidos definitivamente. Los demás solo anulan.
+const OWNER_EMAIL = "fngc279@gmail.com";
+
+// Clasifica el tipo de cliente de un pedido según su subtotal (mismos tramos que la tienda).
+const tipoClienteDe = (o) => {
+  const sub = Number(o.subtotal) || (o.items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
+  const t = (typeof getPricingTier === "function") ? getPricingTier(sub) : { id: null };
+  return t.id === "distribuidor" ? "distribuidor" : t.id === "mayorista" ? "mayorista" : "minorista";
+};
+const TIPO_CLIENTE_LABEL = { minorista: "Minorista", mayorista: "Mayorista", distribuidor: "Distribuidor / Dietética" };
+
 // Costos de envío por defecto para remitos (coinciden con la tienda / store.jsx).
 const REMITO_SHIP_SUCURSAL  = 5500;
 const REMITO_SHIP_DOMICILIO = 8000;
@@ -173,7 +184,12 @@ function AdminDashboard({ store }) {
     });
   }, [store.orders, periodBounds]);
 
-  const totalRevenue = filteredOrders.reduce((s, o) => s + (Number(o.total) || 0), 0);
+  // Los pedidos anulados no cuentan para facturación.
+  const vigentes = filteredOrders.filter(o => o.status !== "anulado");
+  const paidOf = (o) => (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+  const facturado = vigentes.reduce((s, o) => s + (Number(o.total) || 0), 0);
+  const cobrado   = vigentes.reduce((s, o) => s + Math.min(paidOf(o), Number(o.total) || 0), 0);
+  const porCobrar = Math.max(facturado - cobrado, 0);
   const manualCount = filteredOrders.filter(o => o.origen === "manual").length;
   const webCount = filteredOrders.length - manualCount;
   const recentOrders = filteredOrders.slice(0, 5);
@@ -240,9 +256,9 @@ function AdminDashboard({ store }) {
           <div className="stat-meta">{webCount} web + {manualCount} manual · {periodoLabel()}</div>
         </div>
         <div className="stat-card">
-          <div className="stat-label">Facturación est.</div>
-          <div className="stat-val mono" style={{fontSize: 28, fontFamily: "var(--mono)"}}>{fmtPrice(totalRevenue)}</div>
-          <div className="stat-meta">Pedidos web + remitos manuales · {periodoLabel()}</div>
+          <div className="stat-label">Por cobrar</div>
+          <div className="stat-val mono" style={{fontSize: 28, fontFamily: "var(--mono)", color: porCobrar > 0 ? "#c0392b" : "#2a9d5c"}}>{fmtPrice(porCobrar)}</div>
+          <div className="stat-meta">Saldo pendiente · {periodoLabel()}</div>
         </div>
       </div>
 
@@ -996,8 +1012,8 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
 
   return `<table style="width:100%;border-collapse:collapse;border:2px solid #333;table-layout:fixed">
   <colgroup>
-    <col style="width:28px"/><col style="width:38%"/><col style="width:8%"/>
-    <col style="width:16%"/><col style="width:17%"/><col style="width:20%"/>
+    <col style="width:28px"/><col style="width:28%"/><col style="width:8%"/>
+    <col style="width:14%"/><col style="width:15%"/><col style="width:35%"/>
   </colgroup>
   <tr>
     <td colspan="2" rowspan="2" style="border:1px solid #bbb;padding:6px 10px;vertical-align:top">
@@ -1023,14 +1039,14 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     <td style="border:1px solid #bbb;padding:4px 6px;font-weight:700;font-size:10px;letter-spacing:1px;text-align:center">LOTE</td>
   </tr>
   ${rowsHtml}${summaryRows}
-  <tr style="background:${REMITO_COLOR};color:#fff">
+  <tr style="background:#e0e0e0;color:#000">
     <td colspan="2" style="border:1px solid #bbb;padding:6px 10px;vertical-align:middle">
-      <div style="font-size:9px;font-style:italic;line-height:1.3">${REMITO_LAO_TSE}</div>
+      <div style="font-size:9px;font-style:italic;line-height:1.3;color:#333">${REMITO_LAO_TSE}</div>
       ${loteGlobal ? `<div style="margin-top:3px;font-size:9px;font-weight:700;letter-spacing:1px">LOTE GENERAL: <span style="font-weight:700">${loteGlobal}</span></div>` : ""}
     </td>
-    <td style="border:1px solid #bbb;padding:6px 4px;text-align:center;font-weight:700;font-size:15px;color:#fff">${totalCant}</td>
-    <td colspan="2" style="border:1px solid #bbb;padding:6px 8px;text-align:right;font-weight:700;font-size:14px;color:#fff">$${total.toLocaleString("es-AR")},00</td>
-    <td style="border:1px solid #bbb;padding:4px 6px;color:#fff;line-height:1.25">
+    <td style="border:1px solid #bbb;padding:6px 4px;text-align:center;font-weight:700;font-size:15px;color:#000">${totalCant}</td>
+    <td colspan="2" style="border:1px solid #bbb;padding:6px 8px;text-align:right;font-weight:700;font-size:14px;color:#000">$${total.toLocaleString("es-AR")},00</td>
+    <td style="border:1px solid #bbb;padding:4px 6px;color:#333;line-height:1.25">
       <div style="font-size:8px;font-weight:700;margin-bottom:1px">TRANSFERENCIAS:</div>
       <div style="font-size:8px">ALIAS: SOMOS.SETAS</div>
       <div style="font-size:8px">BANCO: GALICIA</div>
@@ -1169,7 +1185,7 @@ function printRemitos(remitos) {
 // =====================================================================
 // PRODUCT SEARCH SELECT — combobox con búsqueda tipeada para la remitera
 // =====================================================================
-function ProductSearchSelect({ products, onSelect }) {
+function ProductSearchSelect({ products, onSelect, onCustom }) {
   const [query, setQuery] = useStateA("");
   const [open, setOpen] = useStateA(false);
   const [highlight, setHighlight] = useStateA(0);
@@ -1213,10 +1229,20 @@ function ProductSearchSelect({ products, onSelect }) {
     setOpen(false);
   };
 
+  // Producto libre: texto que el usuario escribió y no está en el catálogo.
+  const chooseCustom = () => {
+    const text = query.trim();
+    if (!text) return;
+    if (onCustom) onCustom(text);
+    setQuery("");
+    setOpen(false);
+  };
+  const canCustom = query.trim().length > 0;
+
   const onKey = (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(h + 1, options.length - 1)); }
     else if (e.key === "ArrowUp")  { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
-    else if (e.key === "Enter")    { e.preventDefault(); if (options[highlight]) choose(options[highlight]); }
+    else if (e.key === "Enter")    { e.preventDefault(); if (options[highlight]) choose(options[highlight]); else if (canCustom) chooseCustom(); }
     else if (e.key === "Escape")   { setOpen(false); }
   };
 
@@ -1247,7 +1273,7 @@ function ProductSearchSelect({ products, onSelect }) {
         placeholder="Buscar producto del catálogo…"
         style={{ fontSize: 12, color: "var(--ink-3)", width: "100%" }}
       />
-      {open && options.length > 0 && (
+      {open && (options.length > 0 || canCustom) && (
         <div style={{ ...dropdownStyle, maxHeight: 460, overflowY: "auto" }}>
           {options.map((o, i) => (
             <div
@@ -1266,11 +1292,20 @@ function ProductSearchSelect({ products, onSelect }) {
               <span style={{ fontSize: 12, color: "var(--ink-3)", fontFamily: "var(--mono)", flexShrink: 0, fontWeight: 600 }}>{fmtPrice(o.price)}</span>
             </div>
           ))}
-        </div>
-      )}
-      {open && options.length === 0 && (
-        <div style={{ ...dropdownStyle, padding: "10px 14px", fontSize: 13, color: "var(--ink-3)" }}>
-          Sin resultados para “{query}”
+          {canCustom && (
+            <div
+              onMouseDown={(e) => { e.preventDefault(); chooseCustom(); }}
+              style={{
+                padding: "10px 14px", cursor: "pointer", fontSize: 13,
+                background: "#f7fbf8", color: "var(--primary)", fontWeight: 600,
+                borderTop: options.length > 0 ? "1px solid #e4efe8" : "none",
+                display: "flex", alignItems: "center", gap: 8,
+              }}
+            >
+              <span style={{ fontSize: 16, lineHeight: 1 }}>＋</span>
+              <span>Usar «{query.trim()}» (producto libre)</span>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -1384,6 +1419,12 @@ function RemitoModal({ store, onClose, order }) {
       : i));
   };
 
+  // Producto libre: el texto escrito se usa como descripción; el precio queda en 0
+  // para que el usuario lo complete a mano.
+  const fillCustom = (itemId, text) => {
+    setItems((prev) => prev.map((i) => i.id === itemId ? { ...i, desc: text } : i));
+  };
+
   // Ítems válidos: descartamos filas vacías (sin descripción) para no persistir basura.
   const cleanItems = () => items.filter((i) => (i.desc || "").trim() !== "");
   // Subtotal recalculado desde los ítems limpios (coincide con la suma de líneas).
@@ -1491,10 +1532,6 @@ function RemitoModal({ store, onClose, order }) {
               <label>Fecha</label>
               <input type="text" value={fecha} onChange={(e) => setFecha(e.target.value)}/>
             </div>
-            <div className="field">
-              <label>N° de lote</label>
-              <input type="text" value={loteGlobal} onChange={(e) => setLoteGlobal(e.target.value)} placeholder="Lote general"/>
-            </div>
           </div>
           <div className="field-row" style={{ gap: 10, marginBottom: 16, alignItems: "flex-end" }}>
             <div className="field" style={{ maxWidth: 200 }}>
@@ -1568,24 +1605,26 @@ function RemitoModal({ store, onClose, order }) {
           {/* Ítems */}
           <div className="remito-items-wrap">
             <div className="remito-items-head">
-              <span style={{ flex: 3 }}>Producto / descripción</span>
+              <span style={{ flex: 3 }}>Producto</span>
               <span style={{ width: 64, textAlign: "center" }}>Cant.</span>
               <span style={{ width: 120, textAlign: "right" }}>Precio unit.</span>
               <span style={{ width: 120, textAlign: "right" }}>Total</span>
-              <span style={{ width: 72 }}>Lote</span>
               <span style={{ width: 30 }}></span>
             </div>
             {items.map((item) => (
               <div key={item.id} className="remito-item-row">
                 <div style={{ flex: 3, display: "flex", flexDirection: "column", gap: 4 }}>
-                  <input
-                    type="text" value={item.desc}
-                    onChange={(e) => updateItem(item.id, "desc", e.target.value)}
-                    placeholder="Descripción del producto…" style={{ width: "100%" }}
-                  />
+                  {item.desc && (
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "var(--ink-1)", display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{item.desc}</span>
+                      <button type="button" onClick={() => updateItem(item.id, "desc", "")} title="Quitar producto"
+                        style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 14, lineHeight: 1 }}>✕</button>
+                    </div>
+                  )}
                   <ProductSearchSelect
                     products={store.products}
                     onSelect={(pid, prid) => quickFill(item.id, pid, prid)}
+                    onCustom={(text) => fillCustom(item.id, text)}
                   />
                 </div>
                 <input type="number" value={item.cant} min="1"
@@ -1599,10 +1638,6 @@ function RemitoModal({ store, onClose, order }) {
                 <span style={{ width: 120, textAlign: "right", fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", justifyContent: "flex-end", flexShrink: 0 }}>
                   {fmtPrice(Number(item.cant) * Number(item.unitario))}
                 </span>
-                <input type="text" value={item.lote}
-                  onChange={(e) => updateItem(item.id, "lote", e.target.value)}
-                  placeholder="Lote" style={{ width: 72 }}
-                />
                 <button onClick={() => removeItem(item.id)} style={{ width: 30, background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 20, lineHeight: 1, flexShrink: 0 }}>×</button>
               </div>
             ))}
@@ -1691,9 +1726,13 @@ function AdminOrders({ store }) {
   const [filter, setFilter] = useStateA("todos");
   const [dateFilter, setDateFilter] = useStateA("todos"); // todos | semana | mes | mes-especifico
   const [selectedMonth, setSelectedMonth] = useStateA(""); // "2026-06"
+  const [tipoCliente, setTipoCliente] = useStateA("todos"); // todos | minorista | mayorista | distribuidor
+  const [search, setSearch] = useStateA(""); // búsqueda por nombre, dni, etc.
   const [remitoOrderId, setRemitoOrderId] = useStateA(null); // id de pedido con remito abierto
   const [remitoManual, setRemitoManual] = useStateA(false);  // remito manual sin pedido
   const [selectedIds, setSelectedIds] = useStateA(() => new Set()); // ids de pedidos seleccionados
+
+  const canDelete = store.userEmail === OWNER_EMAIL;
 
   // Lista de meses únicos en los pedidos (ordenados de más reciente a más antiguo)
   const availableMonths = useMemoA(() => {
@@ -1718,9 +1757,12 @@ function AdminOrders({ store }) {
   // Pedidos sin gestionar (estado "nuevo"): los que requieren atención.
   const nuevosCount = store.orders.filter((o) => (o.status || "nuevo") === "nuevo").length;
 
+  const searchNorm = search.trim().toLowerCase();
   const filtered = store.orders.filter((o) => {
     // Filtro por estado
     if (filter !== "todos" && o.status !== filter) return false;
+    // Filtro por tipo de cliente
+    if (tipoCliente !== "todos" && tipoClienteDe(o) !== tipoCliente) return false;
     // Filtro por fecha
     if (dateFilter === "semana" && (now - o.ts) > WEEK_MS) return false;
     if (dateFilter === "mes" && (now - o.ts) > MONTH_MS) return false;
@@ -1729,11 +1771,21 @@ function AdminOrders({ store }) {
       const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
       if (ym !== selectedMonth) return false;
     }
+    // Búsqueda por texto libre (nombre, dni, email, contacto, ciudad, domicilio, remito, id)
+    if (searchNorm) {
+      const hay = [o.name, o.dni, o.email, o.contact, o.city, o.domicilio, o.remito?.numero, o.id]
+        .filter(Boolean).join(" ").toLowerCase();
+      if (!hay.includes(searchNorm)) return false;
+    }
     return true;
   });
 
   const updateStatus = (id, status) => store.updateOrderStatus(id, status);
-  const removeOrder  = (id) => { if (confirm("¿Eliminar este pedido?")) store.deleteOrder(id); };
+  // Anular = marcar el pedido como anulado (soft): no se borra, no cuenta en facturación.
+  const anularOrder = (id) => { if (confirm("¿Anular este pedido? No se eliminará, pero dejará de contar en la facturación.")) store.updateOrderStatus(id, "anulado"); };
+  const reactivarOrder = (id) => store.updateOrderStatus(id, "nuevo");
+  // Eliminar definitivamente (solo el perfil dueño).
+  const removeOrder = (id) => { if (confirm("¿ELIMINAR este pedido de forma definitiva? Esta acción no se puede deshacer.")) store.deleteOrder(id); };
 
   const remitoOrder = remitoOrderId ? store.orders.find((o) => o.id === remitoOrderId) : null;
 
@@ -1852,6 +1904,27 @@ function AdminOrders({ store }) {
               {filtered.length} de {store.orders.length}
             </span>
           </div>
+          <div className="chip-row" style={{ alignItems: "center" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginRight: 4 }}>Cliente:</span>
+            {["todos", "minorista", "mayorista", "distribuidor"].map((t) => (
+              <button key={t} className={"chip" + (tipoCliente === t ? " is-active" : "")} onClick={() => setTipoCliente(t)}>
+                {t === "todos" ? "Todos" : TIPO_CLIENTE_LABEL[t]}
+              </button>
+            ))}
+          </div>
+          <div style={{ position: "relative" }}>
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar por nombre, DNI, email, teléfono, ciudad o N° de remito…"
+              style={{ width: "100%", padding: "9px 12px", fontSize: 13, border: "1px solid var(--line-2)", borderRadius: 8 }}
+            />
+            {search && (
+              <button type="button" onClick={() => setSearch("")} title="Limpiar"
+                style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 16 }}>✕</button>
+            )}
+          </div>
         </div>
         {filtered.length === 0 ? (
           <div style={{ padding: 80, textAlign: "center", color: "var(--ink-3)" }}>
@@ -1872,17 +1945,20 @@ function AdminOrders({ store }) {
                     style={{ cursor: "pointer" }}
                   />
                 </th>
-                <th>ID</th><th>Fecha</th><th>Cliente</th><th>Items</th><th>Total</th><th>Estado</th><th></th>
+                <th>N° Remito</th><th>Fecha</th><th>Cliente</th><th>Items</th><th>Total</th><th>Estado</th><th></th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((o) => {
                 const esNuevo = (o.status || "nuevo") === "nuevo";
+                const esAnulado = o.status === "anulado";
                 const rowStyle = selectedIds.has(o.id)
                   ? { background: "var(--primary-soft)" }
-                  : esNuevo
-                    ? { background: "#fff8f0", boxShadow: "inset 3px 0 0 #ef7911" }
-                    : undefined;
+                  : esAnulado
+                    ? { background: "#f6f6f6", opacity: 0.6 }
+                    : esNuevo
+                      ? { background: "#fff8f0", boxShadow: "inset 3px 0 0 #ef7911" }
+                      : undefined;
                 return (
                 <tr key={o.id} style={rowStyle}>
                   <td>
@@ -1894,21 +1970,27 @@ function AdminOrders({ store }) {
                     />
                   </td>
                   <td className="mono" style={{ fontSize: 11 }}>
+                    {esAnulado && <span style={{ display: "inline-block", marginRight: 6, padding: "1px 6px", borderRadius: 4, background: "#c0392b", color: "white", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", verticalAlign: "middle" }}>ANULADO</span>}
                     {esNuevo && <span style={{ display: "inline-block", marginRight: 6, padding: "1px 6px", borderRadius: 4, background: "#ef7911", color: "white", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", verticalAlign: "middle" }}>NUEVO</span>}
                     {o.origen === "manual" && <span style={{ display: "inline-block", marginRight: 6, padding: "1px 6px", borderRadius: 4, background: "#5b6b7a", color: "white", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", verticalAlign: "middle" }}>MANUAL</span>}
-                    {o.id}
+                    <span style={{ fontWeight: 700 }}>{o.remito?.numero || "—"}</span>
+                    <div style={{ fontSize: 9, color: "var(--ink-3)" }}>{o.id}</div>
                   </td>
                   <td style={{ fontSize: 12 }}>{new Date(o.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}</td>
-                  <td>{o.name || "—"}<div style={{ fontSize: 11, color: "var(--ink-3)" }}>{o.city}</div></td>
+                  <td>{o.name || "—"}<div style={{ fontSize: 11, color: "var(--ink-3)" }}>{o.city}{o.dni ? ` · DNI ${o.dni}` : ""}</div></td>
                   <td>{o.items?.length || 0} líneas / {(o.items || []).reduce((s, i) => s + i.qty, 0)} u.</td>
                   <td className="mono">{fmtPrice(o.total)}</td>
                   <td>
-                    <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{ padding: "4px 8px", fontSize: 11, border: "1px solid var(--line-2)", borderRadius: 4 }}>
-                      <option value="nuevo">nuevo</option>
-                      <option value="confirmado">confirmado</option>
-                      <option value="enviado">enviado</option>
-                      <option value="entregado">entregado</option>
-                    </select>
+                    {esAnulado ? (
+                      <span style={{ fontSize: 11, fontWeight: 700, color: "#c0392b", textTransform: "uppercase" }}>anulado</span>
+                    ) : (
+                      <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{ padding: "4px 8px", fontSize: 11, border: "1px solid var(--line-2)", borderRadius: 4 }}>
+                        <option value="nuevo">nuevo</option>
+                        <option value="confirmado">confirmado</option>
+                        <option value="enviado">enviado</option>
+                        <option value="entregado">entregado</option>
+                      </select>
+                    )}
                   </td>
                   <td>
                     <div className="tbl-actions">
@@ -1919,7 +2001,14 @@ function AdminOrders({ store }) {
                       >
                         Remito
                       </button>
-                      <button className="danger" onClick={() => removeOrder(o.id)}>Eliminar</button>
+                      {esAnulado ? (
+                        <button onClick={() => reactivarOrder(o.id)} title="Reactivar pedido">Reactivar</button>
+                      ) : (
+                        <button className="danger" onClick={() => anularOrder(o.id)} title="Anular pedido (no se borra)">Anular</button>
+                      )}
+                      {canDelete && (
+                        <button className="danger" onClick={() => removeOrder(o.id)} title="Eliminar definitivamente" style={{ opacity: 0.75 }}>Eliminar</button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -2256,9 +2345,10 @@ function groupCustomersFromOrders(orders) {
     c.orderCount++;
     const total = Number(o.total) || 0;
     const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+    const anulado = o.status === "anulado" || o.paymentStatus === "anulado";
     c.totalSpent += total;
     c.totalPaid += paid;
-    if (o.paymentStatus !== "anulado") c.totalPending += (total - paid);
+    if (!anulado) c.totalPending += (total - paid);
     if (o.ts < c.firstOrder) c.firstOrder = o.ts;
     if (o.ts > c.lastOrder) {
       c.lastOrder = o.ts;
@@ -2487,7 +2577,7 @@ function AdminCuentaCorriente({ store }) {
         ordersInMonth.forEach(o => {
           const total = Number(o.total) || 0;
           const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
-          if (o.paymentStatus === "anulado") return;
+          if (o.status === "anulado" || o.paymentStatus === "anulado") return;
           totalSpent  += total;
           totalPaid   += paid;
           totalPending += (total - paid);
@@ -2514,7 +2604,7 @@ function AdminCuentaCorriente({ store }) {
     });
     let ventas = 0, cobrado = 0, pendiente = 0, efectivo = 0, transferencia = 0, anulado = 0;
     monthOrders.forEach(o => {
-      if (o.paymentStatus === "anulado") { anulado++; return; }
+      if (o.status === "anulado" || o.paymentStatus === "anulado") { anulado++; return; }
       const total = Number(o.total) || 0;
       ventas += total;
       const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto)||0), 0);
@@ -2814,6 +2904,176 @@ function PaymentModal({ order, store, onClose }) {
   );
 }
 
+// =====================================================================
+// FACTURACIÓN
+// =====================================================================
+function AdminFacturacion({ store }) {
+  const [periodo, setPeriodo] = useStateA("mes-actual");
+
+  const monthsWithOrders = useMemoA(() => {
+    const set = new Set();
+    (store.orders || []).forEach(o => {
+      const d = new Date(o.ts);
+      set.add(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`);
+    });
+    return Array.from(set).sort().reverse();
+  }, [store.orders]);
+
+  const monthLabel = (ym) => {
+    const [y, m] = ym.split("-");
+    const meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+    return `${meses[parseInt(m,10)-1]} ${y}`;
+  };
+
+  const bounds = useMemoA(() => {
+    const now = new Date();
+    const y = now.getFullYear(), m = now.getMonth();
+    if (periodo === "todo") return null;
+    if (periodo === "mes-actual")   return { from: new Date(y, m, 1).getTime(), to: new Date(y, m+1, 1).getTime() - 1 };
+    if (periodo === "mes-anterior") return { from: new Date(y, m-1, 1).getTime(), to: new Date(y, m, 1).getTime() - 1 };
+    if (periodo === "ult-30")       return { from: Date.now() - 30*24*3600*1000, to: Date.now() };
+    if (periodo === "anio")         return { from: new Date(y, 0, 1).getTime(), to: new Date(y+1, 0, 1).getTime() - 1 };
+    if (/^\d{4}-\d{2}$/.test(periodo)) { const [yy, mm] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 }; }
+    return null;
+  }, [periodo]);
+
+  const periodoLabel = () => {
+    if (periodo === "todo") return "Histórico total";
+    if (periodo === "mes-actual") return "Mes en curso";
+    if (periodo === "mes-anterior") return "Mes anterior";
+    if (periodo === "ult-30") return "Últimos 30 días";
+    if (periodo === "anio") return "Año en curso";
+    if (/^\d{4}-\d{2}$/.test(periodo)) return monthLabel(periodo);
+    return "";
+  };
+
+  const data = useMemoA(() => {
+    const inPeriod = (store.orders || []).filter(o => {
+      if (!bounds) return true;
+      const t = Number(o.ts) || 0;
+      return t >= bounds.from && t <= bounds.to;
+    });
+    const paidOf = (o) => (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+    const vigentes = inPeriod.filter(o => o.status !== "anulado");
+    const anulados = inPeriod.filter(o => o.status === "anulado");
+
+    let facturado = 0, cobrado = 0;
+    const metodos = {}; // método -> monto
+    const tipos = { minorista: 0, mayorista: 0, distribuidor: 0 };
+    let sinCobrarCount = 0, pagadosCount = 0, parcialCount = 0;
+
+    vigentes.forEach(o => {
+      const total = Number(o.total) || 0;
+      const paid = Math.min(paidOf(o), total);
+      facturado += total;
+      cobrado += paid;
+      tipos[tipoClienteDe(o)] += total;
+      (o.payments || []).forEach(p => {
+        const met = p.metodo || "Otro";
+        metodos[met] = (metodos[met] || 0) + (Number(p.monto) || 0);
+      });
+      const saldo = total - paid;
+      if (saldo <= 0 && paid > 0) pagadosCount++;
+      else if (paid > 0) parcialCount++;
+      else sinCobrarCount++;
+    });
+
+    const anuladoMonto = anulados.reduce((s, o) => s + (Number(o.total) || 0), 0);
+    return {
+      facturado, cobrado, porCobrar: Math.max(facturado - cobrado, 0),
+      anuladoMonto, anuladosCount: anulados.length, vigentesCount: vigentes.length,
+      metodos, tipos, sinCobrarCount, pagadosCount, parcialCount,
+    };
+  }, [store.orders, bounds]);
+
+  const card = (label, value, color, sub) => (
+    <div className="stat-card">
+      <div className="stat-label">{label}</div>
+      <div className="stat-val mono" style={{ fontSize: 26, fontFamily: "var(--mono)", color: color || "var(--ink)" }}>{value}</div>
+      {sub && <div className="stat-meta">{sub}</div>}
+    </div>
+  );
+
+  const metodoRows = Object.entries(data.metodos).sort((a, b) => b[1] - a[1]);
+
+  return (
+    <div>
+      <div className="admin-head">
+        <div>
+          <h1>Facturación</h1>
+          <div className="sub">Cobrado, pendiente y anulado por período.</div>
+        </div>
+      </div>
+
+      {/* Filtro de período */}
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+          <div className="chip-row" style={{ alignItems: "center", flexWrap: "wrap" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>Período:</span>
+            <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
+            <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
+            <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
+            <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
+            <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
+            {monthsWithOrders.length > 0 && (
+              <>
+                <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Mes:</span>
+                {monthsWithOrders.slice(0, 6).map(ym => (
+                  <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => setPeriodo(ym)}>{monthLabel(ym)}</button>
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Tarjetas principales */}
+      <div className="stat-grid">
+        {card("Facturado", fmtPrice(data.facturado), "var(--ink)", `${data.vigentesCount} pedidos · ${periodoLabel()}`)}
+        {card("Cobrado", fmtPrice(data.cobrado), "#2a9d5c", `${data.pagadosCount} pagados · ${data.parcialCount} parciales`)}
+        {card("Por cobrar", fmtPrice(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar`)}
+        {card("Anulado", fmtPrice(data.anuladoMonto), "var(--ink-3)", `${data.anuladosCount} pedidos anulados`)}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, marginTop: 24 }}>
+        {/* Cobrado por método */}
+        <div className="panel">
+          <div className="panel-head"><h3>Cobrado por método de pago</h3></div>
+          <div className="panel-body">
+            {metodoRows.length === 0 ? (
+              <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Sin pagos registrados en el período.</div>
+            ) : (
+              <table className="tbl">
+                <thead><tr><th>Método</th><th style={{ textAlign: "right" }}>Monto</th></tr></thead>
+                <tbody>
+                  {metodoRows.map(([met, monto]) => (
+                    <tr key={met}><td>{met}</td><td className="mono" style={{ textAlign: "right" }}>{fmtPrice(monto)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+
+        {/* Facturado por tipo de cliente */}
+        <div className="panel">
+          <div className="panel-head"><h3>Facturado por tipo de cliente</h3></div>
+          <div className="panel-body">
+            <table className="tbl">
+              <thead><tr><th>Tipo</th><th style={{ textAlign: "right" }}>Facturado</th></tr></thead>
+              <tbody>
+                {["minorista", "mayorista", "distribuidor"].map(t => (
+                  <tr key={t}><td>{TIPO_CLIENTE_LABEL[t]}</td><td className="mono" style={{ textAlign: "right" }}>{fmtPrice(data.tipos[t])}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AdminShell({ store, section }) {
   const [sideOpen, setSideOpen] = useStateA(false);
 
@@ -2825,6 +3085,7 @@ function AdminShell({ store, section }) {
     { id: "productos",   label: "Productos",       href: "#admin/productos" },
     { id: "banners",     label: "Banners",         href: "#admin/banners" },
     { id: "pedidos",     label: "Pedidos",         href: "#admin/pedidos", badge: nuevosCount },
+    { id: "facturacion", label: "Facturación",     href: "#admin/facturacion" },
     { id: "clientes",    label: "Clientes",        href: "#admin/clientes" },
     { id: "cuenta",      label: "Cuenta corriente",href: "#admin/cuenta" },
     { id: "descuentos",  label: "Descuentos",      href: "#admin/descuentos" },
@@ -2834,6 +3095,7 @@ function AdminShell({ store, section }) {
   if (section === "productos")  content = <AdminProducts store={store}/>;
   else if (section === "banners")    content = <AdminBanners store={store}/>;
   else if (section === "pedidos")    content = <AdminOrders store={store}/>;
+  else if (section === "facturacion") content = <AdminFacturacion store={store}/>;
   else if (section === "clientes")   content = <AdminClientes store={store}/>;
   else if (section === "cuenta")     content = <AdminCuentaCorriente store={store}/>;
   else if (section === "descuentos") content = <AdminDiscountCodes store={store}/>;

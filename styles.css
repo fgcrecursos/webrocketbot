@@ -2194,7 +2194,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .modal-foot { padding: 18px 24px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 10px; background: var(--bg); }
 
 /* Remito modal */
-.modal-remito { max-width: 900px; }
+.modal-remito { max-width: 1180px; }
 .remito-items-wrap { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .remito-items-head {
   display: flex; align-items: center; gap: 8px;
