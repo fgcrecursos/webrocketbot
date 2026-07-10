@@ -18,7 +18,9 @@ const TIPO_CLIENTE_LABEL = { minorista: "Minorista", mayorista: "Mayorista", dis
 // Costos de envío por defecto para remitos (coinciden con la tienda / store.jsx).
 const REMITO_SHIP_SUCURSAL  = 5500;
 const REMITO_SHIP_DOMICILIO = 8000;
-// Devuelve el costo por defecto según el tipo de entrega. "local" (retiro) es gratis.
+// Tipos de entrega sin costo (retiro en local / en dietética).
+const isFreeDelivery = (tipo) => tipo === "local" || tipo === "dietetica";
+// Devuelve el costo por defecto según el tipo de entrega. Retiros (local/dietética) son gratis.
 const shippingDefaultFor = (tipo) =>
   tipo === "domicilio" ? REMITO_SHIP_DOMICILIO
   : tipo === "sucursal" ? REMITO_SHIP_SUCURSAL
@@ -972,7 +974,9 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     ? "ENVÍO A DOMICILIO"
     : entregaTipo === "local"
       ? "RETIRO EN LOCAL"
-      : "ENVÍO A SUCURSAL";
+      : entregaTipo === "dietetica"
+        ? "RETIRO EN DIETÉTICA"
+        : "ENVÍO A SUCURSAL";
   const envioMonto = Number(shippingCost) || 0;
   const envioValorTxt = envioMonto > 0 ? `+ $${envioMonto.toLocaleString("es-AR")},00` : "GRATIS";
   const envioColor = envioMonto > 0 ? "#1c6cae" : "#2a9d5c";
@@ -1094,10 +1098,10 @@ function buildRemitoFromOrder(order, allOrders) {
   const couponPct = (couponDiscAmt && subtotalOrder) ? Math.round((couponDiscAmt / subtotalOrder) * 100) : 0;
   const discAmt   = tierDiscAmt + couponDiscAmt;
 
-  // Envío: se cobra para sucursal y domicilio; solo el retiro en local es gratis.
+  // Envío: se cobra para sucursal y domicilio; los retiros (local/dietética) son gratis.
   const entregaTipo  = order.entregaTipo  || "sucursal";
   const shippingCost = order.shippingCost || 0;
-  const shippingAmt  = entregaTipo === "local" ? 0 : shippingCost;
+  const shippingAmt  = isFreeDelivery(entregaTipo) ? 0 : shippingCost;
 
   // Total: el del pedido es la verdad. Si no está, lo reconstruimos.
   const total = order.total ?? (subtotalOrder - discAmt + shippingAmt);
@@ -1401,8 +1405,8 @@ function RemitoModal({ store, onClose, order }) {
     Number(descuentoFijo) !== Number(appliedFijo);
   // discAmt total = tier + cupón + manual
   const discAmt  = Number(tierDiscAmt) + Number(couponDiscAmt) + manualDiscAmt;
-  // El envío se cobra para sucursal Y domicilio; solo el retiro en local es gratis.
-  const shippingAmt = entregaTipo === "local" ? 0 : Number(shippingCost) || 0;
+  // El envío se cobra para sucursal Y domicilio; los retiros (local/dietética) son gratis.
+  const shippingAmt = isFreeDelivery(entregaTipo) ? 0 : Number(shippingCost) || 0;
   const total    = subtotal - discAmt + shippingAmt;
   const totalCant = items.reduce((s, i) => s + Number(i.cant), 0);
   // Porcentajes para mostrar en líneas separadas
@@ -1655,9 +1659,10 @@ function RemitoModal({ store, onClose, order }) {
                 <option value="sucursal">Sucursal Andreani</option>
                 <option value="domicilio">A domicilio</option>
                 <option value="local">Retiro en local</option>
+                <option value="dietetica">Dietética</option>
               </select>
             </div>
-            {entregaTipo !== "local" && (
+            {!isFreeDelivery(entregaTipo) && (
               <div className="field" style={{ maxWidth: 200 }}>
                 <label>Costo de envío ($)</label>
                 <input type="number" value={shippingCost} min="0" step="100" onChange={(e) => setShippingCost(e.target.value)}/>
@@ -1679,7 +1684,7 @@ function RemitoModal({ store, onClose, order }) {
 
           {/* Preview de totales */}
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16, gap: 20, alignItems: "flex-end" }}>
-            {(discAmt > 0 || shippingAmt > 0) && (
+            {(discAmt > 0 || shippingAmt > 0 || isFreeDelivery(entregaTipo)) && (
               <div style={{ textAlign: "right", fontSize: 13, color: "var(--ink-2)" }}>
                 <div>Subtotal: {fmtPrice(subtotal)}</div>
                 {Number(tierDiscAmt) > 0 && (
@@ -1700,6 +1705,11 @@ function RemitoModal({ store, onClose, order }) {
                 {shippingAmt > 0 && (
                   <div style={{ color: "#1c6cae" }}>
                     {entregaTipo === "domicilio" ? "Envío a domicilio" : "Envío a sucursal"}: + {fmtPrice(shippingAmt)}
+                  </div>
+                )}
+                {isFreeDelivery(entregaTipo) && (
+                  <div style={{ color: "#2a9d5c" }}>
+                    {entregaTipo === "dietetica" ? "Retiro en dietética" : "Retiro en local"}: gratis
                   </div>
                 )}
               </div>
