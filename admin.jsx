@@ -940,11 +940,11 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     return `
     <tr style="background:${idx % 2 === 0 ? "#f0f4f8" : "#fff"}">
       <td width="28" style="width:28px;text-align:center;border:1px solid #999;padding:3px 2px;font-size:11px;font-weight:700;color:#000">${idxToLetter(idx)}</td>
-      <td style="border:1px solid #999;padding:3px 8px;font-size:11px;font-weight:600;color:#000;line-height:1.25">${item.desc || "—"}</td>
-      <td style="text-align:center;border:1px solid #999;padding:3px 4px;font-size:11px;font-weight:700;color:#000">${item.cant}</td>
-      <td style="text-align:right;border:1px solid #999;padding:3px 8px;font-size:11px;font-weight:600;color:#000">$${Number(item.unitario).toLocaleString("es-AR")},00</td>
-      <td style="text-align:right;border:1px solid #999;padding:3px 8px;font-size:11px;font-weight:700;color:#000">$${(Number(item.cant) * Number(item.unitario)).toLocaleString("es-AR")},00</td>
-      <td style="border:1px solid #999;padding:3px 6px;font-size:10px;font-weight:600;color:#333">${loteShow}</td>
+      <td width="160" style="border:1px solid #999;padding:3px 8px;font-size:11px;font-weight:600;color:#000;line-height:1.25">${item.desc || "—"}</td>
+      <td width="42" style="text-align:center;border:1px solid #999;padding:3px 4px;font-size:11px;font-weight:700;color:#000">${item.cant}</td>
+      <td width="90" style="text-align:right;border:1px solid #999;padding:3px 8px;font-size:11px;font-weight:600;color:#000">$${Number(item.unitario).toLocaleString("es-AR")},00</td>
+      <td width="95" style="text-align:right;border:1px solid #999;padding:3px 8px;font-size:11px;font-weight:700;color:#000">$${(Number(item.cant) * Number(item.unitario)).toLocaleString("es-AR")},00</td>
+      <td width="260" style="border:1px solid #999;padding:3px 6px;font-size:10px;font-weight:600;color:#333">${loteShow}</td>
     </tr>`;
   }).join("");
 
@@ -1019,8 +1019,8 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
 
   return `<table style="width:100%;border-collapse:collapse;border:2px solid #333;table-layout:fixed">
   <colgroup>
-    <col style="width:28px"/><col style="width:28%"/><col style="width:8%"/>
-    <col style="width:14%"/><col style="width:15%"/><col style="width:35%"/>
+    <col style="width:28px"/><col style="width:24%"/><col style="width:7%"/>
+    <col style="width:13%"/><col style="width:14%"/><col style="width:42%"/>
   </colgroup>
   <tr>
     <td colspan="2" rowspan="2" style="border:1px solid #bbb;padding:6px 10px;vertical-align:top">
@@ -1039,11 +1039,11 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
   </tr>
   <tr style="background:#e0e0e0">
     <td width="28" style="width:28px;border:1px solid #bbb;padding:4px 2px;font-weight:700;font-size:10px;letter-spacing:1px;text-align:center">ÍTEM</td>
-    <td style="border:1px solid #bbb;padding:4px 8px;font-weight:700;font-size:10px;letter-spacing:1px">DESCRIPCIÓN</td>
-    <td style="border:1px solid #bbb;padding:4px 4px;font-weight:700;font-size:10px;letter-spacing:1px;text-align:center">CANT</td>
-    <td style="border:1px solid #bbb;padding:4px 8px;font-weight:700;font-size:10px;letter-spacing:1px;text-align:center">UNITARIO</td>
-    <td style="border:1px solid #bbb;padding:4px 8px;font-weight:700;font-size:10px;letter-spacing:1px;text-align:center">TOTAL</td>
-    <td style="border:1px solid #bbb;padding:4px 6px;font-weight:700;font-size:10px;letter-spacing:1px;text-align:center">LOTE</td>
+    <td width="160" style="border:1px solid #bbb;padding:4px 8px;font-weight:700;font-size:10px;letter-spacing:1px">DESCRIPCIÓN</td>
+    <td width="42" style="border:1px solid #bbb;padding:4px 4px;font-weight:700;font-size:10px;letter-spacing:1px;text-align:center">CANT</td>
+    <td width="90" style="border:1px solid #bbb;padding:4px 8px;font-weight:700;font-size:10px;letter-spacing:1px;text-align:center">UNITARIO</td>
+    <td width="95" style="border:1px solid #bbb;padding:4px 8px;font-weight:700;font-size:10px;letter-spacing:1px;text-align:center">TOTAL</td>
+    <td width="260" style="border:1px solid #bbb;padding:4px 6px;font-weight:700;font-size:10px;letter-spacing:1px;text-align:center">LOTE</td>
   </tr>
   ${rowsHtml}${summaryRows}
   <tr style="background:#e0e0e0;color:#000">
