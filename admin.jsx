@@ -1192,14 +1192,20 @@ function printRemitos(remitos) {
 // =====================================================================
 // PRODUCT SEARCH SELECT — combobox con búsqueda tipeada para la remitera
 // =====================================================================
-function ProductSearchSelect({ products, onSelect, onCustom }) {
-  const [query, setQuery] = useStateA("");
+// Combobox CONTROLADO: el texto que se ve es la descripción del ítem (value).
+// Escribir actualiza la descripción en vivo (onChangeText) → siempre se guarda,
+// aunque el producto no esté en el catálogo. El dropdown es solo una ayuda:
+// elegir una opción del catálogo completa nombre + precio (onSelect).
+function ProductSearchSelect({ products, value, onChangeText, onSelect }) {
   const [open, setOpen] = useStateA(false);
   const [highlight, setHighlight] = useStateA(0);
   const [rect, setRect] = useStateA(null);
   const inputRef = React.useRef(null);
+  const query = value || "";
 
   const options = useMemoA(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
     const all = (products || []).filter((p) => p.visible !== false).flatMap((p) =>
       p.presentations.map((pr) => ({
         productId: p.id, presId: pr.id,
@@ -1208,8 +1214,6 @@ function ProductSearchSelect({ products, onSelect, onCustom }) {
         searchText: `${p.name} ${pr.label}`.toLowerCase(),
       }))
     );
-    if (!query.trim()) return all.slice(0, 30);
-    const q = query.toLowerCase();
     return all.filter((o) => o.searchText.includes(q)).slice(0, 30);
   }, [products, query]);
 
@@ -1232,24 +1236,13 @@ function ProductSearchSelect({ products, onSelect, onCustom }) {
 
   const choose = (o) => {
     onSelect(o.productId, o.presId);
-    setQuery("");
     setOpen(false);
   };
-
-  // Producto libre: texto que el usuario escribió y no está en el catálogo.
-  const chooseCustom = () => {
-    const text = query.trim();
-    if (!text) return;
-    if (onCustom) onCustom(text);
-    setQuery("");
-    setOpen(false);
-  };
-  const canCustom = query.trim().length > 0;
 
   const onKey = (e) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(h + 1, options.length - 1)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setHighlight((h) => Math.min(h + 1, options.length - 1)); }
     else if (e.key === "ArrowUp")  { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
-    else if (e.key === "Enter")    { e.preventDefault(); if (options[highlight]) choose(options[highlight]); else if (canCustom) chooseCustom(); }
+    else if (e.key === "Enter")    { if (open && options[highlight]) { e.preventDefault(); choose(options[highlight]); } }
     else if (e.key === "Escape")   { setOpen(false); }
   };
 
@@ -1273,14 +1266,14 @@ function ProductSearchSelect({ products, onSelect, onCustom }) {
         ref={inputRef}
         type="text"
         value={query}
-        onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+        onChange={(e) => { onChangeText(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={onKey}
-        placeholder="Buscar producto del catálogo…"
-        style={{ fontSize: 12, color: "var(--ink-3)", width: "100%" }}
+        placeholder="Buscar o escribir un producto…"
+        style={{ fontSize: 13, color: "var(--ink-1)", width: "100%" }}
       />
-      {open && (options.length > 0 || canCustom) && (
+      {open && options.length > 0 && (
         <div style={{ ...dropdownStyle, maxHeight: 460, overflowY: "auto" }}>
           {options.map((o, i) => (
             <div
@@ -1299,20 +1292,6 @@ function ProductSearchSelect({ products, onSelect, onCustom }) {
               <span style={{ fontSize: 12, color: "var(--ink-3)", fontFamily: "var(--mono)", flexShrink: 0, fontWeight: 600 }}>{fmtPrice(o.price)}</span>
             </div>
           ))}
-          {canCustom && (
-            <div
-              onMouseDown={(e) => { e.preventDefault(); chooseCustom(); }}
-              style={{
-                padding: "10px 14px", cursor: "pointer", fontSize: 13,
-                background: "#f7fbf8", color: "var(--primary)", fontWeight: 600,
-                borderTop: options.length > 0 ? "1px solid #e4efe8" : "none",
-                display: "flex", alignItems: "center", gap: 8,
-              }}
-            >
-              <span style={{ fontSize: 16, lineHeight: 1 }}>＋</span>
-              <span>Usar «{query.trim()}» (producto libre)</span>
-            </div>
-          )}
         </div>
       )}
     </div>
@@ -1424,12 +1403,6 @@ function RemitoModal({ store, onClose, order }) {
     setItems((prev) => prev.map((i) => i.id === itemId
       ? { ...i, desc: `${prod.name} — ${pres?.label || ""}`, unitario: pres?.price || 0 }
       : i));
-  };
-
-  // Producto libre: el texto escrito se usa como descripción; el precio queda en 0
-  // para que el usuario lo complete a mano.
-  const fillCustom = (itemId, text) => {
-    setItems((prev) => prev.map((i) => i.id === itemId ? { ...i, desc: text } : i));
   };
 
   // Ítems válidos: descartamos filas vacías (sin descripción) para no persistir basura.
@@ -1620,18 +1593,12 @@ function RemitoModal({ store, onClose, order }) {
             </div>
             {items.map((item) => (
               <div key={item.id} className="remito-item-row">
-                <div style={{ flex: 3, display: "flex", flexDirection: "column", gap: 4 }}>
-                  {item.desc && (
-                    <div style={{ fontSize: 13, fontWeight: 600, color: "var(--ink-1)", display: "flex", alignItems: "center", gap: 8 }}>
-                      <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{item.desc}</span>
-                      <button type="button" onClick={() => updateItem(item.id, "desc", "")} title="Quitar producto"
-                        style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 14, lineHeight: 1 }}>✕</button>
-                    </div>
-                  )}
+                <div style={{ flex: 3 }}>
                   <ProductSearchSelect
                     products={store.products}
+                    value={item.desc}
+                    onChangeText={(text) => updateItem(item.id, "desc", text)}
                     onSelect={(pid, prid) => quickFill(item.id, pid, prid)}
-                    onCustom={(text) => fillCustom(item.id, text)}
                   />
                 </div>
                 <input type="number" value={item.cant} min="1"
