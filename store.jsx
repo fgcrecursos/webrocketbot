@@ -7,6 +7,8 @@ const { useState, useEffect, useMemo, useRef, useCallback } = React;
 // ---------- Utilities ----------
 const fmtPrice = (n) => "$ " + Math.round(n).toLocaleString("es-AR");
 const slug = (s) => s.toString().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+// Normaliza para b\u00fasquedas: min\u00fasculas y SIN tildes ("C\u00e1psulas" == "Capsulas").
+const searchNormalize = (s) => (s == null ? "" : s.toString()).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
 // Normaliza las presentaciones de cada producto:
 //  1) Descarta presentaciones basura (sin label) para que no lleguen a la tienda
@@ -442,19 +444,20 @@ function SearchModal({ open, store, onClose }) {
     return () => document.removeEventListener("keydown", handler);
   }, [onClose]);
 
-  const q = query.trim().toLowerCase();
+  const q = searchNormalize(query.trim());
   // Resultados a nivel PRESENTACIÓN: cada presentación del producto es una fila
   // propia, así el cliente ve directo "Tremella — Polvo", "Tremella — Cápsulas", etc.
+  // La búsqueda ignora tildes: "capsulas" encuentra "Cápsulas".
   const results = q.length < 2 ? [] : store.products
     .filter((p) => p.visible !== false)
     .filter((p) => {
       const cat = window.SS_CATEGORIES.find((c) => c.id === p.category);
       return (
-        p.name.toLowerCase().includes(q) ||
-        (p.tagline || "").toLowerCase().includes(q) ||
-        (p.description || "").toLowerCase().includes(q) ||
-        (cat?.name || "").toLowerCase().includes(q) ||
-        (p.presentations || []).some((pr) => (pr.label || "").toLowerCase().includes(q))
+        searchNormalize(p.name).includes(q) ||
+        searchNormalize(p.tagline).includes(q) ||
+        searchNormalize(p.description).includes(q) ||
+        searchNormalize(cat?.name).includes(q) ||
+        (p.presentations || []).some((pr) => searchNormalize(pr.label).includes(q))
       );
     })
     .flatMap((p) => {

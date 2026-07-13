@@ -1204,14 +1204,14 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect }) {
   const query = value || "";
 
   const options = useMemoA(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchNormalize(query.trim()); // ignora tildes: "capsulas" == "Cápsulas"
     if (!q) return [];
     const all = (products || []).filter((p) => p.visible !== false).flatMap((p) =>
       p.presentations.map((pr) => ({
         productId: p.id, presId: pr.id,
         label: `${p.name} — ${pr.label}`,
         price: pr.price,
-        searchText: `${p.name} ${pr.label}`.toLowerCase(),
+        searchText: searchNormalize(`${p.name} ${pr.label}`),
       }))
     );
     return all.filter((o) => o.searchText.includes(q)).slice(0, 30);
@@ -1737,7 +1737,7 @@ function AdminOrders({ store }) {
   // Pedidos sin gestionar (estado "nuevo"): los que requieren atención.
   const nuevosCount = store.orders.filter((o) => (o.status || "nuevo") === "nuevo").length;
 
-  const searchNorm = search.trim().toLowerCase();
+  const searchNorm = searchNormalize(search.trim()); // ignora tildes
   const filtered = store.orders.filter((o) => {
     // Filtro por estado
     if (filter !== "todos" && o.status !== filter) return false;
@@ -1753,8 +1753,8 @@ function AdminOrders({ store }) {
     }
     // Búsqueda por texto libre (nombre, dni, email, contacto, ciudad, domicilio, remito, id)
     if (searchNorm) {
-      const hay = [o.name, o.dni, o.email, o.contact, o.city, o.domicilio, o.remito?.numero, o.id]
-        .filter(Boolean).join(" ").toLowerCase();
+      const hay = searchNormalize([o.name, o.dni, o.email, o.contact, o.city, o.domicilio, o.remito?.numero, o.id]
+        .filter(Boolean).join(" "));
       if (!hay.includes(searchNorm)) return false;
     }
     return true;
