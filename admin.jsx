@@ -1301,7 +1301,7 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect }) {
 // =====================================================================
 // REMITO MODAL
 // =====================================================================
-function RemitoModal({ store, onClose, order }) {
+function RemitoModal({ store, onClose, order, readOnly = false }) {
   const today = new Date();
   const dateStr = today.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
 
@@ -1493,7 +1493,13 @@ function RemitoModal({ store, onClose, order }) {
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
         </div>
 
-        <div className="modal-body" style={{ maxHeight: "70vh", overflowY: "auto" }}>
+        {readOnly && (
+          <div style={{ padding: "10px 24px", background: "#fff4e6", borderBottom: "1px solid #f2d0a8", color: "#8a5a2b", fontSize: 12, fontWeight: 600 }}>
+            🔒 Este pedido está {order?.status === "anulado" ? "anulado" : "confirmado"}: el remito no se puede modificar. Podés verlo, imprimirlo o descargarlo.
+          </div>
+        )}
+
+        <div className="modal-body" style={{ maxHeight: "70vh", overflowY: "auto", pointerEvents: readOnly ? "none" : "auto", opacity: readOnly ? 0.85 : 1 }}>
           {/* Encabezado del remito */}
           <div className="field-row" style={{ gap: 10, marginBottom: 12 }}>
             <div className="field" style={{ flex: 2 }}>
@@ -1690,7 +1696,7 @@ function RemitoModal({ store, onClose, order }) {
 
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
-          <button className="btn-ghost" onClick={handleSave} style={{ minWidth: 90 }}>{saved ? "✓ Guardado" : "Guardar"}</button>
+          {!readOnly && <button className="btn-ghost" onClick={handleSave} style={{ minWidth: 90 }}>{saved ? "✓ Guardado" : "Guardar"}</button>}
           <button className="btn-ghost" onClick={handleExcel}>Descargar Excel</button>
           <button className="btn-primary" onClick={handlePrint}>Imprimir / PDF</button>
         </div>
@@ -1932,13 +1938,16 @@ function AdminOrders({ store }) {
               {filtered.map((o) => {
                 const esNuevo = (o.status || "nuevo") === "nuevo";
                 const esAnulado = o.status === "anulado";
+                const esConfirmado = o.status === "confirmado";
                 const rowStyle = selectedIds.has(o.id)
                   ? { background: "var(--primary-soft)" }
                   : esAnulado
                     ? { background: "#f6f6f6", opacity: 0.6 }
-                    : esNuevo
-                      ? { background: "#fff8f0", boxShadow: "inset 3px 0 0 #ef7911" }
-                      : undefined;
+                    : esConfirmado
+                      ? { background: "#f2fbf5", boxShadow: "inset 3px 0 0 #2a9d5c" }
+                      : esNuevo
+                        ? { background: "#fff8f0", boxShadow: "inset 3px 0 0 #ef7911" }
+                        : undefined;
                 return (
                 <tr key={o.id} style={rowStyle}>
                   <td>
@@ -1964,7 +1973,12 @@ function AdminOrders({ store }) {
                     {esAnulado ? (
                       <span style={{ fontSize: 11, fontWeight: 700, color: "#c0392b", textTransform: "uppercase" }}>anulado</span>
                     ) : (
-                      <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{ padding: "4px 8px", fontSize: 11, border: "1px solid var(--line-2)", borderRadius: 4 }}>
+                      <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{
+                        padding: "4px 8px", fontSize: 11, borderRadius: 4, fontWeight: esConfirmado ? 700 : 400,
+                        border: "1.5px solid " + (esConfirmado ? "#2a9d5c" : "var(--line-2)"),
+                        background: esConfirmado ? "#e9f7ee" : "white",
+                        color: esConfirmado ? "#2a7a47" : "var(--ink-1)",
+                      }}>
                         <option value="nuevo">nuevo</option>
                         <option value="confirmado">confirmado</option>
                         <option value="enviado">enviado</option>
@@ -1977,7 +1991,7 @@ function AdminOrders({ store }) {
                       <button
                         onClick={() => setRemitoOrderId(o.id)}
                         style={{ background: o.remito ? "var(--primary-soft)" : undefined, color: o.remito ? "var(--primary)" : undefined }}
-                        title={o.remito ? "Ver / editar remito" : "Generar remito"}
+                        title={(esConfirmado || esAnulado) ? "Ver / imprimir remito (no editable)" : (o.remito ? "Ver / editar remito" : "Generar remito")}
                       >
                         Remito
                       </button>
@@ -2000,9 +2014,14 @@ function AdminOrders({ store }) {
         )}
       </div>
 
-      {/* Remito desde pedido */}
+      {/* Remito desde pedido. Confirmado o anulado → solo lectura (se puede ver/imprimir, no editar). */}
       {remitoOrderId && (
-        <RemitoModal store={store} order={remitoOrder} onClose={() => setRemitoOrderId(null)}/>
+        <RemitoModal
+          store={store}
+          order={remitoOrder}
+          readOnly={remitoOrder && (remitoOrder.status === "confirmado" || remitoOrder.status === "anulado")}
+          onClose={() => setRemitoOrderId(null)}
+        />
       )}
       {/* Remito manual */}
       {remitoManual && (
@@ -2311,6 +2330,8 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
 function groupCustomersFromOrders(orders) {
   const map = new Map();
   for (const o of orders) {
+    // Los pedidos anulados NO se cargan en el control de pagos.
+    if (o.status === "anulado" || o.paymentStatus === "anulado") continue;
     const key = (o.dni || o.email || o.name || "").trim().toLowerCase();
     if (!key) continue;
     if (!map.has(key)) {
@@ -2325,10 +2346,9 @@ function groupCustomersFromOrders(orders) {
     c.orderCount++;
     const total = Number(o.total) || 0;
     const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
-    const anulado = o.status === "anulado" || o.paymentStatus === "anulado";
     c.totalSpent += total;
     c.totalPaid += paid;
-    if (!anulado) c.totalPending += (total - paid);
+    c.totalPending += (total - paid);
     if (o.ts < c.firstOrder) c.firstOrder = o.ts;
     if (o.ts > c.lastOrder) {
       c.lastOrder = o.ts;
@@ -2569,6 +2589,8 @@ function AdminCuentaCorriente({ store }) {
     return list.filter(c => {
       if (filterSaldo === "con-saldo" && c.totalPending <= 0) return false;
       if (filterSaldo === "sin-saldo" && c.totalPending > 0) return false;
+      // "Cuenta corriente": clientes con al menos un pedido marcado en cuenta corriente.
+      if (filterSaldo === "cuenta-corriente" && !(c.orders || []).some(o => o.paymentStatus === "cuenta-corriente")) return false;
       return true;
     });
   }, [customers, filterSaldo, monthFilter]);
@@ -2602,7 +2624,7 @@ function AdminCuentaCorriente({ store }) {
     <div>
       <div className="admin-head">
         <div>
-          <h1>Cuenta corriente</h1>
+          <h1>Control de pagos</h1>
           <div className="sub">Saldos pendientes por cliente — ventas y pagos por mes.</div>
         </div>
       </div>
@@ -2620,6 +2642,7 @@ function AdminCuentaCorriente({ store }) {
             <button className={"chip" + (filterSaldo === "todos" ? " is-active" : "")} onClick={() => setFilterSaldo("todos")}>Todos</button>
             <button className={"chip" + (filterSaldo === "con-saldo" ? " is-active" : "")} onClick={() => setFilterSaldo("con-saldo")}>Con deuda</button>
             <button className={"chip" + (filterSaldo === "sin-saldo" ? " is-active" : "")} onClick={() => setFilterSaldo("sin-saldo")}>Saldadas</button>
+            <button className={"chip" + (filterSaldo === "cuenta-corriente" ? " is-active" : "")} onClick={() => setFilterSaldo("cuenta-corriente")}>Cuenta corriente</button>
           </div>
         </div>
         {monthTotals && (
@@ -2686,6 +2709,8 @@ function CCStat({ label, value, color }) {
 
 function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   const [paymentOrderId, setPaymentOrderId] = useStateA(null);
+  const [selectedIds, setSelectedIds] = useStateA(() => new Set());
+  const [bulkOpen, setBulkOpen] = useStateA(false);
 
   // Filtrar pedidos del cliente por mes si aplica
   const orders = useMemoA(() => {
@@ -2700,6 +2725,17 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   }, [customer.orders, monthFilter]);
 
   const paymentOrder = paymentOrderId ? store.orders.find(o => o.id === paymentOrderId) : null;
+  const selectedOrders = orders.filter(o => selectedIds.has(o.id));
+
+  const toggleSel = (id) => setSelectedIds(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const allSelected = orders.length > 0 && orders.every(o => selectedIds.has(o.id));
+  const toggleAll = () => setSelectedIds(prev => {
+    if (allSelected) return new Set();
+    return new Set(orders.map(o => o.id));
+  });
+
+  const statusColorMap = { pagado: "#2a9d5c", parcial: "#e8a317", pendiente: "#c0392b", "cuenta-corriente": "#1c6cae", anulado: "var(--ink-3)" };
+  const statusTextMap = { "cuenta-corriente": "cta. corriente" };
 
   return (
     <div style={{ padding: 24 }}>
@@ -2726,12 +2762,26 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
         <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
       </div>
 
+      {/* Barra de acción para pago múltiple */}
+      {selectedIds.size > 0 && (
+        <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 14px", marginBottom: 12, background: "var(--primary-soft)", borderRadius: 8 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--primary)" }}>
+            {selectedIds.size} pedido{selectedIds.size !== 1 ? "s" : ""} seleccionado{selectedIds.size !== 1 ? "s" : ""}
+          </span>
+          <button className="btn-primary" style={{ fontSize: 12, padding: "6px 14px" }} onClick={() => setBulkOpen(true)}>
+            Registrar pago a {selectedIds.size} pedido{selectedIds.size !== 1 ? "s" : ""}
+          </button>
+          <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => setSelectedIds(new Set())}>Limpiar</button>
+        </div>
+      )}
+
       {orders.length === 0 ? (
         <div style={{ padding: 30, textAlign: "center", color: "var(--ink-3)" }}>Sin pedidos en el período seleccionado.</div>
       ) : (
         <div className="tbl-wrap">
           <table className="tbl">
             <thead><tr>
+              <th style={{ width: 32 }}><input type="checkbox" checked={allSelected} onChange={toggleAll} title="Seleccionar todos" style={{ cursor: "pointer" }}/></th>
               <th>Fecha</th><th>Remito</th><th style={{textAlign:"right"}}>Monto</th>
               <th style={{textAlign:"right"}}>Pagado</th><th style={{textAlign:"right"}}>Saldo</th>
               <th>Estado</th><th></th>
@@ -2742,15 +2792,16 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
                 const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto)||0), 0);
                 const saldo = total - paid;
                 const status = o.paymentStatus || (saldo === 0 ? "pagado" : paid > 0 ? "parcial" : "pendiente");
-                const statusColor = { pagado: "#2a9d5c", parcial: "#e8a317", pendiente: "#c0392b", anulado: "var(--ink-3)" }[status] || "var(--ink-3)";
+                const statusColor = statusColorMap[status] || "var(--ink-3)";
                 return (
-                  <tr key={o.id}>
+                  <tr key={o.id} style={selectedIds.has(o.id) ? { background: "var(--primary-soft)" } : undefined}>
+                    <td><input type="checkbox" checked={selectedIds.has(o.id)} onChange={() => toggleSel(o.id)} style={{ cursor: "pointer" }}/></td>
                     <td style={{ fontSize: 12 }}>{new Date(o.ts).toLocaleDateString("es-AR", {day:"2-digit", month:"short", year:"2-digit"})}</td>
                     <td className="mono" style={{ fontSize: 11 }}>{o.remito?.numero || o.id}</td>
                     <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(total)}</td>
                     <td className="mono" style={{ textAlign: "right", color: "#2a9d5c" }}>{fmtPrice(paid)}</td>
                     <td className="mono" style={{ textAlign: "right", fontWeight: saldo > 0 ? 700 : 400, color: saldo > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(saldo)}</td>
-                    <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: statusColor }}>{status}</span></td>
+                    <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: statusColor }}>{statusTextMap[status] || status}</span></td>
                     <td>
                       <button
                         onClick={() => setPaymentOrderId(o.id)}
@@ -2777,8 +2828,90 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
       {paymentOrder && (
         <PaymentModal order={paymentOrder} store={store} onClose={() => setPaymentOrderId(null)}/>
       )}
+      {bulkOpen && (
+        <BulkPaymentModal
+          orders={selectedOrders}
+          store={store}
+          onClose={() => setBulkOpen(false)}
+          onDone={() => { setBulkOpen(false); setSelectedIds(new Set()); }}
+        />
+      )}
     </div>
   );
+}
+
+// Genera un comprobante de pago imprimible / PDF con la estética del modal.
+// El <title> del documento define el nombre de archivo sugerido al guardar como PDF.
+function printComprobantePago({ titulo, cliente, remito, dni, fecha, total, totalPaid, saldo, paymentStatus, payments, adminNotes }) {
+  const money = (n) => "$ " + (Number(n) || 0).toLocaleString("es-AR");
+  const statusLabels = { pendiente: "Pendiente", parcial: "Pago parcial", pagado: "Pagado", anulado: "Anulado", "cuenta-corriente": "Cuenta corriente" };
+  const statusColors = { pendiente: "#c0392b", parcial: "#e8a317", pagado: "#2a9d5c", anulado: "#8a8a8a", "cuenta-corriente": "#1c6cae" };
+  const estadoLbl = statusLabels[paymentStatus] || paymentStatus || "—";
+  const estadoCol = statusColors[paymentStatus] || "#333";
+  const logoUrl = window.location.origin + "/assets/logo-vertical.png";
+
+  const pagosRows = (payments || []).length
+    ? payments.map((p) => `
+      <tr>
+        <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px">${p.fecha || ""}</td>
+        <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px;text-align:right;font-family:monospace">${money(p.monto)}</td>
+        <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px">${p.metodo || ""}</td>
+        <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px;color:#555">${p.notas || ""}</td>
+      </tr>`).join("")
+    : `<tr><td colspan="4" style="border:1px solid #ddd;padding:12px;text-align:center;color:#888;font-size:12px">Sin pagos registrados</td></tr>`;
+
+  const card = (label, value, color) => `
+    <div style="flex:1;border:1px solid #e5e5e5;border-radius:8px;padding:12px 14px;background:#fafafa">
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.08em;color:#888;font-weight:700">${label}</div>
+      <div style="font-size:18px;font-weight:700;font-family:monospace;color:${color || "#222"};margin-top:3px">${value}</div>
+    </div>`;
+
+  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
+<title>${titulo}</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  @page { size: A4; margin: 14mm; }
+  body { font-family: Arial, Helvetica, sans-serif; color:#222; padding:24px; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+</style></head><body>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #333;padding-bottom:14px;margin-bottom:18px">
+    <div>
+      <div style="font-size:22px;font-weight:800;letter-spacing:0.02em">COMPROBANTE DE PAGO</div>
+      <div style="font-size:14px;font-weight:700;margin-top:8px">${cliente}${dni ? ` <span style="font-size:12px;font-weight:600;color:#666">— DNI ${dni}</span>` : ""}</div>
+      <div style="font-size:12px;color:#666;margin-top:2px">Remito ${remito} · ${fecha}</div>
+    </div>
+    <img src="${logoUrl}" alt="Somos Setas" style="max-height:60px" onerror="this.style.display='none'"/>
+  </div>
+
+  <div style="display:flex;gap:12px;margin-bottom:18px">
+    ${card("Monto total", money(total))}
+    ${card("Pagado", money(totalPaid), "#2a9d5c")}
+    ${card("Saldo", money(saldo), saldo > 0 ? "#c0392b" : "#2a9d5c")}
+  </div>
+
+  <div style="margin-bottom:16px;font-size:13px">
+    <span style="color:#888;text-transform:uppercase;letter-spacing:0.06em;font-size:11px;font-weight:700">Estado del pago:</span>
+    <span style="font-weight:700;color:${estadoCol};margin-left:8px;text-transform:uppercase">${estadoLbl}</span>
+  </div>
+
+  <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;margin-bottom:6px">Pagos registrados</div>
+  <table style="width:100%;border-collapse:collapse;margin-bottom:18px">
+    <tr style="background:#eee">
+      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:left">Fecha</th>
+      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:right">Monto</th>
+      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:left">Método</th>
+      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:left">Notas</th>
+    </tr>
+    ${pagosRows}
+  </table>
+
+  ${adminNotes ? `<div style="border:1px solid #e5e5e5;border-radius:8px;padding:12px 14px;background:#fafafa;font-size:12px"><strong>Notas:</strong> ${adminNotes}</div>` : ""}
+
+  <div style="margin-top:26px;font-size:10px;color:#999;text-align:center">Generado desde el panel de Somos Setas · ${new Date().toLocaleString("es-AR")}</div>
+  <script>window.onload=function(){window.print();}<\/script>
+</body></html>`;
+
+  const win = window.open("", "_blank", "width=900,height=720");
+  if (win) { win.document.write(html); win.document.close(); }
 }
 
 function PaymentModal({ order, store, onClose }) {
@@ -2791,6 +2924,10 @@ function PaymentModal({ order, store, onClose }) {
   const totalPaid = payments.reduce((s, p) => s + (Number(p.monto)||0), 0);
   const saldo = total - totalPaid;
 
+  const clienteName = order.name || order.remito?.cliente || "Cliente";
+  const remitoNum = order.remito?.numero || order.id;
+  const comprobanteTitulo = `Comprobante de pago - ${clienteName} - ${remitoNum}`;
+
   const addPayment = () => setPayments(prev => [...prev, {
     ts: Date.now(),
     fecha: new Date().toLocaleDateString("es-AR", {day:"2-digit", month:"2-digit", year:"numeric"}),
@@ -2801,9 +2938,10 @@ function PaymentModal({ order, store, onClose }) {
   const updatePay = (idx, field, val) => setPayments(prev => prev.map((p, i) => i === idx ? { ...p, [field]: val } : p));
   const removePay = (idx) => setPayments(prev => prev.filter((_, i) => i !== idx));
 
-  // Auto-derivar status según saldo
+  // Auto-derivar status según saldo. No se pisan los estados manuales "anulado"
+  // ni "cuenta-corriente" (pago diferido, definido a mano).
   useEffectA(() => {
-    if (paymentStatus === "anulado") return;
+    if (paymentStatus === "anulado" || paymentStatus === "cuenta-corriente") return;
     if (saldo <= 0 && totalPaid > 0) setPaymentStatus("pagado");
     else if (totalPaid > 0) setPaymentStatus("parcial");
     else setPaymentStatus("pendiente");
@@ -2819,11 +2957,19 @@ function PaymentModal({ order, store, onClose }) {
     setTimeout(() => setSaved(false), 1500);
   };
 
+  const descargarPDF = () => printComprobantePago({
+    titulo: comprobanteTitulo, cliente: clienteName, remito: remitoNum,
+    dni: order.dni || order.remito?.dni || "", fecha: order.remito?.fecha || new Date().toLocaleDateString("es-AR"),
+    total, totalPaid, saldo, paymentStatus,
+    payments: payments.map(p => ({ ...p, monto: Number(p.monto) || 0 })),
+    adminNotes,
+  });
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 720 }}>
         <div className="modal-head">
-          <h3>Pagos — {order.remito?.numero || order.id}</h3>
+          <h3 style={{ fontSize: 20 }}>Comprobante de pago - {clienteName} - {remitoNum}</h3>
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
         </div>
         <div className="modal-body">
@@ -2839,6 +2985,7 @@ function PaymentModal({ order, store, onClose }) {
               <option value="pendiente">Pendiente</option>
               <option value="parcial">Pago parcial</option>
               <option value="pagado">Pagado</option>
+              <option value="cuenta-corriente">Cuenta corriente</option>
               <option value="anulado">Anulado</option>
             </select>
           </div>
@@ -2877,7 +3024,88 @@ function PaymentModal({ order, store, onClose }) {
         </div>
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
+          <button className="btn-ghost" onClick={descargarPDF}>Descargar PDF</button>
           <button className="btn-primary" onClick={save}>{saved ? "✓ Guardado" : "Guardar pagos"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Registra un pago para VARIOS pedidos a la vez (control de pagos).
+// Para cada pedido con saldo pendiente agrega un pago por su saldo y lo marca pagado.
+function BulkPaymentModal({ orders, store, onClose, onDone }) {
+  const [fecha, setFecha] = useStateA(new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" }));
+  const [metodo, setMetodo] = useStateA("Transferencia");
+  const [notas, setNotas] = useStateA("");
+
+  const conSaldo = (orders || []).map(o => {
+    const total = Number(o.total) || 0;
+    const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+    return { o, total, paid, saldo: total - paid };
+  }).filter(x => x.saldo > 0);
+
+  const totalARegistrar = conSaldo.reduce((s, x) => s + x.saldo, 0);
+
+  const confirmar = () => {
+    conSaldo.forEach(({ o, saldo }) => {
+      const nuevoPago = { ts: Date.now(), fecha, monto: saldo, metodo, notas: notas || "Pago múltiple" };
+      const nuevosPagos = [...(o.payments || []), nuevoPago].map(p => ({ ...p, monto: Number(p.monto) || 0 }));
+      store.updateOrderPayments(o.id, { payments: nuevosPagos, paymentStatus: "pagado", adminNotes: o.adminNotes || "" });
+    });
+    onDone && onDone();
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
+        <div className="modal-head">
+          <h3 style={{ fontSize: 20 }}>Registrar pago múltiple</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 14 }}>
+            Se registrará un pago por el saldo pendiente de cada pedido seleccionado y quedarán marcados como <strong>pagados</strong>.
+          </p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 12, marginBottom: 14 }}>
+            <CCStat label="Pedidos con saldo" value={String(conSaldo.length)}/>
+            <CCStat label="Total a registrar" value={fmtPrice(totalARegistrar)} color="#2a9d5c"/>
+          </div>
+          {conSaldo.length === 0 ? (
+            <div style={{ padding: 16, textAlign: "center", color: "var(--ink-3)", fontSize: 13, background: "var(--bg-2)", borderRadius: 8 }}>
+              Los pedidos seleccionados ya están saldados. No hay nada para registrar.
+            </div>
+          ) : (
+            <>
+              <div style={{ maxHeight: 160, overflowY: "auto", border: "1px solid var(--line)", borderRadius: 6, marginBottom: 14 }}>
+                <table className="tbl">
+                  <thead><tr><th>Remito</th><th style={{ textAlign: "right" }}>Saldo</th></tr></thead>
+                  <tbody>
+                    {conSaldo.map(({ o, saldo }) => (
+                      <tr key={o.id}><td className="mono" style={{ fontSize: 11 }}>{o.remito?.numero || o.id}</td><td className="mono" style={{ textAlign: "right" }}>{fmtPrice(saldo)}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="field-row" style={{ gap: 10 }}>
+                <div className="field"><label>Fecha</label><input type="text" value={fecha} onChange={(e) => setFecha(e.target.value)} placeholder="dd/mm/aaaa"/></div>
+                <div className="field">
+                  <label>Método</label>
+                  <select value={metodo} onChange={(e) => setMetodo(e.target.value)}>
+                    <option value="Transferencia">Transferencia</option>
+                    <option value="Efectivo">Efectivo</option>
+                    <option value="MercadoPago">MercadoPago</option>
+                    <option value="Otro">Otro</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field"><label>Notas (opcional)</label><input type="text" value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Ej. pagó todo junto"/></div>
+            </>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn-primary" onClick={confirmar} disabled={conSaldo.length === 0}>Registrar {fmtPrice(totalARegistrar)}</button>
         </div>
       </div>
     </div>
@@ -3067,7 +3295,7 @@ function AdminShell({ store, section }) {
     { id: "pedidos",     label: "Pedidos",         href: "#admin/pedidos", badge: nuevosCount },
     { id: "facturacion", label: "Facturación",     href: "#admin/facturacion" },
     { id: "clientes",    label: "Clientes",        href: "#admin/clientes" },
-    { id: "cuenta",      label: "Cuenta corriente",href: "#admin/cuenta" },
+    { id: "cuenta",      label: "Control de pagos",href: "#admin/cuenta" },
     { id: "descuentos",  label: "Descuentos",      href: "#admin/descuentos" },
     { id: "config",      label: "Configuración",   href: "#admin/config" },
   ];
