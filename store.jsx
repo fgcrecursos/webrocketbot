@@ -246,22 +246,36 @@ function useStore() {
   };
 
   // addOrder: inserta UN pedido nuevo — guarda en localStorage como backup Y en ss_orders.
-  // Usa INSERT puro (no upsert) porque lo llama el checkout público (anon), que en el
-  // RLS solo tiene permiso de insertar pedidos nuevos, nunca de modificarlos.
+  // Usa fetch con `keepalive: true` (INSERT puro, permitido a anon por RLS).
+  //
+  // POR QUÉ keepalive: el botón de checkout es un <a href="wa.me/…"> que navega a
+  // WhatsApp. En mobile, esa navegación CANCELABA el insert normal en vuelo y el pedido
+  // se perdía (quedaba solo en el localStorage del teléfono del cliente, nunca llegaba
+  // al panel). keepalive le dice al navegador que mantenga viva la petición aunque la
+  // página se descargue, garantizando que el pedido llegue a la base.
   const addOrder = useCallback((order) => {
     const normalized = { ...order, status: order.status || "nuevo" };
     commitOrders([normalized, ...ordersRef.current]);
-    window.sb.from("ss_orders")
-      .insert({ id: normalized.id, ts: normalized.ts, status: normalized.status, data: normalized })
-      .then(({ error }) => {
-        if (error) {
-          console.error("❌ Error guardando pedido:", error.message);
-          // El pedido queda en el backup de localStorage; avisamos para no perderlo en silencio.
-          alert("⚠️ No se pudo guardar el pedido en el servidor. Quedó una copia local. Revisá tu conexión y volvé a intentarlo.");
-        } else {
-          console.log("✅ Pedido guardado:", normalized.id);
-        }
-      });
+    const row = { id: normalized.id, ts: normalized.ts, status: normalized.status, data: normalized };
+    fetch(`${window.SB_URL}/rest/v1/ss_orders`, {
+      method: "POST",
+      keepalive: true,
+      headers: {
+        "apikey": window.SB_KEY,
+        "Authorization": `Bearer ${window.SB_KEY}`,
+        "Content-Type": "application/json",
+        "Prefer": "return=minimal",
+      },
+      body: JSON.stringify(row),
+    })
+      .then((res) => {
+        if (res.ok) { console.log("✅ Pedido guardado:", normalized.id); return; }
+        console.error("❌ Error guardando pedido:", res.status);
+        alert("⚠️ No se pudo guardar el pedido en el servidor. Quedó una copia local. Revisá tu conexión y volvé a intentarlo.");
+      })
+      // Con keepalive la promesa puede rechazar al descargarse la página aunque el
+      // servidor SÍ reciba el insert; por eso acá solo logueamos, no alertamos.
+      .catch((err) => { console.warn("Aviso: la respuesta del guardado no se pudo confirmar (posible navegación):", err?.message || err); });
   }, []);
 
   // updateOrderStatus: actualiza el estado de un pedido específico (columna + data.status)
@@ -1342,7 +1356,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     if (!canSend) { e.preventDefault(); return; }
     // 1. Guardar el pedido SIEMPRE (independiente de si WhatsApp abre o no)
     store.addOrder({
-      id: "ORD-" + Date.now().toString(36).toUpperCase(),
+      id: "ORD-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
       ts: Date.now(),
       name, dni, email, domicilio, city, postalCode,
       entregaTipo: deliveryType,

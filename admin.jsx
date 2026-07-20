@@ -2542,6 +2542,7 @@ function AdminCuentaCorriente({ store }) {
   const [selectedCustomerKey, setSelectedCustomerKey] = useStateA(null);
   const [monthFilter, setMonthFilter] = useStateA("todos"); // "todos" | "YYYY-MM"
   const [filterSaldo, setFilterSaldo] = useStateA("todos"); // "todos" | "con-saldo" | "sin-saldo"
+  const [search, setSearch] = useStateA(""); // busca por nombre, DNI o N° de remito
 
   const customers = useMemoA(() => groupCustomersFromOrders(store.orders), [store.orders]);
 
@@ -2586,14 +2587,20 @@ function AdminCuentaCorriente({ store }) {
       });
       list = recalc;
     }
+    const q = searchNormalize(search.trim());
     return list.filter(c => {
       if (filterSaldo === "con-saldo" && c.totalPending <= 0) return false;
       if (filterSaldo === "sin-saldo" && c.totalPending > 0) return false;
       // "Cuenta corriente": clientes con al menos un pedido marcado en cuenta corriente.
       if (filterSaldo === "cuenta-corriente" && !(c.orders || []).some(o => o.paymentStatus === "cuenta-corriente")) return false;
+      // Búsqueda por nombre, DNI o N° de remito (ignora tildes).
+      if (q) {
+        const hay = searchNormalize([c.name, c.dni, c.email, ...(c.orders || []).map(o => o.remito?.numero)].filter(Boolean).join(" "));
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [customers, filterSaldo, monthFilter]);
+  }, [customers, filterSaldo, monthFilter, search]);
 
   const selectedCustomer = customers.find(c => c.key === selectedCustomerKey);
 
@@ -2643,6 +2650,19 @@ function AdminCuentaCorriente({ store }) {
             <button className={"chip" + (filterSaldo === "con-saldo" ? " is-active" : "")} onClick={() => setFilterSaldo("con-saldo")}>Con deuda</button>
             <button className={"chip" + (filterSaldo === "sin-saldo" ? " is-active" : "")} onClick={() => setFilterSaldo("sin-saldo")}>Saldadas</button>
             <button className={"chip" + (filterSaldo === "cuenta-corriente" ? " is-active" : "")} onClick={() => setFilterSaldo("cuenta-corriente")}>Cuenta corriente</button>
+          </div>
+          <div style={{ position: "relative" }}>
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar por nombre, DNI o N° de remito…"
+              style={{ width: "100%", padding: "9px 12px", fontSize: 13, border: "1px solid var(--line-2)", borderRadius: 8 }}
+            />
+            {search && (
+              <button type="button" onClick={() => setSearch("")} title="Limpiar"
+                style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 16 }}>✕</button>
+            )}
           </div>
         </div>
         {monthTotals && (
