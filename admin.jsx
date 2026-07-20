@@ -1397,6 +1397,14 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   // (síncrono) así clics rápidos de Guardar/Imprimir no crean pedidos duplicados.
   const manualOrderIdRef = React.useRef(null);
 
+  // Bloquear el scroll del dashboard de fondo mientras el modal está abierto,
+  // así solo scrollea el remito (una sola barra) y no la lista de pedidos detrás.
+  useEffectA(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, []);
+
   // Al cambiar el tipo de entrega → aplicar el costo por defecto de ese tipo.
   // Se saltea la primera ejecución (al abrir) para NO pisar el costo ya guardado
   // del pedido/remito. El admin siempre puede editar el monto a mano.
@@ -1532,12 +1540,15 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
         </div>
 
         {readOnly && (
-          <div style={{ padding: "10px 24px", background: "#fff4e6", borderBottom: "1px solid #f2d0a8", color: "#8a5a2b", fontSize: 12, fontWeight: 600 }}>
-            🔒 Este pedido está {order?.status === "anulado" ? "anulado" : "confirmado"}: el remito no se puede modificar. Podés verlo, imprimirlo o descargarlo.
+          <div style={{ padding: "10px 24px", background: "#fff4e6", borderBottom: "1px solid #f2d0a8", color: "#8a5a2b", fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
+            🔒 Este pedido está {order?.status === "anulado" ? "anulado" : "entregado"}: el remito no se puede modificar. Podés verlo, imprimirlo o descargarlo.
           </div>
         )}
 
-        <div className="modal-body" style={{ maxHeight: "70vh", overflowY: "auto", pointerEvents: readOnly ? "none" : "auto", opacity: readOnly ? 0.85 : 1 }}>
+        <div className="modal-body">
+          {/* En solo lectura, el <fieldset disabled> deshabilita los campos PERO deja
+              hacer scroll (a diferencia de pointer-events:none, que lo bloqueaba). */}
+          <fieldset disabled={readOnly} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, opacity: readOnly ? 0.9 : 1 }}>
           {/* Encabezado del remito */}
           <div className="field-row" style={{ gap: 10, marginBottom: 12 }}>
             <div className="field" style={{ flex: 2 }}>
@@ -1742,6 +1753,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
               <div style={{ fontSize: 24, fontWeight: 700, fontFamily: "var(--mono)" }}>{fmtPrice(total)}</div>
             </div>
           </div>
+          </fieldset>
         </div>
 
         <div className="modal-foot">
@@ -1989,6 +2001,8 @@ function AdminOrders({ store }) {
                 const esNuevo = (o.status || "nuevo") === "nuevo";
                 const esAnulado = o.status === "anulado";
                 const esConfirmado = o.status === "confirmado";
+                const esEntregado = o.status === "entregado";
+                const remitoBloqueado = esEntregado || esAnulado; // no editable (sí se puede ver/imprimir)
                 const rowStyle = selectedIds.has(o.id)
                   ? { background: "var(--primary-soft)" }
                   : esAnulado
@@ -2041,7 +2055,7 @@ function AdminOrders({ store }) {
                       <button
                         onClick={() => setRemitoOrderId(o.id)}
                         style={{ background: o.remito ? "var(--primary-soft)" : undefined, color: o.remito ? "var(--primary)" : undefined }}
-                        title={(esConfirmado || esAnulado) ? "Ver / imprimir remito (no editable)" : (o.remito ? "Ver / editar remito" : "Generar remito")}
+                        title={remitoBloqueado ? "Ver / imprimir remito (no editable)" : (o.remito ? "Ver / editar remito" : "Generar remito")}
                       >
                         Remito
                       </button>
@@ -2069,7 +2083,7 @@ function AdminOrders({ store }) {
         <RemitoModal
           store={store}
           order={remitoOrder}
-          readOnly={remitoOrder && (remitoOrder.status === "confirmado" || remitoOrder.status === "anulado")}
+          readOnly={remitoOrder && (remitoOrder.status === "entregado" || remitoOrder.status === "anulado")}
           onClose={() => setRemitoOrderId(null)}
         />
       )}
