@@ -26,6 +26,20 @@ const shippingDefaultFor = (tipo) =>
   : tipo === "sucursal" ? REMITO_SHIP_SUCURSAL
   : 0;
 
+// Puntos de retiro en local. Al elegir uno se completa el "Domicilio de entrega".
+const PUNTOS_RETIRO = [
+  {
+    id: "bendita",
+    label: "Local Bendita — Ciudad de Mendoza",
+    texto: "RETIRO EN LOCAL BENDITA\nSan Juan 481, Ciudad de Mendoza\nLun a Vie 9 a 20 hs · Sáb 9:30 a 13:30 hs",
+  },
+  {
+    id: "hipodromo",
+    label: "Laboratorio V. Hipódromo — Godoy Cruz",
+    texto: "RETIRO EN LABORATORIO V. HIPÓDROMO\nGodoy Cruz\nLun a Vie 9 a 13 hs",
+  },
+];
+
 // Redimensiona una imagen con canvas.
 // Si es PNG (puede tener transparencia) → exporta como PNG.
 // Si es JPG/WEBP/etc → exporta como JPEG comprimido.
@@ -1639,6 +1653,18 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
               <div className="field" style={{ maxWidth: 200 }}>
                 <label>Costo de envío ($)</label>
                 <input type="number" value={shippingCost} min="0" step="100" onChange={(e) => setShippingCost(e.target.value)}/>
+              </div>
+            )}
+            {entregaTipo === "local" && (
+              <div className="field" style={{ maxWidth: 320 }}>
+                <label>Punto de retiro</label>
+                <select
+                  defaultValue=""
+                  onChange={(e) => { const p = PUNTOS_RETIRO.find((x) => x.id === e.target.value); if (p) setDomicilioEntrega(p.texto); }}
+                >
+                  <option value="" disabled>Elegí un punto de retiro…</option>
+                  {PUNTOS_RETIRO.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                </select>
               </div>
             )}
           </div>
