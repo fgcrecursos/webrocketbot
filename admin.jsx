@@ -26,6 +26,17 @@ const shippingDefaultFor = (tipo) =>
   : tipo === "sucursal" ? REMITO_SHIP_SUCURSAL
   : 0;
 
+// Tasa de descuento según el nombre del tramo. Se usa para RECALCULAR el monto del
+// descuento sobre el subtotal ACTUAL del remito. Antes el monto quedaba congelado del
+// pedido original: si después se editaban los ítems (bajaba el subtotal), el % mostrado
+// salía mal (ej. un Mayorista 30% aparecía como 44%).
+const tierRateFromName = (name) => {
+  const n = (name || "").toString().trim().toLowerCase();
+  if (n === "distribuidor") return 0.40;
+  if (n === "mayorista") return 0.30;
+  return 0;
+};
+
 // Puntos de retiro en local. Al elegir uno se completa el "Domicilio de entrega".
 const PUNTOS_RETIRO = [
   {
@@ -962,12 +973,18 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     </tr>`;
   }).join("");
 
+  // Descuento de TRAMO recalculado desde el subtotal actual (no se confía en el monto
+  // que llega, que pudo quedar CONGELADO del pedido original y dar un % errado si después
+  // se editaron los ítems — ej. un Mayorista 30% mostrándose como 44%).
+  const tierAmt = Math.round(Number(subtotal) * tierRateFromName(tierName));
+  const tierPctCalc = subtotal ? Math.round(tierAmt / Number(subtotal) * 100) : 0;
+
   // Líneas de descuento dinámicas: cada concepto va por separado (tier, cupón, manual)
   const discountLines = [];
-  if (Number(tierDiscAmt) > 0) {
-    const pctStr = tierPct ? ` (${tierPct}%)` : "";
+  if (tierAmt > 0) {
+    const pctStr = tierPctCalc ? ` (${tierPctCalc}%)` : "";
     const tierLbl = tierName ? `DESCUENTO ${String(tierName).toUpperCase()}${pctStr}` : `DESCUENTO${pctStr}`;
-    discountLines.push({ label: tierLbl, amount: Number(tierDiscAmt) });
+    discountLines.push({ label: tierLbl, amount: tierAmt });
   }
   if (Number(couponDiscAmt) > 0) {
     const code = couponCode ? String(couponCode).toUpperCase() : "";
@@ -982,6 +999,10 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     const manualLbl = descuentoMode === "fijo" ? "DESCUENTO" : `DESCUENTO (${descuentoPct}%)`;
     discountLines.push({ label: manualLbl, amount: manualAmt });
   }
+
+  // Total recalculado y consistente con los descuentos mostrados (subtotal − descuentos + envío).
+  const shipForTotal = isFreeDelivery(entregaTipo) ? 0 : (Number(shippingCost) || 0);
+  const totalCalc = Number(subtotal) - tierAmt - (Number(couponDiscAmt) || 0) - manualAmt + shipForTotal;
 
   // Envío: SIEMPRE se muestra una línea según el tipo de entrega seleccionado.
   const envioLabel = entregaTipo === "domicilio"
@@ -1066,7 +1087,7 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
       ${loteGlobal ? `<div style="margin-top:3px;font-size:9px;font-weight:700;letter-spacing:1px">LOTE GENERAL: <span style="font-weight:700">${loteGlobal}</span></div>` : ""}
     </td>
     <td style="border:1px solid #bbb;padding:6px 4px;text-align:center;font-weight:700;font-size:15px;color:#000">${totalCant}</td>
-    <td colspan="2" style="border:1px solid #bbb;padding:6px 8px;text-align:right;font-weight:700;font-size:14px;color:#000">$${total.toLocaleString("es-AR")},00</td>
+    <td colspan="2" style="border:1px solid #bbb;padding:6px 8px;text-align:right;font-weight:700;font-size:14px;color:#000">$${totalCalc.toLocaleString("es-AR")},00</td>
     <td style="border:1px solid #bbb;padding:4px 6px;color:#333;line-height:1.25">
       <div style="font-size:8px;font-weight:700;margin-bottom:1px">TRANSFERENCIAS:</div>
       <div style="font-size:8px">ALIAS: SOMOS.SETAS</div>
@@ -1355,8 +1376,8 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const [appliedMode, setAppliedMode] = useStateA(order?.remito?.descuentoMode || "pct");
   const [appliedPct,  setAppliedPct]  = useStateA(order?.remito?.descuentoPct ?? 0);
   const [appliedFijo, setAppliedFijo] = useStateA(order?.remito?.descuentoFijo ?? 0);
-  // Descuentos del pedido (tier y cupón) — se muestran en líneas separadas y no se editan acá
-  const tierDiscAmt   = order?.remito?.tierDiscAmt   ?? order?.tierDiscAmt   ?? 0;
+  // Descuentos del pedido (tier y cupón) — se muestran en líneas separadas y no se editan acá.
+  // El monto del TRAMO se recalcula más abajo desde el subtotal actual (ver tierDiscAmt).
   const couponDiscAmt = order?.remito?.couponDiscAmt ?? order?.couponDiscAmt ?? 0;
   const tierName      = order?.remito?.tierName      ?? order?.tierName      ?? "";
   const couponCode    = order?.remito?.couponCode    ?? order?.couponCode    ?? "";
@@ -1386,6 +1407,9 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   }, [entregaTipo]);
 
   const subtotal = items.reduce((s, i) => s + Number(i.cant) * Number(i.unitario), 0);
+  // Monto del descuento por TRAMO recalculado sobre el subtotal actual (no congelado):
+  // el % siempre coincide con la tasa del tramo (Mayorista 30% / Distribuidor 40%).
+  const tierDiscAmt = Math.round(subtotal * tierRateFromName(tierName));
   // El descuento manual SOLO impacta cuando se hace click en "Aplicar descuento":
   // el cálculo usa los valores APLICADOS, no los del input. Se suma a tier/cupón si los hay.
   const manualDiscAmt = appliedMode === "fijo"
