@@ -3048,7 +3048,7 @@ function printComprobantePago({ titulo, cliente, remito, dni, fecha, total, tota
 </style></head><body>
   <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #333;padding-bottom:14px;margin-bottom:18px">
     <div>
-      <div style="font-size:22px;font-weight:800;letter-spacing:0.02em">COMPROBANTE DE PAGO</div>
+      <div style="font-size:22px;font-weight:800;letter-spacing:0.02em">RECIBO DE PAGO</div>
       <div style="font-size:14px;font-weight:700;margin-top:8px">${cliente}${dni ? ` <span style="font-size:12px;font-weight:600;color:#666">— DNI ${dni}</span>` : ""}</div>
       <div style="font-size:12px;color:#666;margin-top:2px">Remito ${remito} · ${fecha}</div>
     </div>
@@ -3099,7 +3099,7 @@ function PaymentModal({ order, store, onClose }) {
 
   const clienteName = order.name || order.remito?.cliente || "Cliente";
   const remitoNum = order.remito?.numero || order.id;
-  const comprobanteTitulo = `Comprobante de pago - ${clienteName} - ${remitoNum}`;
+  const comprobanteTitulo = `Recibo de pago - ${clienteName} - ${remitoNum}`;
 
   const addPayment = () => setPayments(prev => [...prev, {
     ts: Date.now(),
