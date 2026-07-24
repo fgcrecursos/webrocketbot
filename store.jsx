@@ -315,6 +315,18 @@ function useStore() {
     persistOrder(updated, { onError: () => alert("⚠️ No se pudieron guardar los pagos en el servidor. Revisá tu conexión.") });
   }, []);
 
+  // updateOrderCreditNotes: guarda las notas de crédito emitidas dentro del pedido.
+  // creditNotes: [{ id, ts, fecha, productName, presLabel, qty, monto, motivo }]
+  // El crédito se "gasta" luego como un pago con metodo "Nota de crédito" (esCredito:true)
+  // sobre el próximo pedido del cliente — ver applyCredit en el panel de control de pagos.
+  const updateOrderCreditNotes = useCallback((id, creditNotes) => {
+    const base = ordersRef.current.find((o) => o.id === id);
+    if (!base) { console.error("❌ Nota de crédito: pedido no encontrado en estado local:", id); return; }
+    const updated = { ...base, creditNotes };
+    commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
+    persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar la nota de crédito en el servidor. Revisá tu conexión.") });
+  }, []);
+
   const setDiscountCodes = useCallback((updater) => {
     setDiscountCodesState((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
@@ -363,7 +375,7 @@ function useStore() {
     banners, setBanners,
     config, setConfig,
     cart, setCart, addToCart, updateQty, removeItem, clearCart,
-    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments,
+    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes,
     discountCodes, setDiscountCodes,
     auth, userEmail,
     dbLoading,

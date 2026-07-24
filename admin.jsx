@@ -2403,6 +2403,7 @@ function groupCustomersFromOrders(orders) {
         key, name: o.name || "", dni: o.dni || "", email: o.email || "",
         contact: o.contact || "", domicilio: o.domicilio || "", city: o.city || "", postalCode: o.postalCode || "",
         orderCount: 0, totalSpent: 0, totalPaid: 0, totalPending: 0,
+        creditEarned: 0, creditSpent: 0,
         firstOrder: o.ts, lastOrder: o.ts, orders: [],
       });
     }
@@ -2413,6 +2414,10 @@ function groupCustomersFromOrders(orders) {
     c.totalSpent += total;
     c.totalPaid += paid;
     c.totalPending += (total - paid);
+    // Crédito emitido (notas de crédito) y crédito ya gastado (pagos con esCredito).
+    // El saldo de crédito disponible del cliente = emitido − gastado.
+    c.creditEarned += (o.creditNotes || []).reduce((s, n) => s + (Number(n.monto) || 0), 0);
+    c.creditSpent  += (o.payments || []).reduce((s, p) => s + (p.esCredito ? (Number(p.monto) || 0) : 0), 0);
     if (o.ts < c.firstOrder) c.firstOrder = o.ts;
     if (o.ts > c.lastOrder) {
       c.lastOrder = o.ts;
@@ -2426,7 +2431,9 @@ function groupCustomersFromOrders(orders) {
     }
     c.orders.push(o);
   }
-  return Array.from(map.values()).sort((a, b) => b.lastOrder - a.lastOrder);
+  return Array.from(map.values())
+    .map((c) => ({ ...c, creditAvailable: Math.max(c.creditEarned - c.creditSpent, 0) }))
+    .sort((a, b) => b.lastOrder - a.lastOrder);
 }
 
 function exportCustomersAsExcel(customers, filename = "clientes.xls") {
@@ -2795,6 +2802,10 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   const [paymentOrderId, setPaymentOrderId] = useStateA(null);
   const [selectedIds, setSelectedIds] = useStateA(() => new Set());
   const [bulkOpen, setBulkOpen] = useStateA(false);
+  const [creditNoteOrderId, setCreditNoteOrderId] = useStateA(null);
+  const [generalOpen, setGeneralOpen] = useStateA(false);
+
+  const creditAvail = customer.creditAvailable || 0;
 
   // Filtrar pedidos del cliente por mes si aplica
   const orders = useMemoA(() => {
@@ -2809,7 +2820,33 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   }, [customer.orders, monthFilter]);
 
   const paymentOrder = paymentOrderId ? store.orders.find(o => o.id === paymentOrderId) : null;
+  const creditNoteOrder = creditNoteOrderId ? store.orders.find(o => o.id === creditNoteOrderId) : null;
   const selectedOrders = orders.filter(o => selectedIds.has(o.id));
+
+  // Aplica el crédito disponible del cliente al pedido indicado, como un pago
+  // con metodo "Nota de crédito" (esCredito). Descuenta lo que alcance del saldo.
+  const applyCreditToOrder = (targetOrder) => {
+    const available = customer.creditAvailable || 0;
+    if (available <= 0) return;
+    const total = Number(targetOrder.total) || 0;
+    const paid = (targetOrder.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+    const saldo = total - paid;
+    if (saldo <= 0) return;
+    const applied = Math.min(available, saldo);
+    if (!window.confirm(`Aplicar ${fmtPrice(applied)} de crédito disponible al remito ${targetOrder.remito?.numero || targetOrder.id}?`)) return;
+    const nuevoPago = {
+      ts: Date.now(),
+      fecha: new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" }),
+      monto: applied,
+      metodo: "Nota de crédito",
+      esCredito: true,
+      notas: "Crédito por devolución aplicado",
+    };
+    const nuevosPagos = [...(targetOrder.payments || []), nuevoPago].map(p => ({ ...p, monto: Number(p.monto) || 0 }));
+    const nuevoPaid = nuevosPagos.reduce((s, p) => s + p.monto, 0);
+    const nuevoStatus = nuevoPaid >= total ? "pagado" : "parcial";
+    store.updateOrderPayments(targetOrder.id, { payments: nuevosPagos, paymentStatus: nuevoStatus, adminNotes: targetOrder.adminNotes || "" });
+  };
 
   const toggleSel = (id) => setSelectedIds(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const allSelected = orders.length > 0 && orders.every(o => selectedIds.has(o.id));
@@ -2837,13 +2874,25 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
             </div>
           )}
         </div>
-        <button className="icon-btn" onClick={onClose}><Icon.close width="16" height="16"/></button>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <button
+            className="btn-primary"
+            style={{ fontSize: 12, padding: "8px 14px", opacity: customer.totalPending > 0 ? 1 : 0.5 }}
+            onClick={() => setGeneralOpen(true)}
+            disabled={customer.totalPending <= 0}
+            title="Registrar un pago que se reparte entre todos los pedidos con saldo del cliente"
+          >
+            Registrar pago general
+          </button>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="16" height="16"/></button>
+        </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${creditAvail > 0 ? 4 : 3}, 1fr)`, gap: 12, marginBottom: 16 }}>
         <CCStat label="Total comprado" value={fmtPrice(customer.totalSpent)}/>
         <CCStat label="Total pagado"   value={fmtPrice(customer.totalPaid)} color="#2a9d5c"/>
         <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
+        {creditAvail > 0 && <CCStat label="Crédito disponible" value={fmtPrice(creditAvail)} color="#1c6cae"/>}
       </div>
 
       {/* Barra de acción para pago múltiple */}
@@ -2887,19 +2936,47 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
                     <td className="mono" style={{ textAlign: "right", fontWeight: saldo > 0 ? 700 : 400, color: saldo > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(saldo)}</td>
                     <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: statusColor }}>{statusTextMap[status] || status}</span></td>
                     <td>
-                      <button
-                        onClick={() => setPaymentOrderId(o.id)}
-                        style={{
-                          fontSize: 11, fontWeight: 700, letterSpacing: "0.04em",
-                          padding: "6px 14px", borderRadius: 6,
-                          border: "1.5px solid var(--primary)",
-                          background: status === "pagado" ? "transparent" : "var(--primary)",
-                          color: status === "pagado" ? "var(--primary)" : "white",
-                          cursor: "pointer", textTransform: "uppercase",
-                        }}
-                      >
-                        {status === "pagado" ? "Ver pagos" : "Registrar pago"}
-                      </button>
+                      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                        <button
+                          onClick={() => setPaymentOrderId(o.id)}
+                          style={{
+                            fontSize: 11, fontWeight: 700, letterSpacing: "0.04em",
+                            padding: "6px 14px", borderRadius: 6,
+                            border: "1.5px solid var(--primary)",
+                            background: status === "pagado" ? "transparent" : "var(--primary)",
+                            color: status === "pagado" ? "var(--primary)" : "white",
+                            cursor: "pointer", textTransform: "uppercase",
+                          }}
+                        >
+                          {status === "pagado" ? "Ver pagos" : "Registrar pago"}
+                        </button>
+                        {creditAvail > 0 && saldo > 0 && status !== "anulado" && (
+                          <button
+                            onClick={() => applyCreditToOrder(o)}
+                            title="Descontar el crédito disponible del cliente de este pedido"
+                            style={{
+                              fontSize: 11, fontWeight: 700, letterSpacing: "0.04em",
+                              padding: "6px 12px", borderRadius: 6,
+                              border: "1.5px solid #1c6cae", background: "transparent", color: "#1c6cae",
+                              cursor: "pointer", textTransform: "uppercase",
+                            }}
+                          >
+                            Aplicar crédito
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setCreditNoteOrderId(o.id)}
+                          title="Emitir una nota de crédito por un producto fallado/devuelto de este pedido"
+                          style={{
+                            fontSize: 11, fontWeight: 700, letterSpacing: "0.04em",
+                            padding: "6px 12px", borderRadius: 6,
+                            border: "1.5px solid var(--line-2)", background: "transparent", color: "var(--ink-2)",
+                            cursor: "pointer", textTransform: "uppercase",
+                          }}
+                        >
+                          Nota de crédito
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -2918,6 +2995,18 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
           store={store}
           onClose={() => setBulkOpen(false)}
           onDone={() => { setBulkOpen(false); setSelectedIds(new Set()); }}
+        />
+      )}
+      {creditNoteOrder && (
+        <CreditNoteModal order={creditNoteOrder} store={store} onClose={() => setCreditNoteOrderId(null)}/>
+      )}
+      {generalOpen && (
+        <GeneralPaymentModal
+          customer={customer}
+          orders={customer.orders}
+          store={store}
+          onClose={() => setGeneralOpen(false)}
+          onDone={() => setGeneralOpen(false)}
         />
       )}
     </div>
@@ -3053,7 +3142,7 @@ function PaymentModal({ order, store, onClose }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 720 }}>
         <div className="modal-head">
-          <h3 style={{ fontSize: 20 }}>Comprobante de pago - {clienteName} - {remitoNum}</h3>
+          <h3 style={{ fontSize: 20 }}>Recibo de pago - {clienteName} - {remitoNum}</h3>
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
         </div>
         <div className="modal-body">
@@ -3190,6 +3279,260 @@ function BulkPaymentModal({ orders, store, onClose, onDone }) {
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cancelar</button>
           <button className="btn-primary" onClick={confirmar} disabled={conSaldo.length === 0}>Registrar {fmtPrice(totalARegistrar)}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// NOTA DE CRÉDITO
+// =====================================================================
+// Emite una nota de crédito por un producto fallado/devuelto de un pedido.
+// NO modifica el saldo de este pedido: genera "crédito disponible" para el
+// cliente, que luego se descuenta de su próximo pedido con "Aplicar crédito".
+function CreditNoteModal({ order, store, onClose }) {
+  const items = order.items || [];
+  const [itemIdx, setItemIdx] = useStateA(items.length ? 0 : -1);
+  const [qty, setQty] = useStateA(1);
+  const [monto, setMonto] = useStateA(items.length ? (Number(items[0].price) || 0) : 0);
+  const [motivo, setMotivo] = useStateA("");
+  const [saved, setSaved] = useStateA(false);
+
+  const notas = order.creditNotes || [];
+  const clienteName = order.name || order.remito?.cliente || "Cliente";
+  const remitoNum = order.remito?.numero || order.id;
+
+  const selectItem = (idx) => {
+    setItemIdx(idx);
+    const it = items[idx];
+    if (it) setMonto((Number(it.price) || 0) * (Number(qty) || 1));
+  };
+  const changeQty = (v) => {
+    const q = Math.max(1, parseInt(v, 10) || 1);
+    setQty(q);
+    const it = items[itemIdx];
+    if (it) setMonto((Number(it.price) || 0) * q);
+  };
+
+  const emitir = () => {
+    const m = Number(monto) || 0;
+    if (m <= 0) { alert("Ingresá un monto mayor a 0 para la nota de crédito."); return; }
+    const it = items[itemIdx];
+    const nueva = {
+      id: "NC-" + Date.now().toString(36).toUpperCase(),
+      ts: Date.now(),
+      fecha: new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" }),
+      productName: it ? it.productName : "Producto",
+      presLabel: it ? (it.presLabel || "") : "",
+      qty: Number(qty) || 1,
+      monto: m,
+      motivo: motivo.trim(),
+    };
+    store.updateOrderCreditNotes(order.id, [...notas, nueva]);
+    setSaved(true);
+    setTimeout(() => { setSaved(false); onClose(); }, 900);
+  };
+
+  const totalEmitido = notas.reduce((s, n) => s + (Number(n.monto) || 0), 0);
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
+        <div className="modal-head">
+          <h3 style={{ fontSize: 20 }}>Nota de crédito - {clienteName} - {remitoNum}</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 14 }}>
+            Registrá el producto fallado o devuelto. Se genera un <strong>crédito disponible</strong> para el cliente
+            que luego se descuenta de su próximo pedido con el botón <strong>“Aplicar crédito”</strong>. No modifica el saldo de este pedido.
+          </p>
+
+          {items.length > 0 && (
+            <div className="field">
+              <label>Producto devuelto</label>
+              <select value={itemIdx} onChange={(e) => selectItem(parseInt(e.target.value, 10))}>
+                {items.map((it, i) => (
+                  <option key={i} value={i}>{it.productName}{it.presLabel ? ` — ${it.presLabel}` : ""} ({fmtPrice(it.price)})</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="field-row" style={{ gap: 10 }}>
+            <div className="field"><label>Cantidad</label>
+              <input type="number" min={1} value={qty} onChange={(e) => changeQty(e.target.value)}/>
+            </div>
+            <div className="field"><label>Monto del crédito</label>
+              <input type="number" min={0} value={monto} onChange={(e) => setMonto(e.target.value)} style={{ textAlign: "right" }}/>
+            </div>
+          </div>
+
+          <div className="field"><label>Motivo (opcional)</label>
+            <textarea rows="2" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ej. frasco roto, producto en mal estado…"/>
+          </div>
+
+          {notas.length > 0 && (
+            <div style={{ marginTop: 8 }}>
+              <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700, marginBottom: 6 }}>
+                Notas de crédito de este pedido · Total {fmtPrice(totalEmitido)}
+              </div>
+              <div style={{ border: "1px solid var(--line)", borderRadius: 6, overflow: "hidden" }}>
+                <table className="tbl">
+                  <thead><tr><th>Fecha</th><th>Producto</th><th style={{ textAlign: "right" }}>Monto</th></tr></thead>
+                  <tbody>
+                    {notas.map((n) => (
+                      <tr key={n.id}>
+                        <td style={{ fontSize: 12 }}>{n.fecha}</td>
+                        <td style={{ fontSize: 12 }}>{n.productName}{n.presLabel ? ` — ${n.presLabel}` : ""}{n.qty > 1 ? ` ×${n.qty}` : ""}</td>
+                        <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(n.monto)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cerrar</button>
+          <button className="btn-primary" onClick={emitir}>{saved ? "✓ Emitida" : "Emitir nota de crédito"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// PAGO GENERAL
+// =====================================================================
+// Registra UN pago del cliente y lo reparte entre TODOS sus pedidos con saldo,
+// del más antiguo al más nuevo, hasta agotar el monto. Cada pedido recibe
+// min(saldo, restante); el cálculo es exacto y no sobre-paga ningún pedido.
+function GeneralPaymentModal({ customer, orders, store, onClose, onDone }) {
+  const pendientes = (orders || [])
+    .filter(o => o.status !== "anulado" && o.paymentStatus !== "anulado")
+    .map(o => {
+      const total = Number(o.total) || 0;
+      const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+      return { o, total, paid, saldo: total - paid };
+    })
+    .filter(x => x.saldo > 0)
+    .sort((a, b) => a.o.ts - b.o.ts); // más antiguos primero
+
+  const deudaTotal = pendientes.reduce((s, x) => s + x.saldo, 0);
+
+  const [monto, setMonto] = useStateA(deudaTotal);
+  const [metodo, setMetodo] = useStateA("Transferencia");
+  const [fecha, setFecha] = useStateA(new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" }));
+  const [notas, setNotas] = useStateA("");
+  const [done, setDone] = useStateA(false);
+
+  // Reparto previsualizado del monto ingresado (más antiguos primero).
+  const montoNum = Math.max(0, Number(monto) || 0);
+  const reparto = [];
+  let restante = montoNum;
+  for (const x of pendientes) {
+    const aplicar = Math.min(restante, x.saldo);
+    if (aplicar > 0) reparto.push({ ...x, aplicar });
+    restante -= aplicar;
+    if (restante <= 0) break;
+  }
+  const sobrante = Math.max(restante, 0);
+  const aplicado = montoNum - sobrante;
+
+  const confirmar = () => {
+    if (montoNum <= 0) { alert("Ingresá un monto mayor a 0."); return; }
+    reparto.forEach(({ o, total, paid, aplicar }) => {
+      const nuevoPago = { ts: Date.now(), fecha, monto: aplicar, metodo, notas: notas || "Pago general" };
+      const nuevosPagos = [...(o.payments || []), nuevoPago].map(p => ({ ...p, monto: Number(p.monto) || 0 }));
+      const nuevoStatus = (paid + aplicar) >= total ? "pagado" : "parcial";
+      store.updateOrderPayments(o.id, { payments: nuevosPagos, paymentStatus: nuevoStatus, adminNotes: o.adminNotes || "" });
+    });
+    setDone(true);
+    setTimeout(() => { onDone && onDone(); }, 700);
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 600 }}>
+        <div className="modal-head">
+          <h3 style={{ fontSize: 20 }}>Registrar pago general · {customer.name || "Cliente"}</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 14 }}>
+            El pago se reparte automáticamente entre todos los pedidos con saldo, del más antiguo al más nuevo, hasta agotarlo.
+          </p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 14 }}>
+            <CCStat label="Pedidos con saldo" value={String(pendientes.length)}/>
+            <CCStat label="Deuda total" value={fmtPrice(deudaTotal)} color="#c0392b"/>
+            <CCStat label="Se aplicará" value={fmtPrice(aplicado)} color="#2a9d5c"/>
+          </div>
+
+          {pendientes.length === 0 ? (
+            <div style={{ padding: 16, textAlign: "center", color: "var(--ink-3)", fontSize: 13, background: "var(--bg-2)", borderRadius: 8 }}>
+              Este cliente no tiene pedidos con saldo pendiente.
+            </div>
+          ) : (
+            <>
+              <div className="field-row" style={{ gap: 10 }}>
+                <div className="field"><label>Monto a pagar</label>
+                  <input type="number" min={0} value={monto} onChange={(e) => setMonto(e.target.value)} style={{ textAlign: "right" }}/>
+                </div>
+                <div className="field"><label>Fecha</label>
+                  <input type="text" value={fecha} onChange={(e) => setFecha(e.target.value)} placeholder="dd/mm/aaaa"/>
+                </div>
+                <div className="field"><label>Método</label>
+                  <select value={metodo} onChange={(e) => setMetodo(e.target.value)}>
+                    <option value="Transferencia">Transferencia</option>
+                    <option value="Efectivo">Efectivo</option>
+                    <option value="MercadoPago">MercadoPago</option>
+                    <option value="Otro">Otro</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field"><label>Notas (opcional)</label>
+                <input type="text" value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Ej. pagó todo junto"/>
+              </div>
+
+              <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700, margin: "6px 0" }}>
+                Cómo se reparte
+              </div>
+              <div style={{ maxHeight: 200, overflowY: "auto", border: "1px solid var(--line)", borderRadius: 6 }}>
+                <table className="tbl">
+                  <thead><tr><th>Fecha</th><th>Remito</th><th style={{ textAlign: "right" }}>Saldo</th><th style={{ textAlign: "right" }}>Se aplica</th><th style={{ textAlign: "right" }}>Queda</th></tr></thead>
+                  <tbody>
+                    {pendientes.map((x) => {
+                      const r = reparto.find(rr => rr.o.id === x.o.id);
+                      const aplicar = r ? r.aplicar : 0;
+                      return (
+                        <tr key={x.o.id}>
+                          <td style={{ fontSize: 12 }}>{new Date(x.o.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "2-digit" })}</td>
+                          <td className="mono" style={{ fontSize: 11 }}>{x.o.remito?.numero || x.o.id}</td>
+                          <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(x.saldo)}</td>
+                          <td className="mono" style={{ textAlign: "right", color: aplicar > 0 ? "#2a9d5c" : "var(--ink-3)" }}>{fmtPrice(aplicar)}</td>
+                          <td className="mono" style={{ textAlign: "right", color: (x.saldo - aplicar) > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(x.saldo - aplicar)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {sobrante > 0 && (
+                <div style={{ marginTop: 10, fontSize: 12, color: "#c0392b", background: "var(--bg-2)", padding: "8px 12px", borderRadius: 6 }}>
+                  El monto supera la deuda total. Sobran <strong>{fmtPrice(sobrante)}</strong> que no se aplicarán. Se registrarán {fmtPrice(aplicado)}.
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn-primary" onClick={confirmar} disabled={pendientes.length === 0 || aplicado <= 0}>
+            {done ? "✓ Registrado" : `Registrar ${fmtPrice(aplicado)}`}
+          </button>
         </div>
       </div>
     </div>
