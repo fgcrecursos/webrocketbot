@@ -1422,10 +1422,14 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   // Crédito a favor del cliente (notas de crédito emitidas − ya gastado). Se descuenta
   // del total del remito. Al reabrir un remito guardado se respeta el valor ya aplicado;
   // en un remito nuevo se propone usar todo el crédito disponible.
-  const creditPool = useMemoA(
-    () => creditBalanceForKey((order?.dni || order?.email || order?.name || "").trim().toLowerCase(), store.orders, order?.id),
-    [order, store.orders]
-  );
+  const creditPool = useMemoA(() => {
+    if (!order) return 0;
+    // Crédito del cliente (agrupado por datos repetidos) + lo que este remito ya
+    // tenía aplicado, para poder re-decidir cuánto usar sin perder el disponible.
+    const cust = groupCustomersFromOrders(store.orders).find((c) => (c.orders || []).some((oo) => oo.id === order.id));
+    if (!cust) return 0;
+    return (cust.creditAvailable || 0) + (Number(order.creditApplied) || 0);
+  }, [order, store.orders]);
   const [creditAplicado, setCreditAplicado] = useStateA(() =>
     order?.remito ? (Number(order.remito.creditAplicado) || 0) : creditPool
   );
@@ -2447,68 +2451,92 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
 // =====================================================================
 // CUSTOMERS — helpers
 // =====================================================================
-// Saldo de crédito a favor de un cliente (por clave dni/email/nombre):
-// notas de crédito emitidas − crédito ya gastado (pagos esCredito + crédito
-// aplicado a remitos). Se puede excluir un pedido (excludeOrderId) para que su
-// propio crédito aplicado vuelva al "pool" disponible al editar ese remito.
-function creditBalanceForKey(key, allOrders, excludeOrderId) {
-  if (!key) return 0;
-  let earned = 0, spent = 0;
-  for (const o of (allOrders || [])) {
-    if (o.status === "anulado" || o.paymentStatus === "anulado") continue;
-    const k = (o.dni || o.email || o.name || "").trim().toLowerCase();
-    if (k !== key) continue;
-    earned += (o.creditNotes || []).reduce((s, n) => s + (Number(n.monto) || 0), 0);
-    spent  += (o.payments || []).reduce((s, p) => s + (p.esCredito ? (Number(p.monto) || 0) : 0), 0);
-    if (o.id !== excludeOrderId) spent += Number(o.creditApplied) || 0;
-  }
-  return Math.max(earned - spent, 0);
-}
+// Normalizadores para deduplicar clientes cuyos datos se repiten con formato distinto:
+// DNI → solo dígitos (ignora puntos/espacios); email → minúsculas sin espacios;
+// nombre → sin tildes, minúsculas y espacios colapsados.
+function normDni(s)   { return String(s == null ? "" : s).replace(/\D/g, ""); }
+function normEmail(s) { return String(s == null ? "" : s).trim().toLowerCase(); }
+function normName(s)  { return searchNormalize(String(s == null ? "" : s).trim().replace(/\s+/g, " ")); }
 
+// Agrupa los pedidos por CLIENTE real con union-find: dos pedidos son del mismo cliente
+// si comparten DNI, email o nombre (normalizados). El DNI une siempre; el email y el
+// nombre unen salvo que los dos grupos ya tengan DNIs distintos (dos personas que
+// comparten nombre/mail pero son distintas). Así, aunque un pedido traiga el DNI con
+// puntos y otro solo el nombre, todos caen en el MISMO control de pagos.
 function groupCustomersFromOrders(orders) {
-  const map = new Map();
-  for (const o of orders) {
-    // Los pedidos anulados NO se cargan en el control de pagos.
-    if (o.status === "anulado" || o.paymentStatus === "anulado") continue;
-    const key = (o.dni || o.email || o.name || "").trim().toLowerCase();
-    if (!key) continue;
-    if (!map.has(key)) {
-      map.set(key, {
-        key, name: o.name || "", dni: o.dni || "", email: o.email || "",
-        contact: o.contact || "", domicilio: o.domicilio || "", city: o.city || "", postalCode: o.postalCode || "",
-        orderCount: 0, totalSpent: 0, totalPaid: 0, totalPending: 0,
-        creditEarned: 0, creditSpent: 0,
-        firstOrder: o.ts, lastOrder: o.ts, orders: [],
-      });
+  // Solo pedidos vigentes y con al menos un dato identificatorio (los anulados y los
+  // pedidos sin nombre/DNI/email no entran al control de pagos).
+  const active = (orders || []).filter((o) => {
+    if (o.status === "anulado" || o.paymentStatus === "anulado") return false;
+    return normDni(o.dni) || normEmail(o.email) || normName(o.name);
+  });
+
+  const parent = active.map((_, i) => i);
+  const dsets  = new Map(); // raíz → Set de DNIs normalizados presentes en el grupo
+  const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const union = (a, b) => {
+    const ra = find(a), rb = find(b);
+    if (ra === rb) return;
+    parent[ra] = rb;
+    const sa = dsets.get(ra), sb = dsets.get(rb);
+    if (sa) { if (sb) { sa.forEach((d) => sb.add(d)); } else { dsets.set(rb, sa); } dsets.delete(ra); }
+  };
+  // ¿Unir a y b sin fusionar dos personas con DNIs distintos?
+  const noDniConflict = (a, b) => {
+    const sa = dsets.get(find(a)), sb = dsets.get(find(b));
+    if (!sa || !sb || sa.size === 0 || sb.size === 0) return true;
+    for (const d of sa) if (sb.has(d)) return true;
+    return false;
+  };
+
+  const info = active.map((o) => ({ dni: normDni(o.dni), email: normEmail(o.email), name: normName(o.name) }));
+  active.forEach((o, i) => { if (info[i].dni) dsets.set(i, new Set([info[i].dni])); });
+
+  const indexBy = (getter) => {
+    const m = new Map();
+    active.forEach((o, i) => { const v = getter(i); if (v) { if (!m.has(v)) m.set(v, []); m.get(v).push(i); } });
+    return m;
+  };
+  const byDni   = indexBy((i) => info[i].dni);
+  const byEmail = indexBy((i) => info[i].email);
+  const byName  = indexBy((i) => info[i].name);
+
+  for (const arr of byDni.values())   for (let k = 1; k < arr.length; k++) union(arr[0], arr[k]);
+  for (const arr of byEmail.values()) for (let k = 1; k < arr.length; k++) if (noDniConflict(arr[0], arr[k])) union(arr[0], arr[k]);
+  for (const arr of byName.values())  for (let k = 1; k < arr.length; k++) if (noDniConflict(arr[0], arr[k])) union(arr[0], arr[k]);
+
+  const groupsMap = new Map();
+  active.forEach((o, i) => { const r = find(i); if (!groupsMap.has(r)) groupsMap.set(r, []); groupsMap.get(r).push(o); });
+
+  const customers = [];
+  for (const groupOrders of groupsMap.values()) {
+    const sorted = [...groupOrders].sort((a, b) => b.ts - a.ts); // más reciente primero
+    // Toma el dato más reciente NO vacío para cada campo (aunque el último pedido lo omita).
+    const pick = (f) => { for (const o of sorted) { const v = o[f]; if (v != null && String(v).trim() !== "") return v; } return ""; };
+    let totalSpent = 0, totalPaid = 0, totalPending = 0, creditEarned = 0, creditSpent = 0;
+    let firstOrder = groupOrders[0].ts, lastOrder = groupOrders[0].ts;
+    for (const o of groupOrders) {
+      const total = Number(o.total) || 0;
+      const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+      totalSpent += total; totalPaid += paid; totalPending += (total - paid);
+      creditEarned += (o.creditNotes || []).reduce((s, nn) => s + (Number(nn.monto) || 0), 0);
+      creditSpent  += (o.payments || []).reduce((s, p) => s + (p.esCredito ? (Number(p.monto) || 0) : 0), 0);
+      creditSpent  += Number(o.creditApplied) || 0; // crédito descontado en remitos
+      if (o.ts < firstOrder) firstOrder = o.ts;
+      if (o.ts > lastOrder)  lastOrder = o.ts;
     }
-    const c = map.get(key);
-    c.orderCount++;
-    const total = Number(o.total) || 0;
-    const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
-    c.totalSpent += total;
-    c.totalPaid += paid;
-    c.totalPending += (total - paid);
-    // Crédito emitido (notas de crédito) y crédito ya gastado (pagos con esCredito).
-    // El saldo de crédito disponible del cliente = emitido − gastado.
-    c.creditEarned += (o.creditNotes || []).reduce((s, n) => s + (Number(n.monto) || 0), 0);
-    c.creditSpent  += (o.payments || []).reduce((s, p) => s + (p.esCredito ? (Number(p.monto) || 0) : 0), 0);
-    c.creditSpent  += Number(o.creditApplied) || 0; // crédito descontado en remitos
-    if (o.ts < c.firstOrder) c.firstOrder = o.ts;
-    if (o.ts > c.lastOrder) {
-      c.lastOrder = o.ts;
-      // Tomar los datos más recientes del cliente
-      if (o.name) c.name = o.name;
-      if (o.email) c.email = o.email;
-      if (o.contact) c.contact = o.contact;
-      if (o.domicilio) c.domicilio = o.domicilio;
-      if (o.city) c.city = o.city;
-      if (o.postalCode) c.postalCode = o.postalCode;
-    }
-    c.orders.push(o);
+    const dni = pick("dni"), email = pick("email"), name = pick("name");
+    const dniN = normDni(dni), emailN = normEmail(email);
+    const key = dniN ? ("d:" + dniN) : emailN ? ("e:" + emailN) : ("n:" + normName(name));
+    customers.push({
+      key, name, dni, email,
+      contact: pick("contact"), domicilio: pick("domicilio"), city: pick("city"), postalCode: pick("postalCode"),
+      orderCount: groupOrders.length, totalSpent, totalPaid, totalPending,
+      creditEarned, creditSpent, creditAvailable: Math.max(creditEarned - creditSpent, 0),
+      firstOrder, lastOrder, orders: groupOrders,
+    });
   }
-  return Array.from(map.values())
-    .map((c) => ({ ...c, creditAvailable: Math.max(c.creditEarned - c.creditSpent, 0) }))
-    .sort((a, b) => b.lastOrder - a.lastOrder);
+  return customers.sort((a, b) => b.lastOrder - a.lastOrder);
 }
 
 function exportCustomersAsExcel(customers, filename = "clientes.xls") {
