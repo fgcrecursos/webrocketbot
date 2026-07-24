@@ -959,7 +959,7 @@ function genRemitoNumero(order, allOrders) {
   return `${String(maxSeq + 1).padStart(2, "0")}-${fechaStr}`;
 }
 
-function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega, tierDiscAmt, tierName, tierPct, couponDiscAmt, couponCode, couponPct }) {
+function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega, tierDiscAmt, tierName, tierPct, couponDiscAmt, couponCode, couponPct, creditAplicado }) {
   const rowsHtml = items.map((item, idx) => {
     const loteShow = item.lote || loteGlobal || "";
     return `
@@ -999,10 +999,15 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
     const manualLbl = descuentoMode === "fijo" ? "DESCUENTO" : `DESCUENTO (${descuentoPct}%)`;
     discountLines.push({ label: manualLbl, amount: manualAmt });
   }
+  // Nota de crédito a favor del cliente aplicada a este remito.
+  const creditAmt = Math.max(Number(creditAplicado) || 0, 0);
+  if (creditAmt > 0) {
+    discountLines.push({ label: "NOTA DE CRÉDITO A FAVOR", amount: creditAmt });
+  }
 
   // Total recalculado y consistente con los descuentos mostrados (subtotal − descuentos + envío).
   const shipForTotal = isFreeDelivery(entregaTipo) ? 0 : (Number(shippingCost) || 0);
-  const totalCalc = Number(subtotal) - tierAmt - (Number(couponDiscAmt) || 0) - manualAmt + shipForTotal;
+  const totalCalc = Number(subtotal) - tierAmt - (Number(couponDiscAmt) || 0) - manualAmt - creditAmt + shipForTotal;
 
   // Envío: SIEMPRE se muestra una línea según el tipo de entrega seleccionado.
   const envioLabel = entregaTipo === "domicilio"
@@ -1414,6 +1419,17 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     setShippingCost(shippingDefaultFor(entregaTipo));
   }, [entregaTipo]);
 
+  // Crédito a favor del cliente (notas de crédito emitidas − ya gastado). Se descuenta
+  // del total del remito. Al reabrir un remito guardado se respeta el valor ya aplicado;
+  // en un remito nuevo se propone usar todo el crédito disponible.
+  const creditPool = useMemoA(
+    () => creditBalanceForKey((order?.dni || order?.email || order?.name || "").trim().toLowerCase(), store.orders, order?.id),
+    [order, store.orders]
+  );
+  const [creditAplicado, setCreditAplicado] = useStateA(() =>
+    order?.remito ? (Number(order.remito.creditAplicado) || 0) : creditPool
+  );
+
   const subtotal = items.reduce((s, i) => s + Number(i.cant) * Number(i.unitario), 0);
   // Monto del descuento por TRAMO recalculado sobre el subtotal actual (no congelado):
   // el % siempre coincide con la tasa del tramo (Mayorista 30% / Distribuidor 40%).
@@ -1432,7 +1448,11 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const discAmt  = Number(tierDiscAmt) + Number(couponDiscAmt) + manualDiscAmt;
   // El envío se cobra para sucursal Y domicilio; los retiros (local/dietética) son gratis.
   const shippingAmt = isFreeDelivery(entregaTipo) ? 0 : Number(shippingCost) || 0;
-  const total    = subtotal - discAmt + shippingAmt;
+  const totalBeforeCredit = subtotal - discAmt + shippingAmt;
+  // El crédito aplicado se limita al crédito disponible y a lo que queda por pagar.
+  const creditMax  = Math.min(Number(creditPool) || 0, Math.max(totalBeforeCredit, 0));
+  const creditUsed = Math.min(Math.max(Number(creditAplicado) || 0, 0), creditMax);
+  const total    = totalBeforeCredit - creditUsed;
   const totalCant = items.reduce((s, i) => s + Number(i.cant), 0);
   // Porcentajes para mostrar en líneas separadas
   const tierPct   = (tierDiscAmt   && subtotal) ? Math.round((Number(tierDiscAmt)   / subtotal) * 100) : 0;
@@ -1468,6 +1488,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     loteGlobal, entregaTipo, shippingCost: Number(shippingCost) || 0,
     datosDespacho, domicilioEntrega,
     subtotal, discAmt, shippingAmt, total,
+    creditAplicado: creditUsed,
   });
 
   // Convierte los ítems del remito al formato que usa el dashboard de pedidos.
@@ -1481,6 +1502,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     const rd = remitoData();
     const overrides = {
       name: cliente, dni, total,
+      creditApplied: creditUsed, // crédito a favor descontado en este remito
       entregaTipo, shippingCost: Number(shippingCost) || 0,
       // Sincronizamos SIEMPRE los ítems y el subtotal del pedido con lo que
       // muestra el remito, así el dashboard y las estadísticas por producto
@@ -1511,6 +1533,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
         couponCode: couponCode || null, couponDiscAmt: Number(couponDiscAmt) || 0,
         shippingCost: Number(shippingCost) || 0,
         total,
+        creditApplied: creditUsed,
         status: "nuevo",
         origen: "manual",       // marca: este pedido nació de un remito manual
         remito: rd,
@@ -1716,9 +1739,37 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
             </div>
           </div>
 
+          {/* Crédito a favor del cliente */}
+          {(creditPool > 0 || creditUsed > 0) && (
+            <div className="field-row" style={{ gap: 10, marginBottom: 16, alignItems: "flex-end", background: "#eaf3fb", padding: "10px 12px", borderRadius: 8 }}>
+              <div className="field" style={{ maxWidth: 240 }}>
+                <label>Crédito a favor del cliente</label>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#1c6cae", padding: "8px 0" }}>{fmtPrice(creditPool)} disponible</div>
+              </div>
+              <div className="field" style={{ maxWidth: 180 }}>
+                <label>Aplicar al remito ($)</label>
+                <input type="number" min="0" step="100" value={creditAplicado} onChange={(e) => setCreditAplicado(e.target.value)}/>
+              </div>
+              <div className="field" style={{ maxWidth: 140 }}>
+                <label>&nbsp;</label>
+                <button type="button" onClick={() => setCreditAplicado(creditMax)}
+                  style={{ padding: "10px 14px", fontSize: 12, fontWeight: 700, border: "1.5px solid #1c6cae", background: "white", color: "#1c6cae", borderRadius: 6, cursor: "pointer", whiteSpace: "nowrap", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                  Usar todo
+                </button>
+              </div>
+              <div className="field" style={{ maxWidth: 140 }}>
+                <label>&nbsp;</label>
+                <button type="button" onClick={() => setCreditAplicado(0)}
+                  style={{ padding: "10px 14px", fontSize: 12, fontWeight: 700, border: "1.5px solid var(--line-2)", background: "white", color: "var(--ink-3)", borderRadius: 6, cursor: "pointer", whiteSpace: "nowrap", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                  Sin crédito
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Preview de totales */}
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16, gap: 20, alignItems: "flex-end" }}>
-            {(discAmt > 0 || shippingAmt > 0 || isFreeDelivery(entregaTipo)) && (
+            {(discAmt > 0 || shippingAmt > 0 || isFreeDelivery(entregaTipo) || creditUsed > 0) && (
               <div style={{ textAlign: "right", fontSize: 13, color: "var(--ink-2)" }}>
                 <div>Subtotal: {fmtPrice(subtotal)}</div>
                 {Number(tierDiscAmt) > 0 && (
@@ -1744,6 +1795,11 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
                 {isFreeDelivery(entregaTipo) && (
                   <div style={{ color: "#2a9d5c" }}>
                     {entregaTipo === "dietetica" ? "Envío a dietética" : "Retiro en local"}: gratis
+                  </div>
+                )}
+                {creditUsed > 0 && (
+                  <div style={{ color: "#1c6cae" }}>
+                    Nota de crédito a favor: − {fmtPrice(creditUsed)}
                   </div>
                 )}
               </div>
@@ -2391,6 +2447,24 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
 // =====================================================================
 // CUSTOMERS — helpers
 // =====================================================================
+// Saldo de crédito a favor de un cliente (por clave dni/email/nombre):
+// notas de crédito emitidas − crédito ya gastado (pagos esCredito + crédito
+// aplicado a remitos). Se puede excluir un pedido (excludeOrderId) para que su
+// propio crédito aplicado vuelva al "pool" disponible al editar ese remito.
+function creditBalanceForKey(key, allOrders, excludeOrderId) {
+  if (!key) return 0;
+  let earned = 0, spent = 0;
+  for (const o of (allOrders || [])) {
+    if (o.status === "anulado" || o.paymentStatus === "anulado") continue;
+    const k = (o.dni || o.email || o.name || "").trim().toLowerCase();
+    if (k !== key) continue;
+    earned += (o.creditNotes || []).reduce((s, n) => s + (Number(n.monto) || 0), 0);
+    spent  += (o.payments || []).reduce((s, p) => s + (p.esCredito ? (Number(p.monto) || 0) : 0), 0);
+    if (o.id !== excludeOrderId) spent += Number(o.creditApplied) || 0;
+  }
+  return Math.max(earned - spent, 0);
+}
+
 function groupCustomersFromOrders(orders) {
   const map = new Map();
   for (const o of orders) {
@@ -2418,6 +2492,7 @@ function groupCustomersFromOrders(orders) {
     // El saldo de crédito disponible del cliente = emitido − gastado.
     c.creditEarned += (o.creditNotes || []).reduce((s, n) => s + (Number(n.monto) || 0), 0);
     c.creditSpent  += (o.payments || []).reduce((s, p) => s + (p.esCredito ? (Number(p.monto) || 0) : 0), 0);
+    c.creditSpent  += Number(o.creditApplied) || 0; // crédito descontado en remitos
     if (o.ts < c.firstOrder) c.firstOrder = o.ts;
     if (o.ts > c.lastOrder) {
       c.lastOrder = o.ts;
@@ -2771,6 +2846,12 @@ function AdminCuentaCorriente({ store }) {
                     {fmtPrice(c.totalPending)}
                   </span>
                 </div>
+                {c.creditAvailable > 0 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: 2 }}>
+                    <span style={{ fontSize: 11, color: "#1c6cae" }}>Crédito a favor</span>
+                    <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: "#1c6cae" }}>{fmtPrice(c.creditAvailable)}</span>
+                  </div>
+                )}
               </button>
             ))}
           </div>
@@ -3293,7 +3374,8 @@ function BulkPaymentModal({ orders, store, onClose, onDone }) {
 // cliente, que luego se descuenta de su próximo pedido con "Aplicar crédito".
 function CreditNoteModal({ order, store, onClose }) {
   const items = order.items || [];
-  const [itemIdx, setItemIdx] = useStateA(items.length ? 0 : -1);
+  const [itemIdx, setItemIdx] = useStateA(items.length ? "0" : "otro");
+  const [freeText, setFreeText] = useStateA("");
   const [qty, setQty] = useStateA(1);
   const [monto, setMonto] = useStateA(items.length ? (Number(items[0].price) || 0) : 0);
   const [motivo, setMotivo] = useStateA("");
@@ -3303,28 +3385,33 @@ function CreditNoteModal({ order, store, onClose }) {
   const clienteName = order.name || order.remito?.cliente || "Cliente";
   const remitoNum = order.remito?.numero || order.id;
 
-  const selectItem = (idx) => {
-    setItemIdx(idx);
-    const it = items[idx];
-    if (it) setMonto((Number(it.price) || 0) * (Number(qty) || 1));
+  const selectItem = (val) => {
+    setItemIdx(val);
+    if (val !== "otro") {
+      const it = items[Number(val)];
+      if (it) setMonto((Number(it.price) || 0) * (Number(qty) || 1));
+    }
   };
   const changeQty = (v) => {
     const q = Math.max(1, parseInt(v, 10) || 1);
     setQty(q);
-    const it = items[itemIdx];
-    if (it) setMonto((Number(it.price) || 0) * q);
+    if (itemIdx !== "otro") {
+      const it = items[Number(itemIdx)];
+      if (it) setMonto((Number(it.price) || 0) * q);
+    }
   };
 
   const emitir = () => {
     const m = Number(monto) || 0;
     if (m <= 0) { alert("Ingresá un monto mayor a 0 para la nota de crédito."); return; }
-    const it = items[itemIdx];
+    const isOtro = itemIdx === "otro";
+    const it = isOtro ? null : items[Number(itemIdx)];
     const nueva = {
       id: "NC-" + Date.now().toString(36).toUpperCase(),
       ts: Date.now(),
       fecha: new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" }),
-      productName: it ? it.productName : "Producto",
-      presLabel: it ? (it.presLabel || "") : "",
+      productName: isOtro ? (freeText.trim() || "Crédito") : it.productName,
+      presLabel: isOtro ? "" : (it.presLabel || ""),
       qty: Number(qty) || 1,
       monto: m,
       motivo: motivo.trim(),
@@ -3349,14 +3436,19 @@ function CreditNoteModal({ order, store, onClose }) {
             que luego se descuenta de su próximo pedido con el botón <strong>“Aplicar crédito”</strong>. No modifica el saldo de este pedido.
           </p>
 
-          {items.length > 0 && (
+          <div className="field">
+            <label>Producto / concepto</label>
+            <select value={itemIdx} onChange={(e) => selectItem(e.target.value)}>
+              {items.map((it, i) => (
+                <option key={i} value={String(i)}>{it.productName}{it.presLabel ? ` — ${it.presLabel}` : ""} ({fmtPrice(it.price)})</option>
+              ))}
+              <option value="otro">Otro / texto libre…</option>
+            </select>
+          </div>
+          {itemIdx === "otro" && (
             <div className="field">
-              <label>Producto devuelto</label>
-              <select value={itemIdx} onChange={(e) => selectItem(parseInt(e.target.value, 10))}>
-                {items.map((it, i) => (
-                  <option key={i} value={i}>{it.productName}{it.presLabel ? ` — ${it.presLabel}` : ""} ({fmtPrice(it.price)})</option>
-                ))}
-              </select>
+              <label>Descripción (texto libre)</label>
+              <input type="text" value={freeText} onChange={(e) => setFreeText(e.target.value)} placeholder="Ej. crédito por demora, producto fuera de catálogo…"/>
             </div>
           )}
 
