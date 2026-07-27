@@ -455,13 +455,18 @@ function useStore() {
   }, []);
 
   // updateOrderCreditNotes: guarda las notas de crédito emitidas dentro del pedido.
-  // creditNotes: [{ id, ts, fecha, productName, presLabel, qty, monto, motivo }]
-  // El crédito se "gasta" luego como un pago con metodo "Nota de crédito" (esCredito:true)
-  // sobre el próximo pedido del cliente — ver applyCredit en el panel de control de pagos.
-  const updateOrderCreditNotes = useCallback((id, creditNotes) => {
+  // creditNotes: [{ id, numero, ts, fecha, lineas: [{ productName, presLabel, qty, unit, monto }],
+  //                 monto, aplicado, remanente, saldoAnterior, saldoPosterior, motivo }]
+  // `patch` (opcional) escribe en la MISMA operación los campos del pedido que la nota
+  // modifica: el pago con metodo "Nota de crédito" (esCredito:true) que descuenta el
+  // saldo pendiente de ESTE pedido y el paymentStatus resultante. Va junto para que no
+  // queden la nota y su descuento en dos guardados separados.
+  // Si la nota supera el saldo, el remanente queda como crédito disponible del cliente
+  // y se aplica a otro pedido con "Aplicar crédito" en el panel de control de pagos.
+  const updateOrderCreditNotes = useCallback((id, creditNotes, patch) => {
     const base = ordersRef.current.find((o) => o.id === id);
     if (!base) { console.error("❌ Nota de crédito: pedido no encontrado en estado local:", id); return; }
-    const updated = { ...base, creditNotes };
+    const updated = { ...base, ...(patch || {}), creditNotes };
     commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
     persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar la nota de crédito en el servidor. Revisá tu conexión.") });
   }, []);
