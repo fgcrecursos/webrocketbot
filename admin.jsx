@@ -37,6 +37,18 @@ const tierRateFromName = (name) => {
   return 0;
 };
 
+// Listas de precios de los remitos manuales. El precio mayorista es opcional por
+// presentación: si no está cargado se usa el minorista (el de la tienda).
+const LISTAS_PRECIO = [
+  { id: "minorista", label: "Precio minorista" },
+  { id: "mayorista", label: "Precio mayorista" },
+];
+const presPriceFor = (pres, lista) => {
+  if (!pres) return 0;
+  if (lista === "mayorista" && Number(pres.priceMayorista) > 0) return Number(pres.priceMayorista);
+  return Number(pres.price) || 0;
+};
+
 // Puntos de retiro en local. Al elegir uno se completa el "Domicilio de entrega".
 const PUNTOS_RETIRO = [
   {
@@ -520,7 +532,7 @@ function ProductEditor({ store, productId, onClose }) {
       id: "", name: "", scientific: "", category: "hongos",
       tagline: "", description: "",
       benefits: ["", "", "", ""],
-      presentations: [{ id: "gotas", label: "Extracto en gotas — 60 ml", price: 0 }],
+      presentations: [{ id: "gotas", label: "Extracto en gotas — 60 ml", price: 0, priceMayorista: 0 }],
       image: "", gallery: [], video: "", featured: false, visible: true,
     };
   });
@@ -531,7 +543,7 @@ function ProductEditor({ store, productId, onClose }) {
   });
   const updatePres = (i, k, v) => setForm((f) => {
     const presentations = [...f.presentations];
-    presentations[i] = { ...presentations[i], [k]: k === "price" ? Number(v) : v };
+    presentations[i] = { ...presentations[i], [k]: (k === "price" || k === "priceMayorista") ? Number(v) : v };
     return { ...f, presentations };
   });
   const addPres = () => setForm((f) => {
@@ -539,7 +551,7 @@ function ProductEditor({ store, productId, onClose }) {
     let n = f.presentations.length + 1;
     let candidate = "p" + n;
     while (existingIds.has(candidate)) { n += 1; candidate = "p" + n; }
-    return { ...f, presentations: [...f.presentations, { id: candidate, label: "", price: 0 }] };
+    return { ...f, presentations: [...f.presentations, { id: candidate, label: "", price: 0, priceMayorista: 0 }] };
   });
   const removePres = (i) => setForm((f) => ({ ...f, presentations: f.presentations.filter((_, idx) => idx !== i) }));
   const addBenefit = () => setForm((f) => ({ ...f, benefits: [...f.benefits, ""] }));
@@ -679,16 +691,21 @@ function ProductEditor({ store, productId, onClose }) {
           <div className="field">
             <label>Presentaciones y precios</label>
             <div style={{display: "grid", gap: 8}}>
+              <div style={{display: "grid", gridTemplateColumns: "90px 1fr 120px 120px 40px", gap: 8, fontSize: 11, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 700}}>
+                <span>ID</span><span>Descripción</span><span>Minorista</span><span>Mayorista</span><span></span>
+              </div>
               {form.presentations.map((p, i) => (
-                <div key={i} style={{display: "grid", gridTemplateColumns: "100px 1fr 130px 40px", gap: 8}}>
+                <div key={i} style={{display: "grid", gridTemplateColumns: "90px 1fr 120px 120px 40px", gap: 8}}>
                   <input type="text" value={p.id} onChange={(e) => updatePres(i, "id", e.target.value)} placeholder="id"/>
                   <input type="text" value={p.label} onChange={(e) => updatePres(i, "label", e.target.value)} placeholder="Descripción"/>
                   <input type="number" value={p.price} onChange={(e) => updatePres(i, "price", e.target.value)} placeholder="Precio ARS"/>
+                  <input type="number" value={p.priceMayorista || ""} onChange={(e) => updatePres(i, "priceMayorista", e.target.value)} placeholder="Opcional"/>
                   <button className="btn-ghost btn-danger" onClick={() => removePres(i)} style={{padding: "8px 10px"}}>−</button>
                 </div>
               ))}
               <button className="btn-ghost" onClick={addPres} style={{justifyContent: "flex-start"}}>+ Agregar presentación</button>
             </div>
+            <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>El precio minorista es el que se muestra en la tienda. El mayorista solo se usa en los remitos manuales; si lo dejás vacío se toma el minorista.</p>
           </div>
 
           <div className="field" style={{display: "flex", alignItems: "center", gap: 12}}>
@@ -1271,7 +1288,7 @@ function printRemitos(remitos) {
 // Escribir actualiza la descripción en vivo (onChangeText) → siempre se guarda,
 // aunque el producto no esté en el catálogo. El dropdown es solo una ayuda:
 // elegir una opción del catálogo completa nombre + precio (onSelect).
-function ProductSearchSelect({ products, value, onChangeText, onSelect }) {
+function ProductSearchSelect({ products, value, onChangeText, onSelect, lista = "minorista" }) {
   const [open, setOpen] = useStateA(false);
   const [highlight, setHighlight] = useStateA(0);
   const [rect, setRect] = useStateA(null);
@@ -1285,12 +1302,12 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect }) {
       p.presentations.map((pr) => ({
         productId: p.id, presId: pr.id,
         label: `${p.name} — ${pr.label}`,
-        price: pr.price,
+        price: presPriceFor(pr, lista),
         searchText: searchNormalize(`${p.name} ${pr.label}`),
       }))
     );
     return all.filter((o) => o.searchText.includes(q)).slice(0, 30);
-  }, [products, query]);
+  }, [products, query, lista]);
 
   useEffectA(() => { setHighlight(0); }, [query]);
 
@@ -1546,6 +1563,9 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     ""
   );
   const [items, setItems] = useStateA(initItems);
+  // Lista de precios del remito manual. No aplica a los remitos que vienen de un
+  // pedido web: ahí los precios son los que el cliente ya pagó en la tienda.
+  const [lista, setLista] = useStateA(order?.remito?.lista || "minorista");
   const [saved, setSaved] = useStateA(false);
   // Para remitos manuales (sin pedido), guardamos el id del pedido creado en un ref
   // (síncrono) así clics rápidos de Guardar/Imprimir no crean pedidos duplicados.
@@ -1634,15 +1654,32 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
 
   const addItem    = () => setItems((prev) => [...prev, { id: Date.now().toString(), desc: "", cant: 1, unitario: 0, lote: "" }]);
   const removeItem = (id) => setItems((prev) => prev.length > 1 ? prev.filter((i) => i.id !== id) : prev);
-  const updateItem = (id, field, val) => setItems((prev) => prev.map((i) => i.id === id ? { ...i, [field]: val } : i));
+  // Escribir la descripción a mano desvincula la línea del catálogo, así un cambio
+  // de lista de precios no le pisa el precio que cargó el usuario.
+  const updateItem = (id, field, val) => setItems((prev) => prev.map((i) => i.id === id
+    ? (field === "desc" ? { ...i, desc: val, productId: "", presId: "" } : { ...i, [field]: val })
+    : i));
 
   const quickFill = (itemId, productId, presId) => {
     const prod = store.products.find((p) => p.id === productId);
     if (!prod) return;
     const pres = prod.presentations.find((p) => p.id === presId) || prod.presentations[0];
     setItems((prev) => prev.map((i) => i.id === itemId
-      ? { ...i, desc: `${prod.name} — ${pres?.label || ""}`, unitario: pres?.price || 0 }
+      ? { ...i, productId, presId, desc: `${prod.name} — ${pres?.label || ""}`, unitario: presPriceFor(pres, lista) }
       : i));
+  };
+
+  // Al cambiar de lista se re-precian las líneas cargadas desde el catálogo.
+  // Las escritas a mano (sin productId) conservan el precio que puso el usuario.
+  const cambiarLista = (nueva) => {
+    setLista(nueva);
+    setItems((prev) => prev.map((i) => {
+      const prod = i.productId && store.products.find((p) => p.id === i.productId);
+      if (!prod) return i;
+      const pres = prod.presentations.find((p) => p.id === i.presId);
+      if (!pres) return i;
+      return { ...i, unitario: presPriceFor(pres, nueva) };
+    }));
   };
 
   // Ítems válidos: descartamos filas vacías (sin descripción) para no persistir basura.
@@ -1651,7 +1688,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const cleanSubtotal = () => cleanItems().reduce((s, i) => s + (Number(i.cant) || 0) * (Number(i.unitario) || 0), 0);
 
   const remitoData = () => ({
-    numero, fecha, cliente, dni, email, contacto, ciudad, cp, items: cleanItems(),
+    numero, fecha, cliente, dni, email, contacto, ciudad, cp, items: cleanItems(), lista,
     // Persistimos los valores APLICADOS (lo que afecta al total impreso),
     // no los que están pendientes en el input.
     descuentoMode: appliedMode,
@@ -1759,6 +1796,32 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
           {/* En solo lectura, el <fieldset disabled> deshabilita los campos PERO deja
               hacer scroll (a diferencia de pointer-events:none, que lo bloqueaba). */}
           <fieldset disabled={readOnly} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, opacity: readOnly ? 0.9 : 1 }}>
+          {/* Lista de precios (solo remitos manuales) */}
+          {!order && (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14, padding: "10px 12px", background: "var(--primary-soft)", borderRadius: 8, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--primary)" }}>Lista de precios</span>
+              <div style={{ display: "flex", gap: 6 }}>
+                {LISTAS_PRECIO.map((l) => (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => cambiarLista(l.id)}
+                    style={{
+                      padding: "8px 16px", fontSize: 12, fontWeight: 700,
+                      border: "1.5px solid " + (lista === l.id ? "var(--primary)" : "var(--line-2)"),
+                      background: lista === l.id ? "var(--primary)" : "white",
+                      color: lista === l.id ? "white" : "var(--ink-3)",
+                      borderRadius: 6, cursor: "pointer",
+                    }}
+                  >{l.label}</button>
+                ))}
+              </div>
+              <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                Se aplica a los productos que elijas del catálogo. Podés editar cualquier precio a mano.
+              </span>
+            </div>
+          )}
+
           {/* Encabezado del remito */}
           <div className="field-row" style={{ gap: 10, marginBottom: 12 }}>
             <div className="field" style={{ flex: 2 }}>
@@ -1896,6 +1959,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
                   <ProductSearchSelect
                     products={store.products}
                     value={item.desc}
+                    lista={lista}
                     onChangeText={(text) => updateItem(item.id, "desc", text)}
                     onSelect={(pid, prid) => quickFill(item.id, pid, prid)}
                   />
