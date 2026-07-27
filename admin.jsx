@@ -3497,6 +3497,7 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   const [bulkOpen, setBulkOpen] = useStateA(false);
   const [creditNoteOrderId, setCreditNoteOrderId] = useStateA(null);
   const [generalOpen, setGeneralOpen] = useStateA(false);
+  const [generalNCOpen, setGeneralNCOpen] = useStateA(false);
 
   // Sin permiso de registrar pagos la ficha queda en modo consulta.
   const puedeCobrar  = store.can("pagos.registrar");
@@ -3581,6 +3582,18 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
               title="Registrar un pago que se reparte entre todos los pedidos con saldo del cliente"
             >
               Registrar pago general
+            </button>
+          )}
+          {puedeCredito && (
+            <button
+              style={{
+                fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", padding: "8px 14px",
+                borderRadius: 6, border: "1.5px solid #1c6cae", background: "transparent", color: "#1c6cae", cursor: "pointer",
+              }}
+              onClick={() => setGeneralNCOpen(true)}
+              title="Emitir una nota de crédito general: el total se descuenta de los saldos pendientes del cliente, del pedido más antiguo al más nuevo"
+            >
+              Nota de crédito general
             </button>
           )}
           <button className="icon-btn" onClick={onClose}><Icon.close width="16" height="16"/></button>
@@ -3708,6 +3721,15 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
           store={store}
           onClose={() => setGeneralOpen(false)}
           onDone={() => setGeneralOpen(false)}
+        />
+      )}
+      {generalNCOpen && (
+        <GeneralCreditNoteModal
+          customer={customer}
+          orders={customer.orders}
+          store={store}
+          onClose={() => setGeneralNCOpen(false)}
+          onDone={() => setGeneralNCOpen(false)}
         />
       )}
     </div>
@@ -4001,6 +4023,105 @@ function creditNoteLines(n) {
   return [{ productName: n.productName || "Crédito", presLabel: n.presLabel || "", qty, unit: qty ? monto / qty : monto, monto }];
 }
 
+// Opciones de producto para el editor de líneas: los ítems de los pedidos
+// indicados. Con más de un pedido (nota general) se deduplican por
+// producto+presentación+precio y se aclara de qué remito salieron.
+function creditItemOptions(orders) {
+  const multi = (orders || []).length > 1;
+  const seen = new Set();
+  const opts = [];
+  (orders || []).forEach((o) => {
+    const rem = o.remito?.numero || o.id;
+    (o.items || []).forEach((it) => {
+      const price = Number(it.price) || 0;
+      const pres = it.presLabel || "";
+      const k = `${it.productName}|${pres}|${price}`;
+      if (multi && seen.has(k)) return;
+      seen.add(k);
+      opts.push({
+        productName: it.productName, presLabel: pres, price,
+        label: `${it.productName}${pres ? " — " + pres : ""} (${fmtPrice(price)})${multi ? " · " + rem : ""}`,
+      });
+    });
+  });
+  return opts;
+}
+
+const creditLineTotal = (l) => Math.max(0, (Number(l.qty) || 0) * (Number(l.unit) || 0));
+
+function newCreditLine(options) {
+  const o = options[0];
+  return {
+    key: Math.random().toString(36).slice(2),
+    itemIdx: options.length ? "0" : "otro",
+    freeText: "",
+    qty: 1,
+    unit: o ? o.price : 0,
+  };
+}
+
+function creditLineDesc(l, options) {
+  if (l.itemIdx === "otro") return { productName: (l.freeText || "").trim() || "Crédito", presLabel: "" };
+  const o = options[Number(l.itemIdx)];
+  return { productName: o ? o.productName : "Crédito", presLabel: o ? o.presLabel : "" };
+}
+
+// Editor del detalle a descontar (producto, cantidad, unitario, importe).
+// Lo comparten la nota de crédito de un pedido y la nota de crédito general.
+function CreditNoteLinesEditor({ options, lineas, setLineas }) {
+  const setLinea = (key, patch) => setLineas(prev => prev.map(l => l.key === key ? { ...l, ...patch } : l));
+  const removeLinea = (key) => setLineas(prev => prev.length > 1 ? prev.filter(l => l.key !== key) : prev);
+  // Al elegir un ítem se precarga su precio unitario; en "otro" queda libre.
+  const selectItem = (key, val) => {
+    const o = val === "otro" ? null : options[Number(val)];
+    setLinea(key, { itemIdx: val, unit: o ? o.price : 0 });
+  };
+  const total = lineas.reduce((s, l) => s + creditLineTotal(l), 0);
+
+  return (
+    <>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <strong style={{ fontSize: 13 }}>Detalle a descontar</strong>
+        <button className="btn-ghost" onClick={() => setLineas(prev => [...prev, newCreditLine(options)])} style={{ fontSize: 12 }}>+ Agregar ítem</button>
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {lineas.map((l) => (
+          <div key={l.key} style={{ border: "1px solid var(--line)", borderRadius: 6, padding: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 70px 110px 110px 28px", gap: 6, alignItems: "center" }}>
+              <select value={l.itemIdx} onChange={(e) => selectItem(l.key, e.target.value)} style={{ fontSize: 12 }}>
+                {options.map((o, i) => (
+                  <option key={i} value={String(i)}>{o.label}</option>
+                ))}
+                <option value="otro">Otro / texto libre…</option>
+              </select>
+              <input type="number" min={1} value={l.qty} title="Cantidad"
+                onChange={(e) => setLinea(l.key, { qty: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+                style={{ fontSize: 12, textAlign: "center" }}/>
+              <input type="number" min={0} value={l.unit} title="Precio unitario"
+                onChange={(e) => setLinea(l.key, { unit: e.target.value })}
+                style={{ fontSize: 12, textAlign: "right" }}/>
+              <div className="mono" style={{ fontSize: 13, textAlign: "right", fontWeight: 700 }}>{fmtPrice(creditLineTotal(l))}</div>
+              <button onClick={() => removeLinea(l.key)} disabled={lineas.length === 1}
+                style={{ background: "none", border: "none", color: "var(--ink-3)", cursor: lineas.length === 1 ? "default" : "pointer", fontSize: 18, opacity: lineas.length === 1 ? 0.3 : 1 }}>×</button>
+            </div>
+            {l.itemIdx === "otro" && (
+              <input type="text" value={l.freeText} onChange={(e) => setLinea(l.key, { freeText: e.target.value })}
+                placeholder="Descripción (ej. crédito por demora, producto fuera de catálogo…)"
+                style={{ fontSize: 12, marginTop: 6, width: "100%" }}/>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, alignItems: "baseline", marginTop: 10 }}>
+        <span style={{ fontSize: 12, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700 }}>Total a descontar</span>
+        <span className="mono" style={{ fontSize: 20, fontWeight: 800, color: "#1c6cae" }}>{fmtPrice(total)}</span>
+      </div>
+    </>
+  );
+}
+
 // Emite una nota de crédito por productos fallados/devueltos de un pedido.
 // Funciona como un remito a la inversa: detalla ítem por ítem qué se descuenta,
 // a cuánto y el total, y ese total se DESCUENTA del saldo pendiente del pedido
@@ -4008,18 +4129,8 @@ function creditNoteLines(n) {
 // Si la nota supera el saldo, el excedente queda como crédito disponible del
 // cliente para aplicarlo a otro pedido con "Aplicar crédito".
 function CreditNoteModal({ order, store, onClose }) {
-  const items = order.items || [];
-  const nuevaLinea = () => {
-    const it = items[0];
-    return {
-      key: Math.random().toString(36).slice(2),
-      itemIdx: items.length ? "0" : "otro",
-      freeText: "",
-      qty: 1,
-      unit: it ? (Number(it.price) || 0) : 0,
-    };
-  };
-  const [lineas, setLineas] = useStateA(() => [nuevaLinea()]);
+  const options = useMemoA(() => creditItemOptions([order]), [order]);
+  const [lineas, setLineas] = useStateA(() => [newCreditLine(options)]);
   const [motivo, setMotivo] = useStateA("");
   const [saved, setSaved] = useStateA(false);
 
@@ -4032,32 +4143,15 @@ function CreditNoteModal({ order, store, onClose }) {
   const pagado = (order.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
   const saldoActual = totalPedido - pagado;
 
-  const lineTotal = (l) => Math.max(0, (Number(l.qty) || 0) * (Number(l.unit) || 0));
-  const totalNC = lineas.reduce((s, l) => s + lineTotal(l), 0);
+  const totalNC = lineas.reduce((s, l) => s + creditLineTotal(l), 0);
   const aplicado = Math.min(totalNC, Math.max(saldoActual, 0));
   const remanente = totalNC - aplicado;
   const nuevoSaldo = saldoActual - aplicado;
 
-  const setLinea = (key, patch) => setLineas(prev => prev.map(l => l.key === key ? { ...l, ...patch } : l));
-  const addLinea = () => setLineas(prev => [...prev, nuevaLinea()]);
-  const removeLinea = (key) => setLineas(prev => prev.length > 1 ? prev.filter(l => l.key !== key) : prev);
-
-  // Al elegir un ítem del pedido se precarga su precio unitario; en "otro" queda libre.
-  const selectItem = (key, val) => {
-    const it = val === "otro" ? null : items[Number(val)];
-    setLinea(key, { itemIdx: val, unit: it ? (Number(it.price) || 0) : 0 });
-  };
-
-  const describeLinea = (l) => {
-    if (l.itemIdx === "otro") return { productName: l.freeText.trim() || "Crédito", presLabel: "" };
-    const it = items[Number(l.itemIdx)];
-    return { productName: it ? it.productName : "Crédito", presLabel: it ? (it.presLabel || "") : "" };
-  };
-
   const emitir = () => {
-    const validas = lineas.filter(l => lineTotal(l) > 0);
+    const validas = lineas.filter(l => creditLineTotal(l) > 0);
     if (!validas.length) { alert("Cargá al menos un ítem con cantidad y precio mayores a 0."); return; }
-    const total = validas.reduce((s, l) => s + lineTotal(l), 0);
+    const total = validas.reduce((s, l) => s + creditLineTotal(l), 0);
     const aplica = Math.min(total, Math.max(saldoActual, 0));
     const sobra = total - aplica;
     const fecha = new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
@@ -4071,10 +4165,10 @@ function CreditNoteModal({ order, store, onClose }) {
       numero,
       ts: Date.now(),
       fecha,
-      lineas: validas.map(l => {
-        const d = describeLinea(l);
-        return { ...d, qty: Number(l.qty) || 0, unit: Number(l.unit) || 0, monto: lineTotal(l) };
-      }),
+      lineas: validas.map(l => ({
+        ...creditLineDesc(l, options),
+        qty: Number(l.qty) || 0, unit: Number(l.unit) || 0, monto: creditLineTotal(l),
+      })),
       monto: total,
       aplicado: aplica,
       remanente: sobra,
@@ -4106,12 +4200,12 @@ function CreditNoteModal({ order, store, onClose }) {
     }
 
     store.updateOrderCreditNotes(order.id, [...notas, nueva], aplica > 0 ? { payments, paymentStatus } : undefined);
-    printNotaCredito({ nota: nueva, cliente: clienteName, dni, remito: remitoNum, totalPedido });
+    downloadNotaCreditoPDF({ nota: nueva, cliente: clienteName, dni, remito: remitoNum, totalPedido });
     setSaved(true);
-    setTimeout(() => { setSaved(false); onClose(); }, 900);
+    setTimeout(() => { setSaved(false); onClose(); }, 1400);
   };
 
-  const reimprimir = (n) => printNotaCredito({ nota: n, cliente: clienteName, dni, remito: remitoNum, totalPedido });
+  const docParams = (n) => ({ nota: n, cliente: clienteName, dni, remito: remitoNum, totalPedido });
 
   const totalEmitido = notas.reduce((s, n) => s + (Number(n.monto) || 0), 0);
 
@@ -4124,7 +4218,7 @@ function CreditNoteModal({ order, store, onClose }) {
         </div>
         <div className="modal-body">
           <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 14 }}>
-            Detallá los productos fallados o devueltos. Al emitirla se genera un <strong>remito de nota de crédito</strong> imprimible
+            Detallá los productos fallados o devueltos. Al emitirla se <strong>descarga el PDF</strong> del remito de nota de crédito
             con el detalle ítem por ítem y su total, y ese total se <strong>descuenta del saldo pendiente de este pedido</strong>.
             Si supera el saldo, el excedente queda como crédito disponible del cliente para otro pedido.
           </p>
@@ -4135,44 +4229,7 @@ function CreditNoteModal({ order, store, onClose }) {
             <CCStat label="Nuevo saldo" value={fmtPrice(nuevoSaldo)} color={nuevoSaldo > 0 ? "#c0392b" : "#2a9d5c"}/>
           </div>
 
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <strong style={{ fontSize: 13 }}>Detalle a descontar</strong>
-            <button className="btn-ghost" onClick={addLinea} style={{ fontSize: 12 }}>+ Agregar ítem</button>
-          </div>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {lineas.map((l) => (
-              <div key={l.key} style={{ border: "1px solid var(--line)", borderRadius: 6, padding: 8 }}>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 70px 110px 110px 28px", gap: 6, alignItems: "center" }}>
-                  <select value={l.itemIdx} onChange={(e) => selectItem(l.key, e.target.value)} style={{ fontSize: 12 }}>
-                    {items.map((it, i) => (
-                      <option key={i} value={String(i)}>{it.productName}{it.presLabel ? ` — ${it.presLabel}` : ""} ({fmtPrice(it.price)})</option>
-                    ))}
-                    <option value="otro">Otro / texto libre…</option>
-                  </select>
-                  <input type="number" min={1} value={l.qty} title="Cantidad"
-                    onChange={(e) => setLinea(l.key, { qty: Math.max(1, parseInt(e.target.value, 10) || 1) })}
-                    style={{ fontSize: 12, textAlign: "center" }}/>
-                  <input type="number" min={0} value={l.unit} title="Precio unitario"
-                    onChange={(e) => setLinea(l.key, { unit: e.target.value })}
-                    style={{ fontSize: 12, textAlign: "right" }}/>
-                  <div className="mono" style={{ fontSize: 13, textAlign: "right", fontWeight: 700 }}>{fmtPrice(lineTotal(l))}</div>
-                  <button onClick={() => removeLinea(l.key)} disabled={lineas.length === 1}
-                    style={{ background: "none", border: "none", color: "var(--ink-3)", cursor: lineas.length === 1 ? "default" : "pointer", fontSize: 18, opacity: lineas.length === 1 ? 0.3 : 1 }}>×</button>
-                </div>
-                {l.itemIdx === "otro" && (
-                  <input type="text" value={l.freeText} onChange={(e) => setLinea(l.key, { freeText: e.target.value })}
-                    placeholder="Descripción (ej. crédito por demora, producto fuera de catálogo…)"
-                    style={{ fontSize: 12, marginTop: 6, width: "100%" }}/>
-                )}
-              </div>
-            ))}
-          </div>
-
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, alignItems: "baseline", marginTop: 10 }}>
-            <span style={{ fontSize: 12, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700 }}>Total a descontar</span>
-            <span className="mono" style={{ fontSize: 20, fontWeight: 800, color: "#1c6cae" }}>{fmtPrice(totalNC)}</span>
-          </div>
+          <CreditNoteLinesEditor options={options} lineas={lineas} setLineas={setLineas}/>
 
           {remanente > 0 && (
             <div style={{ marginTop: 8, fontSize: 12, color: "var(--ink-2)", background: "var(--bg-2)", borderRadius: 6, padding: "8px 10px" }}>
@@ -4204,8 +4261,9 @@ function CreditNoteModal({ order, store, onClose }) {
                           ))}
                         </td>
                         <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(n.monto)}</td>
-                        <td style={{ textAlign: "right" }}>
-                          <button className="btn-ghost" style={{ fontSize: 11 }} onClick={() => reimprimir(n)}>Imprimir</button>
+                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                          <button className="btn-ghost" style={{ fontSize: 11 }} onClick={() => downloadNotaCreditoPDF(docParams(n))}>Descargar PDF</button>
+                          <button className="btn-ghost" style={{ fontSize: 11 }} onClick={() => printNotaCredito(docParams(n))}>Imprimir</button>
                         </td>
                       </tr>
                     ))}
@@ -4228,10 +4286,208 @@ function CreditNoteModal({ order, store, onClose }) {
   );
 }
 
-// Remito de nota de crédito imprimible / PDF: detalle ítem por ítem de lo que se
-// descuenta, el total, y el saldo del pedido antes y después de aplicarla.
-// El <title> define el nombre de archivo sugerido al guardar como PDF.
-function printNotaCredito({ nota, cliente, dni, remito, totalPedido }) {
+// =====================================================================
+// NOTA DE CRÉDITO GENERAL
+// =====================================================================
+// Emite UNA nota de crédito a nivel cliente: el total se reparte entre TODOS sus
+// pedidos con saldo, del más antiguo al más nuevo, hasta agotarse — el mismo
+// criterio que el pago general. Lo que sobra queda como crédito disponible.
+// La nota se guarda en el primer pedido alcanzado (no hay tabla propia) con el
+// detalle del reparto, y cada pedido afectado recibe su pago esCredito:true.
+function GeneralCreditNoteModal({ customer, orders, store, onClose, onDone }) {
+  const recientes = useMemoA(() => [...(orders || [])].sort((a, b) => b.ts - a.ts), [orders]);
+  const options = useMemoA(() => creditItemOptions(recientes), [recientes]);
+  const [lineas, setLineas] = useStateA(() => [newCreditLine(options)]);
+  const [motivo, setMotivo] = useStateA("");
+  const [saved, setSaved] = useStateA(false);
+
+  const pendientes = (orders || [])
+    .filter(o => o.status !== "anulado" && o.paymentStatus !== "anulado")
+    .map(o => {
+      const total = Number(o.total) || 0;
+      const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+      return { o, total, paid, saldo: total - paid };
+    })
+    .filter(x => x.saldo > 0)
+    .sort((a, b) => a.o.ts - b.o.ts); // más antiguos primero
+
+  const deudaTotal = pendientes.reduce((s, x) => s + x.saldo, 0);
+  const totalNC = lineas.reduce((s, l) => s + creditLineTotal(l), 0);
+
+  // Reparto del total entre los pedidos con saldo, del más antiguo al más nuevo.
+  const reparto = [];
+  let restante = totalNC;
+  for (const x of pendientes) {
+    const ap = Math.min(restante, x.saldo);
+    if (ap <= 0) break;
+    reparto.push({ ...x, aplicado: ap });
+    restante -= ap;
+  }
+  const aplicado = totalNC - restante;
+  const remanente = restante;
+
+  const emitir = () => {
+    const validas = lineas.filter(l => creditLineTotal(l) > 0);
+    if (!validas.length) { alert("Cargá al menos un ítem con cantidad y precio mayores a 0."); return; }
+    const total = validas.reduce((s, l) => s + creditLineTotal(l), 0);
+    const fecha = new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+    // Numeración correlativa sobre todas las notas emitidas (todos los pedidos).
+    const emitidas = (store.orders || []).reduce((s, o) => s + (o.creditNotes || []).length, 0);
+    const numero = "NC-" + String(emitidas + 1).padStart(4, "0");
+
+    const nota = {
+      id: "NC-" + Date.now().toString(36).toUpperCase(),
+      numero,
+      ts: Date.now(),
+      fecha,
+      alcance: "general",
+      lineas: validas.map(l => ({
+        ...creditLineDesc(l, options),
+        qty: Number(l.qty) || 0, unit: Number(l.unit) || 0, monto: creditLineTotal(l),
+      })),
+      monto: total,
+      aplicado,
+      remanente,
+      saldoAnterior: deudaTotal,
+      saldoPosterior: deudaTotal - aplicado,
+      reparto: reparto.map(r => ({
+        orderId: r.o.id,
+        remito: r.o.remito?.numero || r.o.id,
+        fecha: new Date(r.o.ts).toLocaleDateString("es-AR"),
+        saldoAnterior: r.saldo,
+        aplicado: r.aplicado,
+        saldoPosterior: r.saldo - r.aplicado,
+      })),
+      motivo: motivo.trim(),
+    };
+
+    // Sin pedidos con saldo la nota queda entera como crédito a favor; se guarda
+    // igual en el pedido más reciente para que exista el comprobante.
+    const host = reparto.length ? reparto[0].o : recientes[0];
+    if (!host) { alert("El cliente no tiene pedidos donde registrar la nota de crédito."); return; }
+
+    let hostPatch;
+    reparto.forEach(({ o, total: totalPed, aplicado: ap }) => {
+      const payments = [...(o.payments || []), {
+        ts: Date.now(), fecha, monto: ap,
+        metodo: "Nota de crédito", esCredito: true, ncId: nota.id,
+        notas: `Nota de crédito general ${numero}`,
+      }].map(p => ({ ...p, monto: Number(p.monto) || 0 }));
+      const pagado = payments.reduce((s, p) => s + p.monto, 0);
+      const paymentStatus = o.paymentStatus === "anulado"
+        ? "anulado"
+        : pagado >= totalPed ? "pagado" : pagado > 0 ? "parcial" : "pendiente";
+      if (o.id === host.id) hostPatch = { payments, paymentStatus };
+      else store.updateOrderPayments(o.id, { payments, paymentStatus, adminNotes: o.adminNotes || "" });
+    });
+
+    store.updateOrderCreditNotes(host.id, [...(host.creditNotes || []), nota], hostPatch);
+    downloadNotaCreditoPDF({ nota, cliente: customer.name, dni: customer.dni, remito: "Varios" });
+    setSaved(true);
+    setTimeout(() => { setSaved(false); onDone ? onDone() : onClose(); }, 1400);
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760 }}>
+        <div className="modal-head">
+          <h3 style={{ fontSize: 20 }}>Nota de crédito general - {customer.name}</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 14 }}>
+            Detallá lo que se le acredita al cliente. El total se <strong>descuenta de los saldos pendientes</strong>,
+            repartiéndose entre sus pedidos del más antiguo al más nuevo hasta agotarse. Al emitirla se
+            <strong> descarga el PDF</strong> con el detalle ítem por ítem y el reparto por remito.
+          </p>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 16 }}>
+            <CCStat label="Deuda total" value={fmtPrice(deudaTotal)} color={deudaTotal > 0 ? "#c0392b" : "#2a9d5c"}/>
+            <CCStat label="Total nota de crédito" value={fmtPrice(totalNC)} color="#1c6cae"/>
+            <CCStat label="Nueva deuda" value={fmtPrice(deudaTotal - aplicado)} color={(deudaTotal - aplicado) > 0 ? "#c0392b" : "#2a9d5c"}/>
+          </div>
+
+          <CreditNoteLinesEditor options={options} lineas={lineas} setLineas={setLineas}/>
+
+          <div style={{ marginTop: 16 }}>
+            <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700, marginBottom: 6 }}>
+              Cómo se descuenta
+            </div>
+            {pendientes.length === 0 ? (
+              <div style={{ padding: 14, textAlign: "center", color: "var(--ink-3)", fontSize: 13, background: "var(--bg-2)", borderRadius: 8 }}>
+                El cliente no tiene pedidos con saldo: la nota queda entera como crédito disponible.
+              </div>
+            ) : (
+              <div style={{ border: "1px solid var(--line)", borderRadius: 6, overflow: "hidden" }}>
+                <table className="tbl">
+                  <thead><tr>
+                    <th>Remito</th><th style={{ textAlign: "right" }}>Saldo</th>
+                    <th style={{ textAlign: "right" }}>Se descuenta</th><th style={{ textAlign: "right" }}>Queda</th>
+                  </tr></thead>
+                  <tbody>
+                    {pendientes.map((x) => {
+                      const r = reparto.find(rr => rr.o.id === x.o.id);
+                      const ap = r ? r.aplicado : 0;
+                      return (
+                        <tr key={x.o.id}>
+                          <td className="mono" style={{ fontSize: 11 }}>{x.o.remito?.numero || x.o.id}</td>
+                          <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(x.saldo)}</td>
+                          <td className="mono" style={{ textAlign: "right", color: ap > 0 ? "#1c6cae" : "var(--ink-3)" }}>{ap > 0 ? "− " + fmtPrice(ap) : "—"}</td>
+                          <td className="mono" style={{ textAlign: "right", color: (x.saldo - ap) > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(x.saldo - ap)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {remanente > 0 && (
+            <div style={{ marginTop: 8, fontSize: 12, color: "var(--ink-2)", background: "var(--bg-2)", borderRadius: 6, padding: "8px 10px" }}>
+              La nota supera la deuda del cliente: se descuentan <strong>{fmtPrice(aplicado)}</strong> y quedan <strong>{fmtPrice(remanente)}</strong> como
+              crédito disponible para sus próximos pedidos.
+            </div>
+          )}
+
+          <div className="field" style={{ marginTop: 14 }}><label>Motivo (opcional)</label>
+            <textarea rows="2" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ej. devolución de productos fallados de varios pedidos…"/>
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cerrar</button>
+          {store.can("pagos.credito") && (
+            <button className="btn-primary" onClick={emitir} disabled={totalNC <= 0}>
+              {saved ? "✓ Emitida" : `Emitir y descontar ${fmtPrice(totalNC)}`}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Carga una librería externa una sola vez y recuerda la promesa, para no volver
+// a inyectar el <script> en cada descarga.
+const _libCache = {};
+function loadScriptOnce(src, integrity) {
+  if (_libCache[src]) return _libCache[src];
+  _libCache[src] = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    if (integrity) { s.integrity = integrity; s.crossOrigin = "anonymous"; }
+    s.onload = resolve;
+    s.onerror = () => { delete _libCache[src]; reject(new Error("No se pudo cargar " + src)); };
+    document.head.appendChild(s);
+  });
+  return _libCache[src];
+}
+
+// Remito de nota de crédito: detalle ítem por ítem de lo que se descuenta, el
+// total, y el saldo del pedido antes y después de aplicarla. Devuelve el título
+// (nombre de archivo) y el cuerpo HTML, compartidos por la impresión y el PDF.
+function notaCreditoDoc({ nota, cliente, dni, remito, totalPedido }) {
   const money = (n) => "$ " + (Number(n) || 0).toLocaleString("es-AR");
   const logoUrl = window.location.origin + "/assets/logo-vertical.png";
   const numero = nota.numero || nota.id;
@@ -4240,6 +4496,10 @@ function printNotaCredito({ nota, cliente, dni, remito, totalPedido }) {
   const aplicado = nota.aplicado != null ? Number(nota.aplicado) : total;
   const remanente = Number(nota.remanente) || 0;
   const tieneSaldos = nota.saldoAnterior != null;
+  // La nota general se aplica a varios remitos del cliente: cambia el encabezado,
+  // los rótulos de los saldos y suma la tabla de reparto.
+  const general = nota.alcance === "general";
+  const reparto = general && Array.isArray(nota.reparto) ? nota.reparto : [];
 
   const filas = lineas.map((l, i) => `
     <tr>
@@ -4256,19 +4516,13 @@ function printNotaCredito({ nota, cliente, dni, remito, totalPedido }) {
       <div style="font-size:18px;font-weight:700;font-family:monospace;color:${color || "#222"};margin-top:3px">${value}</div>
     </div>`;
 
-  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
-<title>Nota de credito ${numero} - ${cliente} - ${remito}</title>
-<style>
-  * { margin:0; padding:0; box-sizing:border-box; }
-  @page { size: A4; margin: 14mm; }
-  body { font-family: Arial, Helvetica, sans-serif; color:#222; background:#fff; padding:24px; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-</style></head><body>
+  const body = `
   <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #333;padding-bottom:14px;margin-bottom:18px">
     <div>
-      <div style="font-size:22px;font-weight:800;letter-spacing:0.02em">NOTA DE CRÉDITO</div>
+      <div style="font-size:22px;font-weight:800;letter-spacing:0.02em">NOTA DE CRÉDITO${general ? " GENERAL" : ""}</div>
       <div style="font-size:13px;font-weight:700;font-family:monospace;color:#1c6cae;margin-top:3px">${numero}</div>
       <div style="font-size:14px;font-weight:700;margin-top:8px">${cliente}${dni ? ` <span style="font-size:12px;font-weight:600;color:#666">— DNI ${dni}</span>` : ""}</div>
-      <div style="font-size:12px;color:#666;margin-top:2px">Remito ${remito} · ${nota.fecha || ""}</div>
+      <div style="font-size:12px;color:#666;margin-top:2px">${general ? (reparto.length ? `Aplicada a ${reparto.length} remito${reparto.length !== 1 ? "s" : ""}` : "Crédito a cuenta") : `Remito ${remito}`} · ${nota.fecha || ""}</div>
     </div>
     <img src="${logoUrl}" alt="Somos Setas" style="max-height:60px" onerror="this.style.display='none'"/>
   </div>
@@ -4289,26 +4543,120 @@ function printNotaCredito({ nota, cliente, dni, remito, totalPedido }) {
     </tr>
   </table>
 
+  ${reparto.length ? `
+  <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;margin-bottom:6px">Aplicación por remito</div>
+  <table style="width:100%;border-collapse:collapse;margin-bottom:14px">
+    <tr style="background:#eee">
+      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:left">Remito</th>
+      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:left;width:100px">Fecha</th>
+      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:right;width:110px">Saldo anterior</th>
+      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:right;width:110px">Se descuenta</th>
+      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:right;width:110px">Nuevo saldo</th>
+    </tr>
+    ${reparto.map((r) => `
+    <tr>
+      <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px;font-family:monospace">${r.remito}</td>
+      <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px">${r.fecha || ""}</td>
+      <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px;text-align:right;font-family:monospace">${money(r.saldoAnterior)}</td>
+      <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px;text-align:right;font-family:monospace;color:#1c6cae">− ${money(r.aplicado)}</td>
+      <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px;text-align:right;font-family:monospace">${money(r.saldoPosterior)}</td>
+    </tr>`).join("")}
+  </table>` : ""}
+
   ${tieneSaldos ? `
   <div style="display:flex;gap:12px;margin-bottom:14px">
-    ${card("Saldo anterior", money(nota.saldoAnterior), Number(nota.saldoAnterior) > 0 ? "#c0392b" : "#2a9d5c")}
+    ${card(general ? "Deuda anterior" : "Saldo anterior", money(nota.saldoAnterior), Number(nota.saldoAnterior) > 0 ? "#c0392b" : "#2a9d5c")}
     ${card("Nota de crédito aplicada", "− " + money(aplicado), "#1c6cae")}
-    ${card("Nuevo saldo pendiente", money(nota.saldoPosterior), Number(nota.saldoPosterior) > 0 ? "#c0392b" : "#2a9d5c")}
+    ${card(general ? "Nueva deuda" : "Nuevo saldo pendiente", money(nota.saldoPosterior), Number(nota.saldoPosterior) > 0 ? "#c0392b" : "#2a9d5c")}
   </div>
   <div style="font-size:12px;color:#555;margin-bottom:14px">
-    Monto total del pedido: <strong style="font-family:monospace">${money(totalPedido)}</strong>.
-    Esta nota de crédito se descuenta del saldo pendiente del remito ${remito}.
-    ${remanente > 0 ? `<br/>Excedente a favor del cliente: <strong style="font-family:monospace;color:#1c6cae">${money(remanente)}</strong>, aplicable a otro pedido.` : ""}
+    ${general
+      ? "Esta nota de crédito se descuenta de los saldos pendientes del cliente, del remito más antiguo al más nuevo."
+      : `Monto total del pedido: <strong style="font-family:monospace">${money(totalPedido)}</strong>. Esta nota de crédito se descuenta del saldo pendiente del remito ${remito}.`}
+    ${remanente > 0 ? `<br/>Excedente a favor del cliente: <strong style="font-family:monospace;color:#1c6cae">${money(remanente)}</strong>, aplicable a ${general ? "sus próximos pedidos" : "otro pedido"}.` : ""}
   </div>` : ""}
 
   ${nota.motivo ? `<div style="border:1px solid #e5e5e5;border-radius:8px;padding:12px 14px;background:#fafafa;font-size:12px"><strong>Motivo:</strong> ${nota.motivo}</div>` : ""}
 
-  <div style="margin-top:26px;font-size:10px;color:#999;text-align:center">Generado desde el panel de Somos Setas · ${new Date().toLocaleString("es-AR")}</div>
+  <div style="margin-top:26px;font-size:10px;color:#999;text-align:center">Generado desde el panel de Somos Setas · ${new Date().toLocaleString("es-AR")}</div>`;
+
+  const titulo = general
+    ? `Nota de credito general ${numero} - ${cliente}`
+    : `Nota de credito ${numero} - ${cliente} - ${remito}`;
+  return { titulo, body };
+}
+
+// Abre el remito de nota de crédito en una ventana y lanza el diálogo de impresión
+// (desde ahí también se puede "Guardar como PDF"). El <title> define el nombre sugerido.
+function printNotaCredito(params) {
+  const { titulo, body } = notaCreditoDoc(params);
+  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
+<title>${titulo}</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  @page { size: A4; margin: 14mm; }
+  body { font-family: Arial, Helvetica, sans-serif; color:#222; background:#fff; padding:24px; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+</style></head><body>
+${body}
   <script>window.onload=function(){window.print();}<\/script>
 </body></html>`;
-
   const win = window.open("", "_blank", "width=900,height=720");
   if (win) { win.document.write(html); win.document.close(); }
+}
+
+// Descarga la nota de crédito como archivo PDF (sin pasar por el diálogo de
+// impresión): renderiza el comprobante fuera de pantalla, lo captura con
+// html2canvas y lo pagina en A4 con jsPDF. Las librerías se cargan de la CDN
+// recién al primer uso. Si fallan, cae en la impresión de siempre.
+async function downloadNotaCreditoPDF(params) {
+  const { titulo, body } = notaCreditoDoc(params);
+  const A4_W = 210, A4_H = 297, MARGIN = 10;          // milímetros
+  const cont = document.createElement("div");
+  cont.setAttribute("style", "position:fixed;left:-10000px;top:0;width:794px;padding:24px;background:#fff;color:#222;font-family:Arial,Helvetica,sans-serif;box-sizing:border-box");
+  cont.innerHTML = body;
+  document.body.appendChild(cont);
+  try {
+    await Promise.all([
+      loadScriptOnce("https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js", "sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H"),
+      loadScriptOnce("https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js", "sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/"),
+    ]);
+    // El logo tiene que estar cargado antes de capturar o sale en blanco.
+    await Promise.all(Array.from(cont.querySelectorAll("img")).map((im) => (
+      im.complete ? null : new Promise((r) => { im.onload = r; im.onerror = r; })
+    )));
+
+    const canvas = await window.html2canvas(cont, { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false });
+    const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+    const imgW = A4_W - MARGIN * 2;
+    const imgH = (canvas.height * imgW) / canvas.width;
+    const pageH = A4_H - MARGIN * 2;
+
+    if (imgH <= pageH) {
+      pdf.addImage(canvas.toDataURL("image/jpeg", 0.95), "JPEG", MARGIN, MARGIN, imgW, imgH);
+    } else {
+      // Más alto que una hoja: se corta el canvas en franjas del alto de página.
+      const sliceH = Math.floor((canvas.width * pageH) / imgW);
+      const slice = document.createElement("canvas");
+      slice.width = canvas.width;
+      const ctx = slice.getContext("2d");
+      for (let y = 0, page = 0; y < canvas.height; y += sliceH, page++) {
+        const h = Math.min(sliceH, canvas.height - y);
+        slice.height = h;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, slice.width, h);
+        ctx.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
+        if (page > 0) pdf.addPage();
+        pdf.addImage(slice.toDataURL("image/jpeg", 0.95), "JPEG", MARGIN, MARGIN, imgW, (h * imgW) / canvas.width);
+      }
+    }
+    pdf.save(titulo.replace(/[\\/:*?"<>|]/g, "-") + ".pdf");
+  } catch (err) {
+    console.error("❌ No se pudo generar el PDF:", err);
+    alert("No se pudo generar el PDF automáticamente. Se abre la versión imprimible: elegí “Guardar como PDF” en el diálogo de impresión.");
+    printNotaCredito(params);
+  } finally {
+    cont.remove();
+  }
 }
 
 // =====================================================================
