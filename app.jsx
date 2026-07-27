@@ -48,6 +48,17 @@ function App() {
   // ===== ADMIN ROUTES =====
   if (root === "admin") {
     if (!store.auth) return <AdminLogin/>;
+    // Esperamos a saber qué permisos tiene antes de dibujar el panel: si no,
+    // el menú aparecería vacío por un instante y parpadearía.
+    if (store.meLoading) {
+      return (
+        <div style={{minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18, background: "var(--bg)"}}>
+          <img src="assets/logo-vertical.png" alt="Somos Setas" style={{height: 90, opacity: 0.7}}/>
+          <div style={{width: 36, height: 36, border: "3px solid var(--line-2)", borderTopColor: "var(--primary)", borderRadius: "50%", animation: "spin 0.8s linear infinite"}}></div>
+        </div>
+      );
+    }
+    if (!store.me) return <AdminSinAcceso store={store}/>;
     const section = parts[1] || "dashboard";
     return <AdminShell store={store} section={section}/>;
   }

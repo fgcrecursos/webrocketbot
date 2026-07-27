@@ -134,6 +134,10 @@ function useStore() {
   const [dbLoading, setDbLoading]    = useState(true);
   const [auth, setAuth]              = useState(false);
   const [userEmail, setUserEmail]    = useState("");
+  // Usuario del panel (fila de ss_users) + su lista completa para la sección Usuarios.
+  const [me, setMe]                  = useState(null);
+  const [meLoading, setMeLoading]    = useState(true);
+  const [users, setUsers]            = useState([]);
 
   // Espejo síncrono de `orders` para poder construir la fila completa a persistir
   // sin releer de la DB (evita el race SELECT→UPDATE y que un guardado pise otro).
@@ -155,6 +159,119 @@ function useStore() {
     });
     return () => subscription.unsubscribe();
   }, []);
+
+  // ---------- Usuario del panel: rol y permisos ----------
+  // Al iniciar sesión buscamos la fila de `ss_users` del email logueado. Esa fila
+  // define qué puede hacer dentro del panel (ver permissions.js + ss_users.sql).
+  //
+  // Red de seguridad: si la tabla todavía no existe, la consulta falla o el email
+  // no está cargado PERO figura en SS_SUPERADMINS, igual entra como superadmin.
+  // Sin eso, un error de base dejaría a los dueños fuera de su propio panel.
+  const loadMe = useCallback(async (email) => {
+    const mail = (email || "").trim().toLowerCase();
+    if (!mail) { setMe(null); setMeLoading(false); return null; }
+    const fallback = window.SS_SUPERADMINS.includes(mail)
+      ? { email: mail, nombre: "", rol: "superadmin", permisos: [], activo: true, _fallback: true }
+      : null;
+    setMeLoading(true);
+    try {
+      const { data, error } = await window.sb.from("ss_users").select("*").eq("email", mail).maybeSingle();
+      if (error) {
+        console.warn("⚠️ No se pudo leer ss_users:", error.message);
+        setMe(fallback);
+        return fallback;
+      }
+      const row = data && data.activo ? data : (data ? null : fallback);
+      setMe(row);
+      return row;
+    } catch (err) {
+      console.warn("⚠️ Error consultando ss_users:", err?.message || err);
+      setMe(fallback);
+      return fallback;
+    } finally {
+      setMeLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!auth || !userEmail) { setMe(null); setUsers([]); setMeLoading(!!auth); return; }
+    loadMe(userEmail);
+  }, [auth, userEmail, loadMe]);
+
+  // ¿El usuario actual tiene este permiso?
+  const can = useCallback((perm) => window.ssEffectivePerms(me).includes(perm), [me]);
+
+  // Lista completa de usuarios (solo la necesita quien gestiona usuarios).
+  const reloadUsers = useCallback(async () => {
+    const { data, error } = await window.sb.from("ss_users").select("*").order("created_at", { ascending: true });
+    if (error) { console.error("❌ Error cargando usuarios:", error.message); return []; }
+    const list = data || [];
+    setUsers(list);
+    return list;
+  }, []);
+
+  useEffect(() => {
+    if (me && window.ssEffectivePerms(me).includes("usuarios.gestionar")) reloadUsers();
+  }, [me, reloadUsers]);
+
+  // Alta de usuario: crea la cuenta en Supabase Auth y su fila de permisos.
+  //
+  // El signUp se hace con un cliente APARTE (persistSession:false) porque
+  // supabase-js reemplaza la sesión activa al registrar a alguien: sin este
+  // aislamiento, el admin que crea el usuario quedaría logueado como el nuevo.
+  const createUser = useCallback(async ({ email, password, nombre, rol, permisos }) => {
+    const mail = (email || "").trim().toLowerCase();
+    if (!mail) return { error: "Falta el email." };
+    if (!password || password.length < 6) return { error: "La contraseña debe tener al menos 6 caracteres." };
+
+    let authWarning = "";
+    try {
+      const tmp = supabase.createClient(window.SB_URL, window.SB_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+      const { error } = await tmp.auth.signUp({ email: mail, password });
+      if (error) {
+        // "already registered" no es un problema: la persona ya tiene cuenta y
+        // solo le estamos dando permisos en el panel.
+        if (/already|registered|exists/i.test(error.message)) {
+          authWarning = "Ya existía una cuenta con ese email: se mantuvo su contraseña actual y solo se asignaron los permisos.";
+        } else {
+          return { error: "No se pudo crear la cuenta de acceso: " + error.message };
+        }
+      }
+    } catch (err) {
+      return { error: "No se pudo crear la cuenta de acceso: " + (err?.message || err) };
+    }
+
+    const { error: rowErr } = await window.sb.from("ss_users").upsert({
+      email: mail, nombre: nombre || "", rol: rol || "lectura",
+      permisos: permisos || [], activo: true,
+    });
+    if (rowErr) return { error: "La cuenta se creó, pero no se pudieron guardar los permisos: " + rowErr.message };
+
+    await reloadUsers();
+    return { ok: true, warning: authWarning };
+  }, [reloadUsers]);
+
+  // Cambia rol, permisos, nombre o estado (activo) de un usuario ya existente.
+  const updateUser = useCallback(async (email, fields) => {
+    const mail = (email || "").trim().toLowerCase();
+    const { error } = await window.sb.from("ss_users").update(fields).eq("email", mail);
+    if (error) return { error: "No se pudo guardar: " + error.message };
+    await reloadUsers();
+    // Si me edité a mí mismo, refresco mis propios permisos.
+    if (mail === (userEmail || "").toLowerCase()) await loadMe(mail);
+    return { ok: true };
+  }, [reloadUsers, userEmail, loadMe]);
+
+  // Baja de usuario: borra su fila de permisos, con lo que pierde el acceso al panel.
+  const deleteUser = useCallback(async (email) => {
+    const mail = (email || "").trim().toLowerCase();
+    const { error } = await window.sb.from("ss_users").delete().eq("email", mail);
+    if (error) return { error: "No se pudo eliminar: " + error.message };
+    await reloadUsers();
+    return { ok: true };
+  }, [reloadUsers]);
 
   // Carga inicial de la tienda (catálogo, banners, config, cupones).
   // Es información pública: la lee cualquier visitante.
@@ -305,6 +422,28 @@ function useStore() {
     persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar el remito en el servidor. Revisá tu conexión.") });
   }, []);
 
+  // updateCustomerInfo: los clientes no viven en una tabla propia — se derivan de los
+  // pedidos. Para "editar un cliente" hay que reescribir sus datos en TODOS sus
+  // pedidos; si no, el próximo agrupamiento volvería a mostrar el dato viejo.
+  // fields: { name, dni, email, contact, domicilio, city, postalCode, notasCliente }
+  const updateCustomerInfo = useCallback((orderIds, fields) => {
+    const ids = new Set(orderIds || []);
+    if (!ids.size) return;
+    const touched = [];
+    const next = ordersRef.current.map((o) => {
+      if (!ids.has(o.id)) return o;
+      const updated = { ...o, ...fields };
+      touched.push(updated);
+      return updated;
+    });
+    commitOrders(next);
+    let failed = 0;
+    touched.forEach((o) => persistOrder(o, { onError: () => {
+      failed++;
+      if (failed === 1) alert("⚠️ No se pudieron guardar todos los pedidos del cliente. Revisá tu conexión y reintentá.");
+    } }));
+  }, []);
+
   // updateOrderPayments: guarda los datos de pagos (cuenta corriente) dentro del pedido
   const updateOrderPayments = useCallback((id, paymentData) => {
     // paymentData: { paymentStatus, payments: [{ ts, monto, metodo, notas }], adminNotes }
@@ -376,8 +515,10 @@ function useStore() {
     config, setConfig,
     cart, setCart, addToCart, updateQty, removeItem, clearCart,
     orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes,
+    updateCustomerInfo,
     discountCodes, setDiscountCodes,
     auth, userEmail,
+    me, meLoading, can, users, reloadUsers, createUser, updateUser, deleteUser,
     dbLoading,
   };
 }

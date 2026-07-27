@@ -4,8 +4,8 @@
 
 const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA } = React;
 
-// Email con permiso para ELIMINAR pedidos definitivamente. Los demás solo anulan.
-const OWNER_EMAIL = "fngc279@gmail.com";
+// Quién puede hacer qué ya no se decide por email fijo: sale de la tabla ss_users
+// y del catálogo de permisos de permissions.js (store.can("…")).
 
 // Clasifica el tipo de cliente de un pedido según su subtotal (mismos tramos que la tienda).
 const tipoClienteDe = (o) => {
@@ -148,6 +148,27 @@ function AdminLogin() {
           <button type="submit" className="btn-primary" disabled={loading}>{loading ? "Ingresando…" : "Iniciar sesión"}</button>
           <a href="#" className="back-home">← Volver al sitio</a>
         </form>
+      </div>
+    </div>
+  );
+}
+
+// Sesión válida pero sin permisos cargados en ss_users: la persona se autenticó,
+// pero nadie le dio acceso al panel todavía (o se lo dieron de baja).
+function AdminSinAcceso({ store }) {
+  return (
+    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)", padding: 24 }}>
+      <div className="panel" style={{ maxWidth: 460, textAlign: "center", padding: "48px 36px" }}>
+        <img src="assets/logo-vertical.png" alt="Somos Setas" style={{ height: 70, marginBottom: 20 }}/>
+        <h3 className="display" style={{ fontSize: 26, margin: "0 0 10px" }}>Acceso no habilitado</h3>
+        <p style={{ color: "var(--ink-3)", fontSize: 13, lineHeight: 1.55, margin: "0 0 6px" }}>
+          Iniciaste sesión como <strong>{store.userEmail}</strong>, pero ese usuario todavía no tiene
+          permisos asignados en el panel.
+        </p>
+        <p style={{ color: "var(--ink-3)", fontSize: 13, lineHeight: 1.55, margin: "0 0 22px" }}>
+          Pedile a un administrador que te dé de alta en <strong>Usuarios</strong>.
+        </p>
+        <button className="btn-primary" onClick={() => { window.sb.auth.signOut(); navigate(""); }}>Cerrar sesión</button>
       </div>
     </div>
   );
@@ -341,6 +362,7 @@ function AdminProducts({ store }) {
   const [filter, setFilter] = useStateA("all");
   const [search, setSearch] = useStateA("");
   const [editingId, setEditingId] = useStateA(null);
+  const puedeEditar = store.can("productos.editar"); // sin esto, solo consulta
 
   const filtered = store.products.filter((p) => {
     if (filter !== "all" && p.category !== filter) return false;
@@ -387,7 +409,9 @@ function AdminProducts({ store }) {
           <h1>Productos</h1>
           <div className="sub">{store.products.length} productos en el catálogo.</div>
         </div>
-        <button className="btn-primary" onClick={() => setEditingId("__new")}><Icon.plus width="12" height="12"/> Nuevo producto</button>
+        {puedeEditar && (
+          <button className="btn-primary" onClick={() => setEditingId("__new")}><Icon.plus width="12" height="12"/> Nuevo producto</button>
+        )}
       </div>
 
       <div className="panel">
@@ -440,16 +464,23 @@ function AdminProducts({ store }) {
                   <td><span className="mono" style={{fontSize: 12}}>{p.presentations.length}</span></td>
                   <td className="mono">{fmtPrice(min)}</td>
                   <td>
-                    <div className={"switch" + (p.visible !== false ? " is-on" : "")} onClick={() => handleToggleVisible(p.id)} title={p.visible !== false ? "Visible en tienda" : "Oculto en tienda"}></div>
+                    <div className={"switch" + (p.visible !== false ? " is-on" : "")} onClick={() => puedeEditar && handleToggleVisible(p.id)}
+                      style={puedeEditar ? undefined : { opacity: 0.5, cursor: "not-allowed" }}
+                      title={p.visible !== false ? "Visible en tienda" : "Oculto en tienda"}></div>
                   </td>
                   <td>
-                    <div className={"switch" + (p.featured ? " is-on" : "")} onClick={() => handleToggleFeatured(p.id)}></div>
+                    <div className={"switch" + (p.featured ? " is-on" : "")} onClick={() => puedeEditar && handleToggleFeatured(p.id)}
+                      style={puedeEditar ? undefined : { opacity: 0.5, cursor: "not-allowed" }}></div>
                   </td>
                   <td>
                     <div className="tbl-actions">
-                      <button onClick={() => setEditingId(p.id)}>Editar</button>
-                      <button onClick={() => handleDuplicate(p.id)} title="Duplicar producto">Duplicar</button>
-                      <button className="danger" onClick={() => handleDelete(p.id)}>Eliminar</button>
+                      <button onClick={() => setEditingId(p.id)}>{puedeEditar ? "Editar" : "Ver"}</button>
+                      {puedeEditar && (
+                        <React.Fragment>
+                          <button onClick={() => handleDuplicate(p.id)} title="Duplicar producto">Duplicar</button>
+                          <button className="danger" onClick={() => handleDelete(p.id)}>Eliminar</button>
+                        </React.Fragment>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -674,8 +705,8 @@ function ProductEditor({ store, productId, onClose }) {
           </div>
         </div>
         <div className="modal-foot">
-          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
-          <button className="btn-primary" onClick={save}>Guardar producto</button>
+          <button className="btn-ghost" onClick={onClose}>{store.can("productos.editar") ? "Cancelar" : "Cerrar"}</button>
+          {store.can("productos.editar") && <button className="btn-primary" onClick={save}>Guardar producto</button>}
         </div>
       </div>
     </div>
@@ -687,6 +718,7 @@ function ProductEditor({ store, productId, onClose }) {
 // =====================================================================
 function AdminBanners({ store }) {
   const [editing, setEditing] = useStateA(null);
+  const puedeEditar = store.can("banners.editar"); // sin esto, solo consulta
 
   const toggleBanner = (id) => {
     store.setBanners(store.banners.map((b) => b.id === id ? { ...b, active: !b.active } : b));
@@ -704,7 +736,9 @@ function AdminBanners({ store }) {
           <h1>Banners promocionales</h1>
           <div className="sub">Carrusel principal de la home — {store.banners.filter((b) => b.active).length} activos.</div>
         </div>
-        <button className="btn-primary" onClick={() => setEditing("__new")}><Icon.plus width="12" height="12"/> Nuevo banner</button>
+        {puedeEditar && (
+          <button className="btn-primary" onClick={() => setEditing("__new")}><Icon.plus width="12" height="12"/> Nuevo banner</button>
+        )}
       </div>
 
       <div>
@@ -716,9 +750,10 @@ function AdminBanners({ store }) {
               <p>{b.eyebrow} · CTA: {b.ctaLabel} → {b.ctaHref}</p>
             </div>
             <div style={{display: "flex", gap: 12, alignItems: "center"}}>
-              <div className={"switch" + (b.active ? " is-on" : "")} onClick={() => toggleBanner(b.id)}></div>
-              <button className="btn-ghost" onClick={() => setEditing(b.id)}>Editar</button>
-              <button className="btn-ghost btn-danger" onClick={() => removeBanner(b.id)}>Eliminar</button>
+              <div className={"switch" + (b.active ? " is-on" : "")} onClick={() => puedeEditar && toggleBanner(b.id)}
+                style={puedeEditar ? undefined : { opacity: 0.5, cursor: "not-allowed" }}></div>
+              <button className="btn-ghost" onClick={() => setEditing(b.id)}>{puedeEditar ? "Editar" : "Ver"}</button>
+              {puedeEditar && <button className="btn-ghost btn-danger" onClick={() => removeBanner(b.id)}>Eliminar</button>}
             </div>
           </div>
         ))}
@@ -898,8 +933,8 @@ function BannerEditor({ store, bannerId, onClose }) {
           </div>
         </div>
         <div className="modal-foot">
-          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
-          <button className="btn-primary" onClick={save}>Guardar banner</button>
+          <button className="btn-ghost" onClick={onClose}>{store.can("banners.editar") ? "Cancelar" : "Cerrar"}</button>
+          {store.can("banners.editar") && <button className="btn-primary" onClick={save}>Guardar banner</button>}
         </div>
       </div>
     </div>
@@ -1338,6 +1373,112 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect }) {
   );
 }
 
+// Buscador de CLIENTES para el remito. Igual que el de productos: se puede escribir
+// un cliente nuevo a mano, y el dropdown lista los que ya compraron (derivados de
+// los pedidos con groupCustomersFromOrders). Elegir uno completa todos sus datos.
+function ClienteSearchSelect({ customers, value, onChangeText, onSelect }) {
+  const [open, setOpen] = useStateA(false);
+  const [highlight, setHighlight] = useStateA(0);
+  const [rect, setRect] = useStateA(null);
+  const inputRef = React.useRef(null);
+  const query = value || "";
+
+  const options = useMemoA(() => {
+    const q = searchNormalize(query.trim()); // ignora tildes
+    const all = customers || [];
+    // Sin texto: mostramos los últimos clientes, así se puede elegir sin escribir.
+    if (!q) return all.slice(0, 30);
+    return all
+      .filter((c) => searchNormalize([c.name, c.dni, c.email, c.contact, c.city].filter(Boolean).join(" ")).includes(q))
+      .slice(0, 30);
+  }, [customers, query]);
+
+  useEffectA(() => { setHighlight(0); }, [query]);
+
+  useEffectA(() => {
+    if (!open) return;
+    const measure = () => { if (inputRef.current) setRect(inputRef.current.getBoundingClientRect()); };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [open, query]);
+
+  const choose = (c) => { onSelect(c); setOpen(false); };
+
+  const onKey = (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setHighlight((h) => Math.min(h + 1, options.length - 1)); }
+    else if (e.key === "ArrowUp")  { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
+    else if (e.key === "Enter")    { if (open && options[highlight]) { e.preventDefault(); choose(options[highlight]); } }
+    else if (e.key === "Escape")   { setOpen(false); }
+  };
+
+  const dropdownWidth = rect ? Math.max(rect.width, 420) : 420;
+  const dropdownStyle = rect ? {
+    position: "fixed",
+    top: rect.bottom + 2,
+    left: Math.min(rect.left, window.innerWidth - dropdownWidth - 12),
+    width: dropdownWidth,
+    zIndex: 9999,
+    background: "white",
+    border: "1px solid var(--line-2)",
+    borderRadius: 6,
+    boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
+  } : { display: "none" };
+
+  return (
+    <div style={{ position: "relative" }}>
+      <input
+        ref={inputRef}
+        type="text"
+        value={query}
+        onChange={(e) => { onChangeText(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={onKey}
+        placeholder="Buscar un cliente habitual o escribir uno nuevo…"
+        style={{ fontSize: 13, color: "var(--ink-1)", width: "100%" }}
+      />
+      {open && options.length > 0 && (
+        <div style={{ ...dropdownStyle, maxHeight: 400, overflowY: "auto" }}>
+          <div style={{ padding: "7px 14px", fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--ink-3)", background: "var(--bg-2)", borderBottom: "1px solid #f0f0f0" }}>
+            Clientes que ya compraron
+          </div>
+          {options.map((c, i) => (
+            <div
+              key={c.key}
+              onMouseDown={(e) => { e.preventDefault(); choose(c); }}
+              onMouseEnter={() => setHighlight(i)}
+              style={{
+                padding: "9px 14px", cursor: "pointer", fontSize: 13,
+                background: i === highlight ? "var(--primary-soft)" : "white",
+                borderBottom: "1px solid #f0f0f0",
+                display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12,
+              }}
+            >
+              <span style={{ overflow: "hidden" }}>
+                <span style={{ fontWeight: 600, color: i === highlight ? "var(--primary)" : "var(--ink-1)" }}>{c.name || "—"}</span>
+                <span style={{ display: "block", fontSize: 11, color: "var(--ink-3)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {[c.dni && `DNI ${c.dni}`, c.city, c.contact].filter(Boolean).join(" · ") || c.email}
+                </span>
+              </span>
+              <span style={{ flexShrink: 0, textAlign: "right" }}>
+                <span style={{ display: "block", fontSize: 11, color: "var(--ink-3)" }}>{c.orderCount} pedido{c.orderCount !== 1 ? "s" : ""}</span>
+                {c.totalPending > 0 && (
+                  <span className="mono" style={{ fontSize: 11, fontWeight: 700, color: "#c0392b" }}>Debe {fmtPrice(c.totalPending)}</span>
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // =====================================================================
 // REMITO MODAL
 // =====================================================================
@@ -1368,6 +1509,14 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
 
   const [cliente, setCliente] = useStateA(order?.remito?.cliente || order?.name || "");
   const [dni, setDni]         = useStateA(order?.remito?.dni || order?.dni || "");
+  // Resto de la ficha del cliente. Se guardan en el remito Y en el pedido, así
+  // el cliente queda completo en el listado de Clientes y en el control de pagos.
+  const [email, setEmail]         = useStateA(order?.remito?.email || order?.email || "");
+  const [contacto, setContacto]   = useStateA(order?.remito?.contacto || order?.contact || "");
+  const [ciudad, setCiudad]       = useStateA(order?.remito?.ciudad || order?.city || "");
+  const [cp, setCp]               = useStateA(order?.remito?.cp || order?.postalCode || "");
+  // Clave del cliente habitual elegido (null = cliente nuevo escrito a mano).
+  const [clienteKey, setClienteKey] = useStateA(null);
   // Siempre con el formato NN-DDMMYY (corrige también remitos guardados con formato viejo)
   const [numero, setNumero] = useStateA(genNumero());
   const [fecha, setFecha] = useStateA(order?.remito?.fecha || dateStr);
@@ -1422,14 +1571,35 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   // Crédito a favor del cliente (notas de crédito emitidas − ya gastado). Se descuenta
   // del total del remito. Al reabrir un remito guardado se respeta el valor ya aplicado;
   // en un remito nuevo se propone usar todo el crédito disponible.
+  // Clientes ya existentes (derivados de los pedidos) para el buscador y el crédito.
+  const customers = useMemoA(() => groupCustomersFromOrders(store.orders), [store.orders]);
+
+  // Al elegir un cliente habitual del buscador se completa toda su ficha.
+  const pickCliente = (c) => {
+    setClienteKey(c.key);
+    setCliente(c.name || "");
+    setDni(c.dni || "");
+    setEmail(c.email || "");
+    setContacto(c.contact || "");
+    setCiudad(c.city || "");
+    setCp(c.postalCode || "");
+    // El domicilio de entrega solo se pisa si el cliente tiene uno cargado.
+    const dom = [c.domicilio, c.city, c.postalCode].filter(Boolean).join(", ");
+    if (dom) setDomicilioEntrega(dom);
+  };
+
   const creditPool = useMemoA(() => {
-    if (!order) return 0;
     // Crédito del cliente (agrupado por datos repetidos) + lo que este remito ya
     // tenía aplicado, para poder re-decidir cuánto usar sin perder el disponible.
-    const cust = groupCustomersFromOrders(store.orders).find((c) => (c.orders || []).some((oo) => oo.id === order.id));
-    if (!cust) return 0;
-    return (cust.creditAvailable || 0) + (Number(order.creditApplied) || 0);
-  }, [order, store.orders]);
+    if (order) {
+      const cust = customers.find((c) => (c.orders || []).some((oo) => oo.id === order.id));
+      if (!cust) return 0;
+      return (cust.creditAvailable || 0) + (Number(order.creditApplied) || 0);
+    }
+    // Remito manual con un cliente habitual elegido: su crédito también se puede usar.
+    if (clienteKey) return customers.find((c) => c.key === clienteKey)?.creditAvailable || 0;
+    return 0;
+  }, [order, customers, clienteKey]);
   const [creditAplicado, setCreditAplicado] = useStateA(() =>
     order?.remito ? (Number(order.remito.creditAplicado) || 0) : creditPool
   );
@@ -1481,7 +1651,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const cleanSubtotal = () => cleanItems().reduce((s, i) => s + (Number(i.cant) || 0) * (Number(i.unitario) || 0), 0);
 
   const remitoData = () => ({
-    numero, fecha, cliente, dni, items: cleanItems(),
+    numero, fecha, cliente, dni, email, contacto, ciudad, cp, items: cleanItems(),
     // Persistimos los valores APLICADOS (lo que afecta al total impreso),
     // no los que están pendientes en el input.
     descuentoMode: appliedMode,
@@ -1506,6 +1676,9 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     const rd = remitoData();
     const overrides = {
       name: cliente, dni, total,
+      // Ficha del cliente: se sincroniza con el pedido para que el listado de
+      // Clientes y el control de pagos muestren los datos completos.
+      email, contact: contacto, city: ciudad, postalCode: cp,
       creditApplied: creditUsed, // crédito a favor descontado en este remito
       entregaTipo, shippingCost: Number(shippingCost) || 0,
       // Sincronizamos SIEMPRE los ítems y el subtotal del pedido con lo que
@@ -1529,8 +1702,12 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
       manualOrderIdRef.current = newId;
       store.addOrder({
         id: newId, ts: Date.now(),
-        name: cliente, dni, email: "", domicilio: domicilioEntrega, city: "", postalCode: "",
-        entregaTipo, contact: "", notes: "",
+        name: cliente, dni, email,
+        // Con retiro en local el campo lleva el texto del punto de retiro, que no
+        // es el domicilio del cliente: en ese caso no lo guardamos como tal.
+        domicilio: entregaTipo === "local" ? "" : domicilioEntrega,
+        city: ciudad, postalCode: cp,
+        entregaTipo, contact: contacto, notes: "",
         items: orderItemsFromRemito(),
         subtotal: cleanSubtotal(),
         tierDiscAmt: Number(tierDiscAmt) || 0, tierName,
@@ -1547,13 +1724,15 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     setTimeout(() => setSaved(false), 2000);
   };
 
+  // En solo lectura no se guarda nada: imprimir o descargar no debe reescribir
+  // el pedido (un remito entregado o anulado queda tal cual está).
   const handlePrint = () => {
-    handleSave();
+    if (!readOnly) handleSave();
     printRemitos([remitoData()]);
   };
 
   const handleExcel = () => {
-    handleSave();
+    if (!readOnly) handleSave();
     const safeName = (cliente || "remito").replace(/[^a-z0-9]/gi, "_").toLowerCase();
     downloadRemitosAsExcel([remitoData()], `remito_${safeName}_${numero}.xls`);
   };
@@ -1568,7 +1747,11 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
 
         {readOnly && (
           <div style={{ padding: "10px 24px", background: "#fff4e6", borderBottom: "1px solid #f2d0a8", color: "#8a5a2b", fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
-            🔒 Este pedido está {order?.status === "anulado" ? "anulado" : "entregado"}: el remito no se puede modificar. Podés verlo, imprimirlo o descargarlo.
+            {order?.status === "entregado"
+              ? "🔒 Este pedido ya fue entregado: el remito no se puede modificar. Podés verlo completo, imprimirlo o descargarlo."
+              : order?.status === "anulado"
+                ? "🔒 Este pedido está anulado: el remito no se puede modificar. Para volver a editarlo hay que quitarle la anulación desde la lista de pedidos."
+                : "🔒 Tu usuario no tiene permiso para editar remitos. Podés verlo completo, imprimirlo o descargarlo."}
           </div>
         )}
 
@@ -1579,8 +1762,22 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
           {/* Encabezado del remito */}
           <div className="field-row" style={{ gap: 10, marginBottom: 12 }}>
             <div className="field" style={{ flex: 2 }}>
-              <label>Cliente</label>
-              <input type="text" value={cliente} onChange={(e) => setCliente(e.target.value)} placeholder="Nombre del cliente"/>
+              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Cliente</span>
+                {clienteKey && (
+                  <span style={{ padding: "1px 6px", borderRadius: 4, background: "var(--primary-soft)", color: "var(--primary)", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em" }}>
+                    HABITUAL
+                  </span>
+                )}
+              </label>
+              {/* Se puede elegir un cliente que ya compró (completa toda su ficha)
+                  o escribir uno nuevo directamente. */}
+              <ClienteSearchSelect
+                customers={customers}
+                value={cliente}
+                onChangeText={(text) => { setCliente(text); setClienteKey(null); }}
+                onSelect={pickCliente}
+              />
             </div>
             <div className="field">
               <label>DNI</label>
@@ -1593,6 +1790,26 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
             <div className="field">
               <label>Fecha</label>
               <input type="text" value={fecha} onChange={(e) => setFecha(e.target.value)}/>
+            </div>
+          </div>
+
+          {/* Resto de la ficha del cliente */}
+          <div className="field-row" style={{ gap: 10, marginBottom: 16 }}>
+            <div className="field">
+              <label>Email</label>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="cliente@email.com"/>
+            </div>
+            <div className="field">
+              <label>Teléfono / contacto</label>
+              <input type="text" value={contacto} onChange={(e) => setContacto(e.target.value)} placeholder="Ej. 261 555-1234"/>
+            </div>
+            <div className="field">
+              <label>Localidad</label>
+              <input type="text" value={ciudad} onChange={(e) => setCiudad(e.target.value)} placeholder="Ej. Godoy Cruz"/>
+            </div>
+            <div className="field" style={{ maxWidth: 120 }}>
+              <label>CP</label>
+              <input type="text" value={cp} onChange={(e) => setCp(e.target.value)} placeholder="5501"/>
             </div>
           </div>
           <div className="field-row" style={{ gap: 10, marginBottom: 16, alignItems: "flex-end" }}>
@@ -1840,7 +2057,13 @@ function AdminOrders({ store }) {
   const [remitoManual, setRemitoManual] = useStateA(false);  // remito manual sin pedido
   const [selectedIds, setSelectedIds] = useStateA(() => new Set()); // ids de pedidos seleccionados
 
-  const canDelete = store.userEmail === OWNER_EMAIL;
+  // Qué puede hacer este usuario con los pedidos (ver permissions.js).
+  const canEstado    = store.can("pedidos.estado");
+  const canEditar    = store.can("pedidos.editar");
+  const canAnular    = store.can("pedidos.anular");
+  const canDesanular = store.can("pedidos.desanular"); // quitar el "anulado": solo acceso total
+  const canDelete    = store.can("pedidos.eliminar");
+  const canManual    = store.can("remitos.crear");
 
   // Lista de meses únicos en los pedidos (ordenados de más reciente a más antiguo)
   const availableMonths = useMemoA(() => {
@@ -1891,8 +2114,13 @@ function AdminOrders({ store }) {
   const updateStatus = (id, status) => store.updateOrderStatus(id, status);
   // Anular = marcar el pedido como anulado (soft): no se borra, no cuenta en facturación.
   const anularOrder = (id) => { if (confirm("¿Anular este pedido? No se eliminará, pero dejará de contar en la facturación.")) store.updateOrderStatus(id, "anulado"); };
-  const reactivarOrder = (id) => store.updateOrderStatus(id, "nuevo");
-  // Eliminar definitivamente (solo el perfil dueño).
+  // Quitar la anulación: vuelve a "confirmado" para que el remito se pueda editar
+  // de nuevo. Reservado a los usuarios con permiso de desanular.
+  const reactivarOrder = (id) => {
+    if (!confirm("¿Quitar la anulación de este pedido? Volverá a contar en la facturación y su remito se podrá editar.")) return;
+    store.updateOrderStatus(id, "confirmado");
+  };
+  // Eliminar definitivamente (solo con permiso explícito).
   const removeOrder = (id) => { if (confirm("¿ELIMINAR este pedido de forma definitiva? Esta acción no se puede deshacer.")) store.deleteOrder(id); };
 
   const remitoOrder = remitoOrderId ? store.orders.find((o) => o.id === remitoOrderId) : null;
@@ -1951,9 +2179,11 @@ function AdminOrders({ store }) {
               </button>
             </React.Fragment>
           )}
-          <button className="btn-ghost" onClick={() => setRemitoManual(true)} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            Remito manual
-          </button>
+          {canManual && (
+            <button className="btn-ghost" onClick={() => setRemitoManual(true)} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              Remito manual
+            </button>
+          )}
         </div>
       </div>
 
@@ -2062,7 +2292,11 @@ function AdminOrders({ store }) {
                 const esAnulado = o.status === "anulado";
                 const esConfirmado = o.status === "confirmado";
                 const esEntregado = o.status === "entregado";
-                const remitoBloqueado = esEntregado || esAnulado; // no editable (sí se puede ver/imprimir)
+                // Regla de edición del remito:
+                //   entregado → nunca editable (se ve completo, se imprime y se descarga)
+                //   anulado   → tampoco; primero hay que quitarle la anulación
+                //   el resto  → editable si el usuario tiene el permiso
+                const remitoBloqueado = esEntregado || esAnulado || !canEditar;
                 const rowStyle = selectedIds.has(o.id)
                   ? { background: "var(--primary-soft)" }
                   : esAnulado
@@ -2096,6 +2330,8 @@ function AdminOrders({ store }) {
                   <td>
                     {esAnulado ? (
                       <span style={{ fontSize: 11, fontWeight: 700, color: "#c0392b", textTransform: "uppercase" }}>anulado</span>
+                    ) : !canEstado ? (
+                      <span style={{ fontSize: 11, fontWeight: 700, color: esConfirmado ? "#2a7a47" : "var(--ink-2)", textTransform: "uppercase" }}>{o.status}</span>
                     ) : (
                       <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{
                         padding: "4px 8px", fontSize: 11, borderRadius: 4, fontWeight: esConfirmado ? 700 : 400,
@@ -2117,12 +2353,18 @@ function AdminOrders({ store }) {
                         style={{ background: o.remito ? "var(--primary-soft)" : undefined, color: o.remito ? "var(--primary)" : undefined }}
                         title={remitoBloqueado ? "Ver / imprimir remito (no editable)" : (o.remito ? "Ver / editar remito" : "Generar remito")}
                       >
-                        Remito
+                        {remitoBloqueado ? "Ver remito" : "Remito"}
                       </button>
                       {esAnulado ? (
-                        <button onClick={() => reactivarOrder(o.id)} title="Reactivar pedido">Reactivar</button>
+                        canDesanular && (
+                          <button onClick={() => reactivarOrder(o.id)} title="Quitar la anulación y volver a habilitar la edición del remito">
+                            Quitar anulado
+                          </button>
+                        )
                       ) : (
-                        <button className="danger" onClick={() => anularOrder(o.id)} title="Anular pedido (no se borra)">Anular</button>
+                        canAnular && (
+                          <button className="danger" onClick={() => anularOrder(o.id)} title="Anular pedido (no se borra)">Anular</button>
+                        )
                       )}
                       {canDelete && (
                         <button className="danger" onClick={() => removeOrder(o.id)} title="Eliminar definitivamente" style={{ opacity: 0.75 }}>Eliminar</button>
@@ -2138,12 +2380,13 @@ function AdminOrders({ store }) {
         )}
       </div>
 
-      {/* Remito desde pedido. Confirmado o anulado → solo lectura (se puede ver/imprimir, no editar). */}
+      {/* Remito desde pedido. Entregado o anulado → solo lectura: se ve completo,
+          se imprime y se descarga, pero no se modifica. */}
       {remitoOrderId && (
         <RemitoModal
           store={store}
           order={remitoOrder}
-          readOnly={remitoOrder && (remitoOrder.status === "entregado" || remitoOrder.status === "anulado")}
+          readOnly={!!remitoOrder && (remitoOrder.status === "entregado" || remitoOrder.status === "anulado" || !canEditar)}
           onClose={() => setRemitoOrderId(null)}
         />
       )}
@@ -2228,6 +2471,7 @@ function AdminConfig({ store }) {
 // =====================================================================
 function AdminDiscountCodes({ store }) {
   const [editing, setEditing] = useStateA(null);
+  const puedeEditar = store.can("descuentos.editar"); // sin esto, solo consulta
 
   const toggleActive = (id) => {
     store.setDiscountCodes(store.discountCodes.map((c) => c.id === id ? { ...c, active: !c.active } : c));
@@ -2245,7 +2489,9 @@ function AdminDiscountCodes({ store }) {
           <h1>Códigos de descuento</h1>
           <div className="sub">{store.discountCodes.length} código{store.discountCodes.length !== 1 ? "s" : ""} creado{store.discountCodes.length !== 1 ? "s" : ""}.</div>
         </div>
-        <button className="btn-primary" onClick={() => setEditing("__new")}><Icon.plus width="12" height="12"/> Nuevo código</button>
+        {puedeEditar && (
+          <button className="btn-primary" onClick={() => setEditing("__new")}><Icon.plus width="12" height="12"/> Nuevo código</button>
+        )}
       </div>
 
       {store.discountCodes.length === 0 ? (
@@ -2291,12 +2537,13 @@ function AdminDiscountCodes({ store }) {
                       {expired && <div style={{color:"#c0392b", fontSize:10, fontWeight:700}}>VENCIDO</div>}
                     </td>
                     <td>
-                      <div className={"switch" + (c.active ? " is-on" : "")} onClick={() => toggleActive(c.id)}></div>
+                      <div className={"switch" + (c.active ? " is-on" : "")} onClick={() => puedeEditar && toggleActive(c.id)}
+                        style={puedeEditar ? undefined : { opacity: 0.5, cursor: "not-allowed" }}></div>
                     </td>
                     <td>
                       <div className="tbl-actions">
-                        <button onClick={() => setEditing(c.id)}>Editar</button>
-                        <button className="danger" onClick={() => remove(c.id)}>Eliminar</button>
+                        <button onClick={() => setEditing(c.id)}>{puedeEditar ? "Editar" : "Ver"}</button>
+                        {puedeEditar && <button className="danger" onClick={() => remove(c.id)}>Eliminar</button>}
                       </div>
                     </td>
                   </tr>
@@ -2437,8 +2684,8 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
           )}
         </div>
         <div className="modal-foot">
-          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
-          <button className="btn-primary" onClick={save}>Guardar código</button>
+          <button className="btn-ghost" onClick={onClose}>{store.can("descuentos.editar") ? "Cancelar" : "Cerrar"}</button>
+          {store.can("descuentos.editar") && <button className="btn-primary" onClick={save}>Guardar código</button>}
         </div>
       </div>
     </div>
@@ -2457,6 +2704,12 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
 function normDni(s)   { return String(s == null ? "" : s).replace(/\D/g, ""); }
 function normEmail(s) { return String(s == null ? "" : s).trim().toLowerCase(); }
 function normName(s)  { return searchNormalize(String(s == null ? "" : s).trim().replace(/\s+/g, " ")); }
+
+// Clave estable de un cliente: DNI si lo tiene, si no email, si no el nombre.
+function customerKeyOf({ dni, email, name }) {
+  const dniN = normDni(dni), emailN = normEmail(email);
+  return dniN ? ("d:" + dniN) : emailN ? ("e:" + emailN) : ("n:" + normName(name));
+}
 
 // Agrupa los pedidos por CLIENTE real con union-find: dos pedidos son del mismo cliente
 // si comparten DNI, email o nombre (normalizados). El DNI une siempre; el email y el
@@ -2526,11 +2779,11 @@ function groupCustomersFromOrders(orders) {
       if (o.ts > lastOrder)  lastOrder = o.ts;
     }
     const dni = pick("dni"), email = pick("email"), name = pick("name");
-    const dniN = normDni(dni), emailN = normEmail(email);
-    const key = dniN ? ("d:" + dniN) : emailN ? ("e:" + emailN) : ("n:" + normName(name));
+    const key = customerKeyOf({ dni, email, name });
     customers.push({
       key, name, dni, email,
       contact: pick("contact"), domicilio: pick("domicilio"), city: pick("city"), postalCode: pick("postalCode"),
+      notasCliente: pick("notasCliente"),
       orderCount: groupOrders.length, totalSpent, totalPaid, totalPending,
       creditEarned, creditSpent, creditAvailable: Math.max(creditEarned - creditSpent, 0),
       firstOrder, lastOrder, orders: groupOrders,
@@ -2588,9 +2841,250 @@ ${headers}${rows}</table></body></html>`;
 // =====================================================================
 // CLIENTES
 // =====================================================================
+
+// Editor de la ficha de un cliente.
+// Los clientes no son una tabla: se derivan de los pedidos. Por eso guardar acá
+// reescribe los datos en TODOS los pedidos del cliente (ver store.updateCustomerInfo).
+function ClienteEditor({ customer, store, onClose, onSaved }) {
+  const [form, setForm] = useStateA({
+    name: customer.name || "",
+    dni: customer.dni || "",
+    email: customer.email || "",
+    contact: customer.contact || "",
+    domicilio: customer.domicilio || "",
+    city: customer.city || "",
+    postalCode: customer.postalCode || "",
+    notasCliente: customer.notasCliente || "",
+  });
+  const [saving, setSaving] = useStateA(false);
+  const upd = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  useEffectA(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, []);
+
+  const cantidad = (customer.orders || []).length;
+
+  const guardar = () => {
+    if (!form.name.trim()) { alert("El nombre del cliente no puede quedar vacío."); return; }
+    setSaving(true);
+    const datos = {
+      name: form.name.trim(),
+      dni: form.dni.trim(),
+      email: form.email.trim(),
+      contact: form.contact.trim(),
+      domicilio: form.domicilio.trim(),
+      city: form.city.trim(),
+      postalCode: form.postalCode.trim(),
+      notasCliente: form.notasCliente.trim(),
+    };
+    store.updateCustomerInfo((customer.orders || []).map((o) => o.id), datos);
+    setSaving(false);
+    // Cambiar el DNI o el email cambia la clave con la que se agrupa al cliente:
+    // avisamos hacia arriba para que la ficha abierta siga siendo la misma.
+    onSaved && onSaved(customerKeyOf(datos));
+    onClose();
+  };
+
+  return (
+    <div className="modal-overlay">
+      <div className="modal">
+        <div className="modal-head">
+          <h3>Editar cliente — {customer.name || "sin nombre"}</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <div style={{ marginBottom: 14, padding: "10px 12px", background: "var(--bg-2)", border: "1px solid var(--line-2)", borderRadius: 6, fontSize: 12, color: "var(--ink-3)", lineHeight: 1.5 }}>
+            Los datos del cliente se guardan en sus pedidos. Al confirmar, se actualizan
+            en <strong>{cantidad} pedido{cantidad !== 1 ? "s" : ""}</strong> y en sus remitos futuros.
+          </div>
+
+          <div className="field-row" style={{ gap: 10 }}>
+            <div className="field" style={{ flex: 2 }}>
+              <label>Nombre y apellido</label>
+              <input type="text" value={form.name} onChange={(e) => upd("name", e.target.value)} placeholder="Nombre del cliente"/>
+            </div>
+            <div className="field">
+              <label>DNI / CUIT</label>
+              <input type="text" value={form.dni} onChange={(e) => upd("dni", e.target.value)} placeholder="Ej. 30.123.456"/>
+            </div>
+          </div>
+
+          <div className="field-row" style={{ gap: 10 }}>
+            <div className="field">
+              <label>Email</label>
+              <input type="email" value={form.email} onChange={(e) => upd("email", e.target.value)} placeholder="cliente@email.com"/>
+            </div>
+            <div className="field">
+              <label>Teléfono / contacto</label>
+              <input type="text" value={form.contact} onChange={(e) => upd("contact", e.target.value)} placeholder="Ej. 261 555-1234"/>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Domicilio</label>
+            <input type="text" value={form.domicilio} onChange={(e) => upd("domicilio", e.target.value)} placeholder="Calle, número, piso, depto"/>
+          </div>
+
+          <div className="field-row" style={{ gap: 10 }}>
+            <div className="field">
+              <label>Localidad</label>
+              <input type="text" value={form.city} onChange={(e) => upd("city", e.target.value)} placeholder="Ej. Godoy Cruz"/>
+            </div>
+            <div className="field" style={{ maxWidth: 140 }}>
+              <label>Código postal</label>
+              <input type="text" value={form.postalCode} onChange={(e) => upd("postalCode", e.target.value)} placeholder="5501"/>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Notas del cliente</label>
+            <textarea rows="3" value={form.notasCliente} onChange={(e) => upd("notasCliente", e.target.value)}
+              placeholder="Preferencias, condiciones de pago acordadas, cómo llegar, lo que necesites recordar…"
+              style={{ resize: "vertical" }}/>
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn-primary" onClick={guardar} disabled={saving}>{saving ? "Guardando…" : "Guardar cambios"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Ficha completa de un cliente: datos, resumen de su estado de cuenta e historial
+// de pedidos con el detalle de cada remito.
+function ClienteDetail({ customer, store, onClose, onKeyChange }) {
+  const [editing, setEditing] = useStateA(false);
+  const [remitoOrderId, setRemitoOrderId] = useStateA(null);
+
+  const puedeEditar   = store.can("clientes.editar");
+  const puedeVerRemito = store.can("pedidos.ver");
+  const puedeEditarRemito = store.can("pedidos.editar");
+
+  const orders = useMemoA(() => [...(customer.orders || [])].sort((a, b) => b.ts - a.ts), [customer.orders]);
+  const remitoOrder = remitoOrderId ? store.orders.find((o) => o.id === remitoOrderId) : null;
+
+  const statusColorMap = { pagado: "#2a9d5c", parcial: "#e8a317", pendiente: "#c0392b", "cuenta-corriente": "#1c6cae", anulado: "var(--ink-3)" };
+  const fechaCorta = (ts) => new Date(ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" });
+
+  return (
+    <div className="panel" style={{ marginTop: 16 }}>
+      <div style={{ padding: 24 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, marginBottom: 18 }}>
+          <div>
+            <h3 style={{ fontFamily: "var(--display)", fontSize: 24, fontWeight: 500, margin: 0 }}>{customer.name || "Sin nombre"}</h3>
+            <div style={{ fontSize: 12, color: "var(--ink-3)", marginTop: 5, lineHeight: 1.6 }}>
+              {customer.dni && <span>DNI {customer.dni} · </span>}
+              {customer.email && <span>{customer.email} · </span>}
+              {customer.contact && <span>{customer.contact}</span>}
+              {(customer.domicilio || customer.city) && (
+                <div>📍 {[customer.domicilio, customer.city, customer.postalCode].filter(Boolean).join(", ")}</div>
+              )}
+              <div>
+                Cliente desde {fechaCorta(customer.firstOrder)} · última compra {fechaCorta(customer.lastOrder)}
+              </div>
+            </div>
+            {customer.notasCliente && (
+              <div style={{ marginTop: 10, padding: "8px 12px", background: "var(--bg-2)", borderLeft: "3px solid var(--primary)", borderRadius: 4, fontSize: 12, color: "var(--ink-2)", maxWidth: 560, whiteSpace: "pre-wrap" }}>
+                {customer.notasCliente}
+              </div>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
+            {puedeEditar && (
+              <button className="btn-primary" style={{ fontSize: 12, padding: "8px 14px" }} onClick={() => setEditing(true)}>
+                Editar datos
+              </button>
+            )}
+            <button className="icon-btn" onClick={onClose} title="Cerrar ficha"><Icon.close width="16" height="16"/></button>
+          </div>
+        </div>
+
+        {/* Resumen del estado de cuenta */}
+        <div style={{
+          display: "grid", gridTemplateColumns: `repeat(${customer.creditAvailable > 0 ? 5 : 4}, 1fr)`,
+          gap: 12, padding: "14px 16px", background: "var(--bg-2)", borderRadius: 8, marginBottom: 18,
+        }}>
+          <CCStat label="Pedidos" value={String(customer.orderCount)}/>
+          <CCStat label="Total comprado" value={fmtPrice(customer.totalSpent)}/>
+          <CCStat label="Total pagado" value={fmtPrice(customer.totalPaid)} color="#2a9d5c"/>
+          <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
+          {customer.creditAvailable > 0 && <CCStat label="Crédito a favor" value={fmtPrice(customer.creditAvailable)} color="#1c6cae"/>}
+        </div>
+
+        {/* Historial de pedidos */}
+        <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginBottom: 8 }}>
+          Historial de compras
+        </div>
+        {orders.length === 0 ? (
+          <div style={{ padding: 30, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Este cliente no tiene pedidos.</div>
+        ) : (
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Fecha</th><th>Remito</th><th>Items</th>
+                  <th style={{ textAlign: "right" }}>Total</th>
+                  <th style={{ textAlign: "right" }}>Pagado</th>
+                  <th style={{ textAlign: "right" }}>Saldo</th>
+                  <th>Pedido</th><th>Pago</th><th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {orders.map((o) => {
+                  const total = Number(o.total) || 0;
+                  const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+                  const saldo = total - paid;
+                  const pago = o.paymentStatus || (saldo <= 0 ? "pagado" : paid > 0 ? "parcial" : "pendiente");
+                  return (
+                    <tr key={o.id}>
+                      <td style={{ fontSize: 12 }}>{fechaCorta(o.ts)}</td>
+                      <td className="mono" style={{ fontSize: 11 }}>{o.remito?.numero || o.id}</td>
+                      <td style={{ fontSize: 12 }}>
+                        {(o.items || []).length} línea{(o.items || []).length !== 1 ? "s" : ""} / {(o.items || []).reduce((s, i) => s + (Number(i.qty) || 0), 0)} u.
+                      </td>
+                      <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(total)}</td>
+                      <td className="mono" style={{ textAlign: "right", color: "#2a9d5c" }}>{fmtPrice(paid)}</td>
+                      <td className="mono" style={{ textAlign: "right", fontWeight: saldo > 0 ? 700 : 400, color: saldo > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(saldo)}</td>
+                      <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: o.status === "anulado" ? "#c0392b" : o.status === "entregado" ? "#2a7a47" : "var(--ink-2)" }}>{o.status || "nuevo"}</span></td>
+                      <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: statusColorMap[pago] || "var(--ink-3)" }}>{pago === "cuenta-corriente" ? "cta. corriente" : pago}</span></td>
+                      <td>
+                        {puedeVerRemito && (
+                          <div className="tbl-actions">
+                            <button onClick={() => setRemitoOrderId(o.id)}>Ver remito</button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {editing && <ClienteEditor customer={customer} store={store} onSaved={onKeyChange} onClose={() => setEditing(false)}/>}
+      {remitoOrder && (
+        <RemitoModal
+          store={store}
+          order={remitoOrder}
+          readOnly={remitoOrder.status === "entregado" || remitoOrder.status === "anulado" || !puedeEditarRemito}
+          onClose={() => setRemitoOrderId(null)}
+        />
+      )}
+    </div>
+  );
+}
+
 function AdminClientes({ store }) {
   const [search, setSearch] = useStateA("");
   const [selectedKeys, setSelectedKeys] = useStateA(() => new Set());
+  const [detailKey, setDetailKey] = useStateA(null); // cliente con la ficha abierta
 
   const customers = useMemoA(() => groupCustomersFromOrders(store.orders), [store.orders]);
   const filtered = useMemoA(() => {
@@ -2604,6 +3098,10 @@ function AdminClientes({ store }) {
       (c.city || "").toLowerCase().includes(q)
     );
   }, [customers, search]);
+
+  // Cliente cuya ficha está abierta. Se relee de `customers` en cada render para
+  // que la ficha se actualice sola al editar los datos o registrar un pago.
+  const detalle = detailKey ? customers.find(c => c.key === detailKey) : null;
 
   const toggle = (key) => setSelectedKeys(prev => {
     const next = new Set(prev);
@@ -2680,8 +3178,20 @@ function AdminClientes({ store }) {
               </thead>
               <tbody>
                 {filtered.map(c => (
-                  <tr key={c.key} style={selectedKeys.has(c.key) ? { background: "var(--primary-soft)" } : undefined}>
-                    <td>
+                  <tr
+                    key={c.key}
+                    onClick={() => setDetailKey(detailKey === c.key ? null : c.key)}
+                    title="Ver ficha, historial y estado de cuenta"
+                    style={{
+                      cursor: "pointer",
+                      background: detailKey === c.key
+                        ? "var(--primary-soft)"
+                        : selectedKeys.has(c.key) ? "var(--primary-soft)" : undefined,
+                      boxShadow: detailKey === c.key ? "inset 3px 0 0 var(--primary)" : undefined,
+                    }}
+                  >
+                    {/* El check de exportación no debe abrir la ficha */}
+                    <td onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" checked={selectedKeys.has(c.key)} onChange={() => toggle(c.key)} style={{ cursor: "pointer" }}/>
                     </td>
                     <td>
@@ -2705,6 +3215,16 @@ function AdminClientes({ store }) {
           </div>
         )}
       </div>
+
+      {/* Ficha del cliente seleccionado: datos, estado de cuenta e historial */}
+      {detalle && (
+        <ClienteDetail
+          customer={detalle}
+          store={store}
+          onKeyChange={setDetailKey}
+          onClose={() => setDetailKey(null)}
+        />
+      )}
     </div>
   );
 }
@@ -2914,6 +3434,10 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   const [creditNoteOrderId, setCreditNoteOrderId] = useStateA(null);
   const [generalOpen, setGeneralOpen] = useStateA(false);
 
+  // Sin permiso de registrar pagos la ficha queda en modo consulta.
+  const puedeCobrar  = store.can("pagos.registrar");
+  const puedeCredito = store.can("pagos.credito");
+
   const creditAvail = customer.creditAvailable || 0;
 
   // Filtrar pedidos del cliente por mes si aplica
@@ -2984,15 +3508,17 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
           )}
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <button
-            className="btn-primary"
-            style={{ fontSize: 12, padding: "8px 14px", opacity: customer.totalPending > 0 ? 1 : 0.5 }}
-            onClick={() => setGeneralOpen(true)}
-            disabled={customer.totalPending <= 0}
-            title="Registrar un pago que se reparte entre todos los pedidos con saldo del cliente"
-          >
-            Registrar pago general
-          </button>
+          {puedeCobrar && (
+            <button
+              className="btn-primary"
+              style={{ fontSize: 12, padding: "8px 14px", opacity: customer.totalPending > 0 ? 1 : 0.5 }}
+              onClick={() => setGeneralOpen(true)}
+              disabled={customer.totalPending <= 0}
+              title="Registrar un pago que se reparte entre todos los pedidos con saldo del cliente"
+            >
+              Registrar pago general
+            </button>
+          )}
           <button className="icon-btn" onClick={onClose}><Icon.close width="16" height="16"/></button>
         </div>
       </div>
@@ -3005,7 +3531,7 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
       </div>
 
       {/* Barra de acción para pago múltiple */}
-      {selectedIds.size > 0 && (
+      {puedeCobrar && selectedIds.size > 0 && (
         <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 14px", marginBottom: 12, background: "var(--primary-soft)", borderRadius: 8 }}>
           <span style={{ fontSize: 13, fontWeight: 600, color: "var(--primary)" }}>
             {selectedIds.size} pedido{selectedIds.size !== 1 ? "s" : ""} seleccionado{selectedIds.size !== 1 ? "s" : ""}
@@ -3057,9 +3583,9 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
                             cursor: "pointer", textTransform: "uppercase",
                           }}
                         >
-                          {status === "pagado" ? "Ver pagos" : "Registrar pago"}
+                          {status === "pagado" || !puedeCobrar ? "Ver pagos" : "Registrar pago"}
                         </button>
-                        {creditAvail > 0 && saldo > 0 && status !== "anulado" && (
+                        {puedeCredito && creditAvail > 0 && saldo > 0 && status !== "anulado" && (
                           <button
                             onClick={() => applyCreditToOrder(o)}
                             title="Descontar el crédito disponible del cliente de este pedido"
@@ -3073,18 +3599,20 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
                             Aplicar crédito
                           </button>
                         )}
-                        <button
-                          onClick={() => setCreditNoteOrderId(o.id)}
-                          title="Emitir una nota de crédito por un producto fallado/devuelto de este pedido"
-                          style={{
-                            fontSize: 11, fontWeight: 700, letterSpacing: "0.04em",
-                            padding: "6px 12px", borderRadius: 6,
-                            border: "1.5px solid var(--line-2)", background: "transparent", color: "var(--ink-2)",
-                            cursor: "pointer", textTransform: "uppercase",
-                          }}
-                        >
-                          Nota de crédito
-                        </button>
+                        {puedeCredito && (
+                          <button
+                            onClick={() => setCreditNoteOrderId(o.id)}
+                            title="Emitir una nota de crédito por un producto fallado/devuelto de este pedido"
+                            style={{
+                              fontSize: 11, fontWeight: 700, letterSpacing: "0.04em",
+                              padding: "6px 12px", borderRadius: 6,
+                              border: "1.5px solid var(--line-2)", background: "transparent", color: "var(--ink-2)",
+                              cursor: "pointer", textTransform: "uppercase",
+                            }}
+                          >
+                            Nota de crédito
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -3307,7 +3835,9 @@ function PaymentModal({ order, store, onClose }) {
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
           <button className="btn-ghost" onClick={descargarPDF}>Descargar PDF</button>
-          <button className="btn-primary" onClick={save}>{saved ? "✓ Guardado" : "Guardar pagos"}</button>
+          {store.can("pagos.registrar") && (
+            <button className="btn-primary" onClick={save}>{saved ? "✓ Guardado" : "Guardar pagos"}</button>
+          )}
         </div>
       </div>
     </div>
@@ -3517,7 +4047,9 @@ function CreditNoteModal({ order, store, onClose }) {
         </div>
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
-          <button className="btn-primary" onClick={emitir}>{saved ? "✓ Emitida" : "Emitir nota de crédito"}</button>
+          {store.can("pagos.credito") && (
+            <button className="btn-primary" onClick={emitir}>{saved ? "✓ Emitida" : "Emitir nota de crédito"}</button>
+          )}
         </div>
       </div>
     </div>
@@ -3829,13 +4361,309 @@ function AdminFacturacion({ store }) {
   );
 }
 
+// =====================================================================
+// USUARIOS — roles y permisos del panel
+// =====================================================================
+function PermisosPicker({ rol, permisos, onChange }) {
+  // Los permisos del ROL vienen fijos (checkbox marcado y bloqueado). Encima se
+  // pueden sumar permisos sueltos. Para sacar uno que da el rol hay que pasar el
+  // usuario a "Personalizado", que no aporta ninguno de base.
+  const base = window.ssRolePerms(rol);
+  const esTotal = rol === "superadmin";
+  const toggle = (id) => {
+    const set = new Set(permisos || []);
+    if (set.has(id)) set.delete(id); else set.add(id);
+    onChange(Array.from(set));
+  };
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      {window.SS_PERM_GROUPS.map((g) => (
+        <div key={g.id}>
+          <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginBottom: 6 }}>{g.label}</div>
+          <div style={{ display: "grid", gap: 6 }}>
+            {g.perms.map((p) => {
+              const delRol = esTotal || base.includes(p.id);
+              const checked = delRol || (permisos || []).includes(p.id);
+              return (
+                <label key={p.id} title={p.desc} style={{
+                  display: "flex", gap: 8, alignItems: "flex-start",
+                  padding: "6px 10px", borderRadius: 6,
+                  background: checked ? "var(--primary-soft)" : "var(--bg-2)",
+                  cursor: delRol ? "default" : "pointer", opacity: delRol ? 0.75 : 1,
+                }}>
+                  <input type="checkbox" checked={checked} disabled={delRol} onChange={() => toggle(p.id)} style={{ marginTop: 2 }}/>
+                  <span>
+                    <span style={{ fontSize: 12, fontWeight: 600 }}>{p.label}</span>
+                    {delRol && <span style={{ fontSize: 10, color: "var(--ink-3)", marginLeft: 6 }}>(incluido en el rol)</span>}
+                    <div style={{ fontSize: 11, color: "var(--ink-3)", lineHeight: 1.35 }}>{p.desc}</div>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function UserEditor({ store, user, onClose }) {
+  const esNuevo = !user;
+  const [email, setEmail]       = useStateA(user?.email || "");
+  const [nombre, setNombre]     = useStateA(user?.nombre || "");
+  const [password, setPassword] = useStateA("");
+  const [rol, setRol]           = useStateA(user?.rol || "ventas");
+  const [permisos, setPermisos] = useStateA(() => Array.isArray(user?.permisos) ? user.permisos : []);
+  const [notas, setNotas]       = useStateA(user?.notas || "");
+  const [err, setErr]           = useStateA("");
+  const [msg, setMsg]           = useStateA("");
+  const [saving, setSaving]     = useStateA(false);
+
+  useEffectA(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, []);
+
+  const rolInfo = window.SS_ROLE_INFO[rol];
+  const esSuperadminAjeno = !esNuevo && user.rol === "superadmin" && user.email !== (store.userEmail || "").toLowerCase();
+
+  const guardar = async () => {
+    setErr(""); setMsg(""); setSaving(true);
+    const res = esNuevo
+      ? await store.createUser({ email, password, nombre, rol, permisos })
+      : await store.updateUser(user.email, { nombre, rol, permisos, notas });
+    setSaving(false);
+    if (res?.error) { setErr(res.error); return; }
+    if (res?.warning) { setMsg(res.warning); setTimeout(onClose, 2600); return; }
+    onClose();
+  };
+
+  return (
+    <div className="modal-overlay">
+      <div className="modal">
+        <div className="modal-head">
+          <h3>{esNuevo ? "Nuevo usuario" : `Editar — ${user.nombre || user.email}`}</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          {err && <div className="err" style={{ marginBottom: 12 }}>{err}</div>}
+          {msg && <div style={{ marginBottom: 12, padding: "10px 12px", background: "#fff4e6", border: "1px solid #f2d0a8", borderRadius: 6, fontSize: 12, color: "#8a5a2b" }}>{msg}</div>}
+          {esSuperadminAjeno && (
+            <div style={{ marginBottom: 12, padding: "10px 12px", background: "#fff4e6", border: "1px solid #f2d0a8", borderRadius: 6, fontSize: 12, color: "#8a5a2b" }}>
+              🔒 Es otro usuario con acceso total: podés ver sus datos pero no cambiar su rol ni sus permisos.
+            </div>
+          )}
+
+          <div className="field-row" style={{ gap: 10 }}>
+            <div className="field">
+              <label>Nombre</label>
+              <input type="text" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. María González" disabled={esSuperadminAjeno}/>
+            </div>
+            <div className="field">
+              <label>Email {esNuevo ? "" : "(no se puede cambiar)"}</label>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="persona@somossetas.com" disabled={!esNuevo} autoComplete="off"/>
+            </div>
+          </div>
+
+          {esNuevo && (
+            <div className="field">
+              <label>Contraseña inicial (mínimo 6 caracteres)</label>
+              <input type="text" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="La persona podrá cambiarla después" autoComplete="new-password"/>
+              <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>
+                Se crea la cuenta de acceso y se le asignan estos permisos. Pasale el email y la contraseña por un canal privado.
+              </div>
+            </div>
+          )}
+
+          <div className="field">
+            <label>Rol</label>
+            <select value={rol} onChange={(e) => setRol(e.target.value)} disabled={esSuperadminAjeno}>
+              {window.SS_ROLES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+            </select>
+            {rolInfo && <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>{rolInfo.desc}</div>}
+          </div>
+
+          {!esSuperadminAjeno && (
+            <div className="field">
+              <label>Permisos</label>
+              <PermisosPicker rol={rol} permisos={permisos} onChange={setPermisos}/>
+            </div>
+          )}
+
+          {!esNuevo && (
+            <div className="field">
+              <label>Notas internas</label>
+              <textarea rows="2" value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Ej. Encargada de depósito, turno mañana." disabled={esSuperadminAjeno} style={{ resize: "vertical" }}/>
+            </div>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          {!esSuperadminAjeno && (
+            <button className="btn-primary" onClick={guardar} disabled={saving}>
+              {saving ? "Guardando…" : esNuevo ? "Crear usuario" : "Guardar cambios"}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AdminUsuarios({ store }) {
+  const [editing, setEditing] = useStateA(null); // "__new" | email
+  const [aviso, setAviso] = useStateA("");
+
+  const users = store.users || [];
+  const miEmail = (store.userEmail || "").toLowerCase();
+  const soySuperadmin = store.me?.rol === "superadmin";
+
+  const editUser = editing && editing !== "__new" ? users.find((u) => u.email === editing) : null;
+
+  const flash = (t) => { setAviso(t); setTimeout(() => setAviso(""), 3500); };
+
+  const toggleActivo = async (u) => {
+    if (u.rol === "superadmin") { flash("Los usuarios con acceso total no se pueden desactivar."); return; }
+    const res = await store.updateUser(u.email, { activo: !u.activo });
+    if (res?.error) flash(res.error);
+  };
+
+  const remove = async (u) => {
+    if (u.rol === "superadmin") { flash("Los usuarios con acceso total no se pueden eliminar entre sí."); return; }
+    if (u.email === miEmail) { flash("No podés eliminar tu propio usuario."); return; }
+    if (!confirm(`¿Eliminar a ${u.nombre || u.email}? Perderá el acceso al panel de inmediato.`)) return;
+    const res = await store.deleteUser(u.email);
+    if (res?.error) flash(res.error);
+  };
+
+  const rolLabel = (id) => window.SS_ROLE_INFO[id]?.label || id;
+
+  return (
+    <div>
+      <div className="admin-head">
+        <div>
+          <h1>Usuarios</h1>
+          <div className="sub">{users.length} usuario{users.length !== 1 ? "s" : ""} con acceso al panel.</div>
+        </div>
+        <button className="btn-primary" onClick={() => setEditing("__new")}>
+          <Icon.plus width="12" height="12"/> Nuevo usuario
+        </button>
+      </div>
+
+      {aviso && (
+        <div style={{ marginBottom: 14, padding: "10px 14px", background: "#fff4e6", border: "1.5px solid #ef7911", borderRadius: "var(--radius)", fontSize: 13, color: "#8a5a2b" }}>
+          {aviso}
+        </div>
+      )}
+
+      {!soySuperadmin && (
+        <div style={{ marginBottom: 14, padding: "10px 14px", background: "var(--bg-2)", border: "1px solid var(--line-2)", borderRadius: "var(--radius)", fontSize: 12, color: "var(--ink-3)" }}>
+          Solo los usuarios con acceso total pueden guardar cambios acá. Vos podés consultar la lista.
+        </div>
+      )}
+
+      <div className="panel">
+        {users.length === 0 ? (
+          <div style={{ padding: 60, textAlign: "center", color: "var(--ink-3)" }}>
+            <p style={{ margin: 0 }}>Todavía no hay usuarios cargados. Creá el primero o ejecutá <span className="mono">ss_users.sql</span> en Supabase.</p>
+          </div>
+        ) : (
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Usuario</th><th>Email</th><th>Rol</th><th>Permisos</th><th>Estado</th><th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((u) => {
+                  const total = u.rol === "superadmin";
+                  const soyYo = u.email === miEmail;
+                  // Contamos los permisos del rol aunque esté desactivado: la columna
+                  // describe QUÉ tiene asignado, el estado se muestra aparte.
+                  const efectivos = window.ssEffectivePerms({ ...u, activo: true }).length;
+                  return (
+                    <tr key={u.email} style={u.activo === false ? { opacity: 0.55, background: "#f6f6f6" } : undefined}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{u.nombre || "—"}</div>
+                        {soyYo && <div style={{ fontSize: 10, color: "var(--primary)", fontWeight: 700, textTransform: "uppercase" }}>Sos vos</div>}
+                        {u.notas && <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{u.notas}</div>}
+                      </td>
+                      <td style={{ fontSize: 12 }}>{u.email}</td>
+                      <td>
+                        <span style={{
+                          display: "inline-block", padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700,
+                          letterSpacing: "0.04em", textTransform: "uppercase",
+                          background: total ? "#2d3b2c" : "var(--primary-soft)",
+                          color: total ? "white" : "var(--primary)",
+                        }}>{rolLabel(u.rol)}</span>
+                      </td>
+                      <td className="mono" style={{ fontSize: 11 }}>
+                        {total ? "Todos" : `${efectivos} de ${window.SS_ALL_PERMS.length}`}
+                      </td>
+                      <td>
+                        <div
+                          className={"switch" + (u.activo !== false ? " is-on" : "")}
+                          onClick={() => soySuperadmin && toggleActivo(u)}
+                          title={total ? "Los accesos totales están siempre activos" : (u.activo !== false ? "Activo — clic para desactivar" : "Desactivado — clic para reactivar")}
+                          style={{ opacity: total || !soySuperadmin ? 0.5 : 1, cursor: total || !soySuperadmin ? "not-allowed" : "pointer" }}
+                        ></div>
+                      </td>
+                      <td>
+                        <div className="tbl-actions">
+                          <button onClick={() => setEditing(u.email)}>{soySuperadmin ? "Editar" : "Ver"}</button>
+                          {soySuperadmin && !total && !soyYo && (
+                            <button className="danger" onClick={() => remove(u)}>Eliminar</button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="spacer-md"></div>
+
+      <div className="panel">
+        <div className="panel-head"><h3>Qué puede hacer cada rol</h3></div>
+        <div className="panel-body" style={{ display: "grid", gap: 10 }}>
+          {window.SS_ROLES.filter((r) => r.id !== "custom").map((r) => (
+            <div key={r.id} style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+              <span style={{
+                flexShrink: 0, minWidth: 150, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700,
+                letterSpacing: "0.04em", textTransform: "uppercase", textAlign: "center",
+                background: r.id === "superadmin" ? "#2d3b2c" : "var(--primary-soft)",
+                color: r.id === "superadmin" ? "white" : "var(--primary)",
+              }}>{r.label}</span>
+              <span style={{ fontSize: 12, color: "var(--ink-2)", lineHeight: 1.45 }}>{r.desc}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {editing && (
+        <UserEditor
+          store={store}
+          user={editing === "__new" ? null : editUser}
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </div>
+  );
+}
+
 function AdminShell({ store, section }) {
   const [sideOpen, setSideOpen] = useStateA(false);
 
   // Pedidos sin gestionar (estado "nuevo") para el badge del menú
   const nuevosCount = (store.orders || []).filter((o) => (o.status || "nuevo") === "nuevo").length;
 
-  const items = [
+  const allItems = [
     { id: "dashboard",   label: "Resumen",         href: "#admin" },
     { id: "productos",   label: "Productos",       href: "#admin/productos" },
     { id: "banners",     label: "Banners",         href: "#admin/banners" },
@@ -3844,17 +4672,35 @@ function AdminShell({ store, section }) {
     { id: "clientes",    label: "Clientes",        href: "#admin/clientes" },
     { id: "cuenta",      label: "Control de pagos",href: "#admin/cuenta" },
     { id: "descuentos",  label: "Descuentos",      href: "#admin/descuentos" },
+    { id: "usuarios",    label: "Usuarios",        href: "#admin/usuarios" },
     { id: "config",      label: "Configuración",   href: "#admin/config" },
   ];
+  // Solo se muestran las secciones para las que el usuario tiene permiso.
+  const items = allItems.filter((it) => store.can(window.SS_SECTION_PERM[it.id]));
+
+  const sec = section || "dashboard";
   let content;
-  if (section === "productos")  content = <AdminProducts store={store}/>;
-  else if (section === "banners")    content = <AdminBanners store={store}/>;
-  else if (section === "pedidos")    content = <AdminOrders store={store}/>;
-  else if (section === "facturacion") content = <AdminFacturacion store={store}/>;
-  else if (section === "clientes")   content = <AdminClientes store={store}/>;
-  else if (section === "cuenta")     content = <AdminCuentaCorriente store={store}/>;
-  else if (section === "descuentos") content = <AdminDiscountCodes store={store}/>;
-  else if (section === "config")     content = <AdminConfig store={store}/>;
+  // Además de ocultar el menú, se bloquea el acceso directo por URL (#admin/…).
+  if (!store.can(window.SS_SECTION_PERM[sec] || "__desconocido")) {
+    content = (
+      <div className="panel" style={{ padding: "60px 40px", textAlign: "center" }}>
+        <h4 className="display" style={{ fontSize: 26, margin: "0 0 8px" }}>Sección no disponible</h4>
+        <p style={{ color: "var(--ink-3)", margin: "0 0 18px" }}>
+          Tu usuario no tiene permiso para entrar a esta sección. Pedile acceso a un administrador.
+        </p>
+        {items[0] && <a href={items[0].href} className="btn-primary" style={{ textDecoration: "none" }}>Ir a {items[0].label}</a>}
+      </div>
+    );
+  }
+  else if (sec === "productos")   content = <AdminProducts store={store}/>;
+  else if (sec === "banners")     content = <AdminBanners store={store}/>;
+  else if (sec === "pedidos")     content = <AdminOrders store={store}/>;
+  else if (sec === "facturacion") content = <AdminFacturacion store={store}/>;
+  else if (sec === "clientes")    content = <AdminClientes store={store}/>;
+  else if (sec === "cuenta")      content = <AdminCuentaCorriente store={store}/>;
+  else if (sec === "descuentos")  content = <AdminDiscountCodes store={store}/>;
+  else if (sec === "usuarios")    content = <AdminUsuarios store={store}/>;
+  else if (sec === "config")      content = <AdminConfig store={store}/>;
   else content = <AdminDashboard store={store}/>;
 
   return (
@@ -3888,7 +4734,11 @@ function AdminShell({ store, section }) {
           ))}
         </nav>
         <div className="footer-user">
-          Panel de administración
+          {store.me?.nombre || store.userEmail || "Panel de administración"}
+          <br/>
+          <span style={{ fontSize: 10, opacity: 0.7 }}>
+            {window.SS_ROLE_INFO[store.me?.rol]?.label || "Sin rol asignado"}
+          </span>
           <br/>
           <button onClick={() => { window.sb.auth.signOut(); navigate(""); }}>Cerrar sesión</button>
         </div>
@@ -3913,7 +4763,9 @@ function AdminShell({ store, section }) {
 
 // Export
 Object.assign(window, {
-  AdminLogin, AdminDashboard, AdminProducts, ProductEditor,
+  AdminLogin, AdminSinAcceso, AdminDashboard, AdminProducts, ProductEditor,
   AdminBanners, BannerEditor, AdminOrders, AdminConfig,
   AdminDiscountCodes, DiscountCodeEditor, AdminShell,
+  AdminUsuarios, UserEditor, PermisosPicker,
+  AdminClientes, ClienteDetail, ClienteEditor, ClienteSearchSelect,
 });
