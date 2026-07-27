@@ -4077,19 +4077,32 @@ function CreditNoteLinesEditor({ options, lineas, setLineas }) {
     setLinea(key, { itemIdx: val, unit: o ? o.price : 0 });
   };
   const total = lineas.reduce((s, l) => s + creditLineTotal(l), 0);
+  // Mismas columnas para el encabezado y para cada fila del detalle. El producto
+  // va en minmax(0, 1fr) —no un mínimo fijo— para que la grilla no desborde el
+  // modal en pantallas angostas y absorba el ancho sobrante en las anchas.
+  const cols = "minmax(0, 1fr) 80px 140px 140px 32px";
+  const headStyle = { fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700 };
 
   return (
     <>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-        <strong style={{ fontSize: 13 }}>Detalle a descontar</strong>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+        <strong style={{ fontSize: 14 }}>Detalle a descontar</strong>
         <button className="btn-ghost" onClick={() => setLineas(prev => [...prev, newCreditLine(options)])} style={{ fontSize: 12 }}>+ Agregar ítem</button>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "grid", gridTemplateColumns: cols, gap: 12, padding: "0 12px 8px", ...headStyle }}>
+        <div>Producto / concepto</div>
+        <div style={{ textAlign: "center" }}>Cant.</div>
+        <div style={{ textAlign: "right" }}>Unitario</div>
+        <div style={{ textAlign: "right" }}>Importe</div>
+        <div/>
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {lineas.map((l) => (
-          <div key={l.key} style={{ border: "1px solid var(--line)", borderRadius: 6, padding: 8 }}>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 70px 110px 110px 28px", gap: 6, alignItems: "center" }}>
-              <select value={l.itemIdx} onChange={(e) => selectItem(l.key, e.target.value)} style={{ fontSize: 12 }}>
+          <div key={l.key} style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 12 }}>
+            <div style={{ display: "grid", gridTemplateColumns: cols, gap: 12, alignItems: "center" }}>
+              <select value={l.itemIdx} onChange={(e) => selectItem(l.key, e.target.value)} style={{ fontSize: 13 }}>
                 {options.map((o, i) => (
                   <option key={i} value={String(i)}>{o.label}</option>
                 ))}
@@ -4097,26 +4110,26 @@ function CreditNoteLinesEditor({ options, lineas, setLineas }) {
               </select>
               <input type="number" min={1} value={l.qty} title="Cantidad"
                 onChange={(e) => setLinea(l.key, { qty: Math.max(1, parseInt(e.target.value, 10) || 1) })}
-                style={{ fontSize: 12, textAlign: "center" }}/>
+                style={{ fontSize: 13, textAlign: "center" }}/>
               <input type="number" min={0} value={l.unit} title="Precio unitario"
                 onChange={(e) => setLinea(l.key, { unit: e.target.value })}
-                style={{ fontSize: 12, textAlign: "right" }}/>
-              <div className="mono" style={{ fontSize: 13, textAlign: "right", fontWeight: 700 }}>{fmtPrice(creditLineTotal(l))}</div>
-              <button onClick={() => removeLinea(l.key)} disabled={lineas.length === 1}
-                style={{ background: "none", border: "none", color: "var(--ink-3)", cursor: lineas.length === 1 ? "default" : "pointer", fontSize: 18, opacity: lineas.length === 1 ? 0.3 : 1 }}>×</button>
+                style={{ fontSize: 13, textAlign: "right" }}/>
+              <div className="mono" style={{ fontSize: 15, textAlign: "right", fontWeight: 700 }}>{fmtPrice(creditLineTotal(l))}</div>
+              <button onClick={() => removeLinea(l.key)} disabled={lineas.length === 1} title="Quitar ítem"
+                style={{ background: "none", border: "none", color: "var(--ink-3)", cursor: lineas.length === 1 ? "default" : "pointer", fontSize: 20, opacity: lineas.length === 1 ? 0.3 : 1 }}>×</button>
             </div>
             {l.itemIdx === "otro" && (
               <input type="text" value={l.freeText} onChange={(e) => setLinea(l.key, { freeText: e.target.value })}
                 placeholder="Descripción (ej. crédito por demora, producto fuera de catálogo…)"
-                style={{ fontSize: 12, marginTop: 6, width: "100%" }}/>
+                style={{ fontSize: 13, marginTop: 10, width: "100%" }}/>
             )}
           </div>
         ))}
       </div>
 
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, alignItems: "baseline", marginTop: 10 }}>
-        <span style={{ fontSize: 12, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700 }}>Total a descontar</span>
-        <span className="mono" style={{ fontSize: 20, fontWeight: 800, color: "#1c6cae" }}>{fmtPrice(total)}</span>
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 14, alignItems: "baseline", marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)" }}>
+        <span style={{ ...headStyle, fontSize: 12 }}>Total a descontar</span>
+        <span className="mono" style={{ fontSize: 24, fontWeight: 800, color: "#1c6cae" }}>{fmtPrice(total)}</span>
       </div>
     </>
   );
@@ -4211,19 +4224,19 @@ function CreditNoteModal({ order, store, onClose }) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 720 }}>
+      <div className="modal modal-credito" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3 style={{ fontSize: 20 }}>Nota de crédito - {clienteName} - {remitoNum}</h3>
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
         </div>
         <div className="modal-body">
-          <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 14 }}>
+          <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 20, lineHeight: 1.6 }}>
             Detallá los productos fallados o devueltos. Al emitirla se <strong>descarga el PDF</strong> del remito de nota de crédito
             con el detalle ítem por ítem y su total, y ese total se <strong>descuenta del saldo pendiente de este pedido</strong>.
             Si supera el saldo, el excedente queda como crédito disponible del cliente para otro pedido.
           </p>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14, marginBottom: 24 }}>
             <CCStat label="Saldo pendiente" value={fmtPrice(saldoActual)} color={saldoActual > 0 ? "#c0392b" : "#2a9d5c"}/>
             <CCStat label="Total nota de crédito" value={fmtPrice(totalNC)} color="#1c6cae"/>
             <CCStat label="Nuevo saldo" value={fmtPrice(nuevoSaldo)} color={nuevoSaldo > 0 ? "#c0392b" : "#2a9d5c"}/>
@@ -4232,19 +4245,19 @@ function CreditNoteModal({ order, store, onClose }) {
           <CreditNoteLinesEditor options={options} lineas={lineas} setLineas={setLineas}/>
 
           {remanente > 0 && (
-            <div style={{ marginTop: 8, fontSize: 12, color: "var(--ink-2)", background: "var(--bg-2)", borderRadius: 6, padding: "8px 10px" }}>
+            <div style={{ marginTop: 14, fontSize: 13, color: "var(--ink-2)", background: "var(--bg-2)", borderRadius: 8, padding: "12px 14px", lineHeight: 1.6 }}>
               La nota supera el saldo del pedido: se descuentan <strong>{fmtPrice(aplicado)}</strong> y quedan <strong>{fmtPrice(remanente)}</strong> como
               crédito disponible del cliente para aplicar a otro pedido.
             </div>
           )}
 
-          <div className="field" style={{ marginTop: 14 }}><label>Motivo (opcional)</label>
+          <div className="field" style={{ marginTop: 22 }}><label>Motivo (opcional)</label>
             <textarea rows="2" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ej. frasco roto, producto en mal estado…"/>
           </div>
 
           {notas.length > 0 && (
-            <div style={{ marginTop: 8 }}>
-              <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700, marginBottom: 6 }}>
+            <div style={{ marginTop: 24 }}>
+              <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700, marginBottom: 8 }}>
                 Notas de crédito de este pedido · Total {fmtPrice(totalEmitido)}
               </div>
               <div style={{ border: "1px solid var(--line)", borderRadius: 6, overflow: "hidden" }}>
@@ -4390,19 +4403,19 @@ function GeneralCreditNoteModal({ customer, orders, store, onClose, onDone }) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760 }}>
+      <div className="modal modal-credito" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3 style={{ fontSize: 20 }}>Nota de crédito general - {customer.name}</h3>
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
         </div>
         <div className="modal-body">
-          <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 14 }}>
+          <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 20, lineHeight: 1.6 }}>
             Detallá lo que se le acredita al cliente. El total se <strong>descuenta de los saldos pendientes</strong>,
             repartiéndose entre sus pedidos del más antiguo al más nuevo hasta agotarse. Al emitirla se
             <strong> descarga el PDF</strong> con el detalle ítem por ítem y el reparto por remito.
           </p>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14, marginBottom: 24 }}>
             <CCStat label="Deuda total" value={fmtPrice(deudaTotal)} color={deudaTotal > 0 ? "#c0392b" : "#2a9d5c"}/>
             <CCStat label="Total nota de crédito" value={fmtPrice(totalNC)} color="#1c6cae"/>
             <CCStat label="Nueva deuda" value={fmtPrice(deudaTotal - aplicado)} color={(deudaTotal - aplicado) > 0 ? "#c0392b" : "#2a9d5c"}/>
@@ -4410,8 +4423,8 @@ function GeneralCreditNoteModal({ customer, orders, store, onClose, onDone }) {
 
           <CreditNoteLinesEditor options={options} lineas={lineas} setLineas={setLineas}/>
 
-          <div style={{ marginTop: 16 }}>
-            <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700, marginBottom: 6 }}>
+          <div style={{ marginTop: 24 }}>
+            <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700, marginBottom: 8 }}>
               Cómo se descuenta
             </div>
             {pendientes.length === 0 ? (
@@ -4445,13 +4458,13 @@ function GeneralCreditNoteModal({ customer, orders, store, onClose, onDone }) {
           </div>
 
           {remanente > 0 && (
-            <div style={{ marginTop: 8, fontSize: 12, color: "var(--ink-2)", background: "var(--bg-2)", borderRadius: 6, padding: "8px 10px" }}>
+            <div style={{ marginTop: 14, fontSize: 13, color: "var(--ink-2)", background: "var(--bg-2)", borderRadius: 8, padding: "12px 14px", lineHeight: 1.6 }}>
               La nota supera la deuda del cliente: se descuentan <strong>{fmtPrice(aplicado)}</strong> y quedan <strong>{fmtPrice(remanente)}</strong> como
               crédito disponible para sus próximos pedidos.
             </div>
           )}
 
-          <div className="field" style={{ marginTop: 14 }}><label>Motivo (opcional)</label>
+          <div className="field" style={{ marginTop: 22 }}><label>Motivo (opcional)</label>
             <textarea rows="2" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ej. devolución de productos fallados de varios pedidos…"/>
           </div>
         </div>
