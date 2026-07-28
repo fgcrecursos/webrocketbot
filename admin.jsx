@@ -3501,6 +3501,8 @@ function AdminClientes({ store }) {
   const [search, setSearch] = useStateA("");
   const [selectedKeys, setSelectedKeys] = useStateA(() => new Set());
   const [detailKey, setDetailKey] = useStateA(null); // cliente con la ficha abierta
+  const [editKey, setEditKey] = useStateA(null);     // cliente con el editor abierto
+  const puedeEditar = store.can("clientes.editar");
 
   const [fCategoria, setFCategoria] = useStateA("todas");
   const [fTag, setFTag] = useStateA("todas");
@@ -3565,6 +3567,17 @@ function AdminClientes({ store }) {
   // Cliente cuya ficha está abierta. Se relee de `customers` en cada render para
   // que la ficha se actualice sola al editar los datos o registrar un pago.
   const detalle = detailKey ? customers.find(c => c.key === detailKey) : null;
+  // Cliente que se está editando desde el botón de la fila (sin pasar por la ficha).
+  const editando = editKey ? customers.find(c => c.key === editKey) : null;
+
+  // La ficha se abre DEBAJO de la tabla: con cientos de clientes queda fuera de la
+  // pantalla y parece que el clic no hizo nada. La traemos a la vista.
+  const detalleRef = React.useRef(null);
+  useEffectA(() => {
+    if (detalle && detalleRef.current) {
+      detalleRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [detailKey]);
 
   const toggle = (key) => setSelectedKeys(prev => {
     const next = new Set(prev);
@@ -3667,6 +3680,7 @@ function AdminClientes({ store }) {
                   <ThOrden campo="ticketPromedio" align="right">Ticket prom.</ThOrden>
                   <ThOrden campo="totalPending" align="right">Saldo</ThOrden>
                   <ThOrden campo="lastOrder">Última compra</ThOrden>
+                  <th style={{ textAlign: "right" }}>Acciones</th>
                 </tr>
               </thead>
               <tbody>
@@ -3725,11 +3739,20 @@ function AdminClientes({ store }) {
                         {c.diasSinComprar === 0 ? "hoy" : `hace ${c.diasSinComprar} d.`}
                       </div>
                     </td>
+                    {/* Editar sin pasar por la ficha: abre el formulario directo. */}
+                    <td onClick={(e) => e.stopPropagation()} style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      <div className="tbl-actions" style={{ justifyContent: "flex-end" }}>
+                        <button onClick={() => setDetailKey(detailKey === c.key ? null : c.key)} title="Ver ficha, historial y estado de cuenta">Ficha</button>
+                        {puedeEditar && (
+                          <button onClick={() => setEditKey(c.key)} title="Editar los datos de este cliente">Editar</button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={10} style={{ padding: 40, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>
+                    <td colSpan={11} style={{ padding: 40, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>
                       Ningún cliente coincide con la búsqueda y los filtros aplicados.
                     </td>
                   </tr>
@@ -3742,11 +3765,23 @@ function AdminClientes({ store }) {
 
       {/* Ficha del cliente seleccionado: datos, estado de cuenta e historial */}
       {detalle && (
-        <ClienteDetail
-          customer={detalle}
+        <div ref={detalleRef} style={{ scrollMarginTop: 16 }}>
+          <ClienteDetail
+            customer={detalle}
+            store={store}
+            onKeyChange={setDetailKey}
+            onClose={() => setDetailKey(null)}
+          />
+        </div>
+      )}
+
+      {/* Editor abierto desde el botón de la fila */}
+      {editando && (
+        <ClienteEditor
+          customer={editando}
           store={store}
-          onKeyChange={setDetailKey}
-          onClose={() => setDetailKey(null)}
+          onSaved={(k) => { if (detailKey) setDetailKey(k); }}
+          onClose={() => setEditKey(null)}
         />
       )}
     </div>
