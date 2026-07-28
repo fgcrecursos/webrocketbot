@@ -2775,6 +2775,56 @@ function customerKeyOf({ dni, email, name }) {
   return dniN ? ("d:" + dniN) : emailN ? ("e:" + emailN) : ("n:" + normName(name));
 }
 
+// =====================================================================
+// CRM — ficha ampliada del cliente
+// Los clientes no viven en una tabla propia: cada dato de la ficha se replica en
+// TODOS los pedidos del cliente (ver store.updateCustomerInfo). Agregar un campo
+// acá lo hace visible en la ficha, el editor, los filtros y el export.
+// =====================================================================
+const CONDICIONES_IVA = ["Consumidor final", "Responsable inscripto", "Monotributista", "Exento", "IVA no alcanzado"];
+const CATEGORIAS_CLIENTE = [
+  { id: "",             label: "Sin clasificar" },
+  { id: "minorista",    label: "Minorista" },
+  { id: "mayorista",    label: "Mayorista" },
+  { id: "distribuidor", label: "Distribuidor / Dietética" },
+  { id: "revendedor",   label: "Revendedor" },
+];
+const categoriaLabel = (id) => (CATEGORIAS_CLIENTE.find((c) => c.id === id) || CATEGORIAS_CLIENTE[0]).label;
+const ETIQUETAS_SUGERIDAS = ["VIP", "Frecuente", "Moroso", "Mayorista", "Instagram", "Mercado Libre", "Recomendado", "No contactar"];
+const CANALES_CLIENTE = ["", "Instagram", "WhatsApp", "Local", "Recomendado", "Mercado Libre", "Web", "Feria / evento"];
+
+const normTags     = (v) => (Array.isArray(v) ? v.map((t) => String(t).trim()).filter(Boolean) : []);
+const normNotasLog = (v) => (Array.isArray(v) ? v.filter((n) => n && n.texto) : []);
+// Los campos de la ficha que NO viajan en el pedido original: se completan a mano
+// desde el editor y quedan replicados en cada pedido del cliente.
+const CRM_TEXT_FIELDS = ["razonSocial", "condIva", "provincia", "instagram", "cumple", "categoria", "canal"];
+
+// Días transcurridos desde un timestamp (para "hace X días sin comprar").
+const diasDesde = (ts) => Math.max(0, Math.floor((Date.now() - ts) / 86400000));
+// Teléfono → número para el link de wa.me. Los contactos se cargan de mil formas
+// ("261 555-1234", "+54 9 261…"): dejamos solo dígitos y anteponemos 549 si hace falta.
+function waNumber(contacto) {
+  const d = String(contacto || "").replace(/\D/g, "");
+  if (d.length < 8) return "";
+  if (d.startsWith("54")) return d;
+  return "549" + d.replace(/^0/, "").replace(/^9/, "");
+}
+// Cumpleaños en formato YYYY-MM-DD → "12 de marzo" + si cae dentro de los próximos 30 días.
+function cumpleInfo(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  const fecha = new Date(y, m - 1, d);
+  if (isNaN(fecha)) return null;
+  const hoy = new Date();
+  let prox = new Date(hoy.getFullYear(), m - 1, d);
+  if (prox < new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())) prox = new Date(hoy.getFullYear() + 1, m - 1, d);
+  const faltan = Math.round((prox - new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())) / 86400000);
+  return {
+    label: fecha.toLocaleDateString("es-AR", { day: "numeric", month: "long" }),
+    faltan, esHoy: faltan === 0, proximo: faltan <= 30, edad: hoy.getFullYear() - y,
+  };
+}
+
 // Agrupa los pedidos por CLIENTE real con union-find: dos pedidos son del mismo cliente
 // si comparten DNI, email o nombre (normalizados). El DNI une siempre; el email y el
 // nombre unen salvo que los dos grupos ya tengan DNIs distintos (dos personas que
@@ -2844,11 +2894,19 @@ function groupCustomersFromOrders(orders) {
     }
     const dni = pick("dni"), email = pick("email"), name = pick("name");
     const key = customerKeyOf({ dni, email, name });
+    const ficha = {};
+    CRM_TEXT_FIELDS.forEach((f) => { ficha[f] = pick(f); });
     customers.push({
-      key, name, dni, email,
+      key, name, dni, email, ...ficha,
       contact: pick("contact"), domicilio: pick("domicilio"), city: pick("city"), postalCode: pick("postalCode"),
       notasCliente: pick("notasCliente"),
+      tags: normTags(pick("tags")),
+      notasLog: normNotasLog(pick("notasLog")),
+      // Un cliente sin el campo cargado se considera activo (retrocompatibilidad).
+      activo: pick("clienteActivo") !== false,
       orderCount: groupOrders.length, totalSpent, totalPaid, totalPending,
+      ticketPromedio: groupOrders.length ? totalSpent / groupOrders.length : 0,
+      diasSinComprar: diasDesde(lastOrder),
       creditEarned, creditSpent, creditAvailable: Math.max(creditEarned - creditSpent, 0),
       firstOrder, lastOrder, orders: groupOrders,
     });
@@ -2857,36 +2915,46 @@ function groupCustomersFromOrders(orders) {
 }
 
 function exportCustomersAsExcel(customers, filename = "clientes.xls") {
-  const headers = `<tr style="background:#ef7911;color:#fff;font-weight:700">
-    <th style="border:1px solid #888;padding:6px 10px">Nombre</th>
-    <th style="border:1px solid #888;padding:6px 10px">DNI</th>
-    <th style="border:1px solid #888;padding:6px 10px">Email</th>
-    <th style="border:1px solid #888;padding:6px 10px">Contacto</th>
-    <th style="border:1px solid #888;padding:6px 10px">Domicilio</th>
-    <th style="border:1px solid #888;padding:6px 10px">Localidad</th>
-    <th style="border:1px solid #888;padding:6px 10px">CP</th>
-    <th style="border:1px solid #888;padding:6px 10px">Pedidos</th>
-    <th style="border:1px solid #888;padding:6px 10px">Total comprado</th>
-    <th style="border:1px solid #888;padding:6px 10px">Pagado</th>
-    <th style="border:1px solid #888;padding:6px 10px">Saldo pendiente</th>
-    <th style="border:1px solid #888;padding:6px 10px">Primera compra</th>
-    <th style="border:1px solid #888;padding:6px 10px">Última compra</th>
-  </tr>`;
-  const rows = customers.map(c => `<tr>
-    <td style="border:1px solid #bbb;padding:5px 10px">${c.name || "—"}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px">${c.dni || ""}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px">${c.email || ""}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px">${c.contact || ""}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px">${c.domicilio || ""}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px">${c.city || ""}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px">${c.postalCode || ""}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px;text-align:center">${c.orderCount}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px;text-align:right">$${c.totalSpent.toLocaleString("es-AR")}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px;text-align:right;color:#2a9d5c">$${c.totalPaid.toLocaleString("es-AR")}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px;text-align:right;color:#c0392b">$${c.totalPending.toLocaleString("es-AR")}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px">${new Date(c.firstOrder).toLocaleDateString("es-AR")}</td>
-    <td style="border:1px solid #bbb;padding:5px 10px">${new Date(c.lastOrder).toLocaleDateString("es-AR")}</td>
-  </tr>`).join("");
+  const esc = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const fecha = (ts) => new Date(ts).toLocaleDateString("es-AR");
+  // [título, valor, alineación]. Toda la ficha viaja al Excel: así el listado sirve
+  // para etiquetas de envío, campañas de WhatsApp y control de cuenta corriente.
+  const cols = [
+    ["Nombre",          (c) => c.name || "—"],
+    ["DNI / CUIT",      (c) => c.dni],
+    ["Razón social",    (c) => c.razonSocial],
+    ["Cond. IVA",       (c) => c.condIva],
+    ["Categoría",       (c) => (c.categoria ? categoriaLabel(c.categoria) : "")],
+    ["Etiquetas",       (c) => (c.tags || []).join(", ")],
+    ["Estado",          (c) => (c.activo ? "Activo" : "Inactivo")],
+    ["Email",           (c) => c.email],
+    ["Contacto",        (c) => c.contact],
+    ["Instagram",       (c) => c.instagram],
+    ["Cómo nos conoció",(c) => c.canal],
+    ["Cumpleaños",      (c) => (cumpleInfo(c.cumple) ? cumpleInfo(c.cumple).label : "")],
+    ["Domicilio",       (c) => c.domicilio],
+    ["Localidad",       (c) => c.city],
+    ["Provincia",       (c) => c.provincia],
+    ["CP",              (c) => c.postalCode],
+    ["Pedidos",         (c) => c.orderCount, "center"],
+    ["Total comprado",  (c) => "$" + Math.round(c.totalSpent).toLocaleString("es-AR"), "right"],
+    ["Ticket promedio", (c) => "$" + Math.round(c.ticketPromedio).toLocaleString("es-AR"), "right"],
+    ["Pagado",          (c) => "$" + Math.round(c.totalPaid).toLocaleString("es-AR"), "right"],
+    ["Saldo pendiente", (c) => "$" + Math.round(c.totalPending).toLocaleString("es-AR"), "right"],
+    ["Crédito a favor", (c) => "$" + Math.round(c.creditAvailable).toLocaleString("es-AR"), "right"],
+    ["Primera compra",  (c) => fecha(c.firstOrder)],
+    ["Última compra",   (c) => fecha(c.lastOrder)],
+    ["Días sin comprar",(c) => c.diasSinComprar, "center"],
+    ["Observaciones",   (c) => c.notasCliente],
+    ["Últimas notas",   (c) => [...(c.notasLog || [])].sort((a, b) => b.ts - a.ts).slice(0, 5)
+                                 .map((n) => `[${fecha(n.ts)}] ${n.texto}`).join(" · ")],
+  ];
+  const headers = `<tr style="background:#ef7911;color:#fff;font-weight:700">${
+    cols.map(([h]) => `<th style="border:1px solid #888;padding:6px 10px">${h}</th>`).join("")}</tr>`;
+  const rows = customers.map((c) => `<tr>${
+    cols.map(([, get, align]) =>
+      `<td style="border:1px solid #bbb;padding:5px 10px${align ? ";text-align:" + align : ""}">${esc(get(c))}</td>`
+    ).join("")}</tr>`).join("");
 
   const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
 <head><meta charset="UTF-8"/>
@@ -2906,6 +2974,19 @@ ${headers}${rows}</table></body></html>`;
 // CLIENTES
 // =====================================================================
 
+// Separador de secciones dentro del editor, para que el formulario largo se lea.
+function ClienteEditorSep({ children }) {
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", gap: 10, margin: "4px 0 16px",
+      fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)",
+    }}>
+      {children}
+      <span style={{ flex: 1, height: 1, background: "var(--line-2)" }}/>
+    </div>
+  );
+}
+
 // Editor de la ficha de un cliente.
 // Los clientes no son una tabla: se derivan de los pedidos. Por eso guardar acá
 // reescribe los datos en TODOS los pedidos del cliente (ver store.updateCustomerInfo).
@@ -2919,9 +3000,27 @@ function ClienteEditor({ customer, store, onClose, onSaved }) {
     city: customer.city || "",
     postalCode: customer.postalCode || "",
     notasCliente: customer.notasCliente || "",
+    razonSocial: customer.razonSocial || "",
+    condIva: customer.condIva || "",
+    provincia: customer.provincia || "",
+    instagram: customer.instagram || "",
+    cumple: customer.cumple || "",
+    categoria: customer.categoria || "",
+    canal: customer.canal || "",
+    activo: customer.activo !== false,
   });
+  const [tags, setTags] = useStateA(() => normTags(customer.tags));
+  const [tagInput, setTagInput] = useStateA("");
   const [saving, setSaving] = useStateA(false);
   const upd = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const addTag = (raw) => {
+    const t = String(raw || "").trim().replace(/,+$/, "");
+    if (!t) return;
+    setTags((prev) => (prev.some((x) => x.toLowerCase() === t.toLowerCase()) ? prev : [...prev, t]));
+    setTagInput("");
+  };
+  const removeTag = (t) => setTags((prev) => prev.filter((x) => x !== t));
 
   useEffectA(() => {
     const prev = document.body.style.overflow;
@@ -2943,6 +3042,16 @@ function ClienteEditor({ customer, store, onClose, onSaved }) {
       city: form.city.trim(),
       postalCode: form.postalCode.trim(),
       notasCliente: form.notasCliente.trim(),
+      razonSocial: form.razonSocial.trim(),
+      condIva: form.condIva,
+      provincia: form.provincia.trim(),
+      // Guardamos el usuario de Instagram sin el arroba para poder armar el link.
+      instagram: form.instagram.trim().replace(/^@+/, ""),
+      cumple: form.cumple,
+      categoria: form.categoria,
+      canal: form.canal,
+      tags,
+      clienteActivo: !!form.activo,
     };
     store.updateCustomerInfo((customer.orders || []).map((o) => o.id), datos);
     setSaving(false);
@@ -2992,22 +3101,105 @@ function ClienteEditor({ customer, store, onClose, onSaved }) {
             <input type="text" value={form.domicilio} onChange={(e) => upd("domicilio", e.target.value)} placeholder="Calle, número, piso, depto"/>
           </div>
 
-          <div className="field-row" style={{ gap: 10 }}>
+          <div className="field-row-3" style={{ gap: 10 }}>
             <div className="field">
               <label>Localidad</label>
               <input type="text" value={form.city} onChange={(e) => upd("city", e.target.value)} placeholder="Ej. Godoy Cruz"/>
             </div>
-            <div className="field" style={{ maxWidth: 140 }}>
+            <div className="field">
+              <label>Provincia</label>
+              <input type="text" value={form.provincia} onChange={(e) => upd("provincia", e.target.value)} placeholder="Ej. Mendoza"/>
+            </div>
+            <div className="field">
               <label>Código postal</label>
               <input type="text" value={form.postalCode} onChange={(e) => upd("postalCode", e.target.value)} placeholder="5501"/>
             </div>
           </div>
 
+          <ClienteEditorSep>Facturación</ClienteEditorSep>
+
+          <div className="field-row" style={{ gap: 10 }}>
+            <div className="field">
+              <label>Razón social</label>
+              <input type="text" value={form.razonSocial} onChange={(e) => upd("razonSocial", e.target.value)}
+                placeholder="Si factura a nombre de una empresa"/>
+            </div>
+            <div className="field">
+              <label>Condición frente al IVA</label>
+              <select value={form.condIva} onChange={(e) => upd("condIva", e.target.value)}>
+                <option value="">Sin especificar</option>
+                {CONDICIONES_IVA.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <ClienteEditorSep>Clasificación y seguimiento</ClienteEditorSep>
+
+          <div className="field-row-3" style={{ gap: 10 }}>
+            <div className="field">
+              <label>Categoría</label>
+              <select value={form.categoria} onChange={(e) => upd("categoria", e.target.value)}>
+                {CATEGORIAS_CLIENTE.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label>Cómo nos conoció</label>
+              <select value={form.canal} onChange={(e) => upd("canal", e.target.value)}>
+                {CANALES_CLIENTE.map((c) => <option key={c} value={c}>{c || "Sin especificar"}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label>Cumpleaños</label>
+              <input type="date" value={form.cumple} onChange={(e) => upd("cumple", e.target.value)}/>
+            </div>
+          </div>
+
+          <div className="field-row" style={{ gap: 10 }}>
+            <div className="field">
+              <label>Instagram</label>
+              <input type="text" value={form.instagram} onChange={(e) => upd("instagram", e.target.value)} placeholder="@usuario"/>
+            </div>
+            <div className="field">
+              <label>Estado del cliente</label>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, textTransform: "none", letterSpacing: 0, cursor: "pointer", padding: "10px 0" }}>
+                <input type="checkbox" checked={form.activo} onChange={(e) => upd("activo", e.target.checked)} style={{ width: "auto", cursor: "pointer" }}/>
+                Activo (destildar para archivarlo sin borrar su historial)
+              </label>
+            </div>
+          </div>
+
           <div className="field">
-            <label>Notas del cliente</label>
+            <label>Etiquetas</label>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8, minHeight: 24 }}>
+              {tags.length === 0 && <span style={{ fontSize: 12, color: "var(--ink-3)" }}>Sin etiquetas.</span>}
+              {tags.map((t) => (
+                <span key={t} className="tag" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  {t}
+                  <button type="button" onClick={() => removeTag(t)} title="Quitar etiqueta"
+                    style={{ background: "none", border: 0, cursor: "pointer", color: "inherit", fontSize: 14, lineHeight: 1, padding: 0 }}>×</button>
+                </span>
+              ))}
+            </div>
+            <input type="text" value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addTag(tagInput); } }}
+              onBlur={() => addTag(tagInput)}
+              placeholder="Escribí una etiqueta y presioná Enter"/>
+            <div className="chip-row" style={{ marginTop: 8 }}>
+              {ETIQUETAS_SUGERIDAS.filter((s) => !tags.some((t) => t.toLowerCase() === s.toLowerCase())).map((s) => (
+                <button key={s} type="button" className="chip" onClick={() => addTag(s)}>+ {s}</button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Observaciones fijas</label>
             <textarea rows="3" value={form.notasCliente} onChange={(e) => upd("notasCliente", e.target.value)}
               placeholder="Preferencias, condiciones de pago acordadas, cómo llegar, lo que necesites recordar…"
               style={{ resize: "vertical" }}/>
+            <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 6 }}>
+              Se muestran siempre arriba de la ficha. Para el seguimiento del día a día usá la bitácora de notas.
+            </div>
           </div>
         </div>
         <div className="modal-foot">
@@ -3015,6 +3207,93 @@ function ClienteEditor({ customer, store, onClose, onSaved }) {
           <button className="btn-primary" onClick={guardar} disabled={saving}>{saving ? "Guardando…" : "Guardar cambios"}</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// Bitácora de notas del cliente: cada nota queda fechada y firmada por quien la
+// escribió. Se guarda al instante (sin pasar por el editor) porque es lo que más
+// se usa en el mostrador: "avisar cuando llegue melena", "paga los viernes", etc.
+function ClienteNotas({ customer, store }) {
+  const [texto, setTexto] = useStateA("");
+  const [guardando, setGuardando] = useStateA(false);
+  const puedeEditar = store.can("clientes.editar");
+
+  const notas = useMemoA(
+    () => [...(customer.notasLog || [])].sort((a, b) => b.ts - a.ts),
+    [customer.notasLog]
+  );
+  const persistir = (lista) => {
+    setGuardando(true);
+    store.updateCustomerInfo((customer.orders || []).map((o) => o.id), { notasLog: lista });
+    setGuardando(false);
+  };
+  const agregar = () => {
+    const t = texto.trim();
+    if (!t) return;
+    persistir([...(customer.notasLog || []), {
+      id: "n" + Date.now() + Math.random().toString(36).slice(2, 6),
+      ts: Date.now(), texto: t, autor: store.userEmail || "admin",
+    }]);
+    setTexto("");
+  };
+  const borrar = (id) => {
+    if (!confirm("¿Eliminar esta nota?")) return;
+    persistir((customer.notasLog || []).filter((n) => n.id !== id));
+  };
+
+  const fechaHora = (ts) => new Date(ts).toLocaleString("es-AR", {
+    day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+
+  return (
+    <div style={{ marginBottom: 22 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginBottom: 8 }}>
+        Bitácora de notas {notas.length > 0 && <span style={{ color: "var(--primary)" }}>({notas.length})</span>}
+      </div>
+
+      {puedeEditar && (
+        <div style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 10 }}>
+          <textarea
+            rows="2" value={texto} onChange={(e) => setTexto(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); agregar(); } }}
+            placeholder="Agregar una nota: acuerdos, reclamos, preferencias, seguimiento…"
+            style={{
+              flex: 1, resize: "vertical", padding: "9px 12px", fontSize: 13, fontFamily: "inherit",
+              border: "1px solid var(--line-2)", borderRadius: 6, background: "var(--bg-1)", color: "var(--ink-1)",
+            }}/>
+          <button className="btn-primary" style={{ fontSize: 12, padding: "10px 16px", flexShrink: 0 }}
+            onClick={agregar} disabled={!texto.trim() || guardando}>
+            Agregar nota
+          </button>
+        </div>
+      )}
+
+      {notas.length === 0 ? (
+        <div style={{ fontSize: 12, color: "var(--ink-3)", padding: "6px 0" }}>
+          Todavía no hay notas para este cliente.
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {notas.map((n) => (
+            <div key={n.id} style={{
+              display: "flex", gap: 12, alignItems: "flex-start", padding: "9px 12px",
+              background: "var(--bg-2)", border: "1px solid var(--line-2)", borderRadius: 6,
+            }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, color: "var(--ink-1)", whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{n.texto}</div>
+                <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>
+                  {fechaHora(n.ts)}{n.autor ? " · " + n.autor : ""}
+                </div>
+              </div>
+              {puedeEditar && (
+                <button onClick={() => borrar(n.id)} title="Eliminar nota"
+                  style={{ background: "none", border: 0, cursor: "pointer", color: "var(--ink-3)", fontSize: 16, lineHeight: 1, padding: 2, flexShrink: 0 }}>×</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -3032,6 +3311,20 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
   const orders = useMemoA(() => [...(customer.orders || [])].sort((a, b) => b.ts - a.ts), [customer.orders]);
   const remitoOrder = remitoOrderId ? store.orders.find((o) => o.id === remitoOrderId) : null;
 
+  // Qué compra este cliente: top 5 productos por unidades, sumando todos sus pedidos.
+  const topProductos = useMemoA(() => {
+    const acc = new Map();
+    (customer.orders || []).forEach((o) => (o.items || []).forEach((i) => {
+      const nombre = [i.productName || i.name || i.title, i.presLabel].filter(Boolean).join(" · ") || "Sin nombre";
+      const prev = acc.get(nombre) || { nombre, qty: 0, monto: 0 };
+      prev.qty += Number(i.qty) || 0;
+      prev.monto += (Number(i.price) || 0) * (Number(i.qty) || 0);
+      acc.set(nombre, prev);
+    }));
+    return [...acc.values()].sort((a, b) => b.qty - a.qty).slice(0, 5);
+  }, [customer.orders]);
+
+  const cumple = cumpleInfo(customer.cumple);
   const statusColorMap = { pagado: "#2a9d5c", parcial: "#e8a317", pendiente: "#c0392b", "cuenta-corriente": "#1c6cae", anulado: "var(--ink-3)" };
   const fechaCorta = (ts) => new Date(ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" });
 
@@ -3040,16 +3333,43 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
       <div style={{ padding: 24 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, marginBottom: 18 }}>
           <div>
-            <h3 style={{ fontFamily: "var(--display)", fontSize: 24, fontWeight: 500, margin: 0 }}>{customer.name || "Sin nombre"}</h3>
-            <div style={{ fontSize: 12, color: "var(--ink-3)", marginTop: 5, lineHeight: 1.6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <h3 style={{ fontFamily: "var(--display)", fontSize: 24, fontWeight: 500, margin: 0 }}>{customer.name || "Sin nombre"}</h3>
+              {customer.categoria && <span className="tag green">{categoriaLabel(customer.categoria)}</span>}
+              {!customer.activo && <span className="tag red">Inactivo</span>}
+              {customer.totalPending > 0 && <span className="tag amber">Debe {fmtPrice(customer.totalPending)}</span>}
+            </div>
+            {customer.tags.length > 0 && (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                {customer.tags.map((t) => <span key={t} className="tag">{t}</span>)}
+              </div>
+            )}
+            <div style={{ fontSize: 12, color: "var(--ink-3)", marginTop: 8, lineHeight: 1.6 }}>
               {customer.dni && <span>DNI {customer.dni} · </span>}
               {customer.email && <span>{customer.email} · </span>}
               {customer.contact && <span>{customer.contact}</span>}
-              {(customer.domicilio || customer.city) && (
-                <div>📍 {[customer.domicilio, customer.city, customer.postalCode].filter(Boolean).join(", ")}</div>
+              {customer.instagram && (
+                <span> · <a href={`https://instagram.com/${customer.instagram}`} target="_blank" rel="noreferrer"
+                  style={{ color: "var(--primary)" }}>@{customer.instagram}</a></span>
+              )}
+              {(customer.razonSocial || customer.condIva) && (
+                <div>🧾 {[customer.razonSocial, customer.condIva].filter(Boolean).join(" · ")}</div>
+              )}
+              {(customer.domicilio || customer.city || customer.provincia) && (
+                <div>📍 {[customer.domicilio, customer.city, customer.provincia, customer.postalCode].filter(Boolean).join(", ")}</div>
+              )}
+              {cumple && (
+                <div>
+                  🎂 {cumple.label} ({cumple.edad} años)
+                  {cumple.esHoy
+                    ? <strong style={{ color: "var(--primary)" }}> — ¡es hoy!</strong>
+                    : cumple.proximo ? <span style={{ color: "var(--primary)" }}> — en {cumple.faltan} días</span> : null}
+                </div>
               )}
               <div>
                 Cliente desde {fechaCorta(customer.firstOrder)} · última compra {fechaCorta(customer.lastOrder)}
+                {" "}({customer.diasSinComprar === 0 ? "hoy" : `hace ${customer.diasSinComprar} días`})
+                {customer.canal && <span> · llegó por {customer.canal}</span>}
               </div>
             </div>
             {customer.notasCliente && (
@@ -3059,6 +3379,14 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
             )}
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
+            {waNumber(customer.contact) && (
+              <a className="btn-ghost" style={{ fontSize: 12, padding: "8px 14px" }} title="Escribirle por WhatsApp"
+                href={`https://wa.me/${waNumber(customer.contact)}`} target="_blank" rel="noreferrer">WhatsApp</a>
+            )}
+            {customer.email && (
+              <a className="btn-ghost" style={{ fontSize: 12, padding: "8px 14px" }} title="Enviarle un mail"
+                href={`mailto:${customer.email}`}>Email</a>
+            )}
             {puedeEditar && (
               <button className="btn-primary" style={{ fontSize: 12, padding: "8px 14px" }} onClick={() => setEditing(true)}>
                 Editar datos
@@ -3070,15 +3398,39 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
 
         {/* Resumen del estado de cuenta */}
         <div style={{
-          display: "grid", gridTemplateColumns: `repeat(${customer.creditAvailable > 0 ? 5 : 4}, 1fr)`,
+          display: "grid", gridTemplateColumns: `repeat(${customer.creditAvailable > 0 ? 6 : 5}, minmax(0, 1fr))`,
           gap: 12, padding: "14px 16px", background: "var(--bg-2)", borderRadius: 8, marginBottom: 18,
         }}>
           <CCStat label="Pedidos" value={String(customer.orderCount)}/>
           <CCStat label="Total comprado" value={fmtPrice(customer.totalSpent)}/>
+          <CCStat label="Ticket promedio" value={fmtPrice(customer.ticketPromedio)}/>
           <CCStat label="Total pagado" value={fmtPrice(customer.totalPaid)} color="#2a9d5c"/>
           <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
           {customer.creditAvailable > 0 && <CCStat label="Crédito a favor" value={fmtPrice(customer.creditAvailable)} color="#1c6cae"/>}
         </div>
+
+        {/* Bitácora de notas */}
+        <ClienteNotas customer={customer} store={store}/>
+
+        {/* Qué compra habitualmente */}
+        {topProductos.length > 0 && (
+          <div style={{ marginBottom: 22 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginBottom: 8 }}>
+              Lo que más compra
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {topProductos.map((p) => (
+                <div key={p.nombre} style={{
+                  padding: "7px 12px", background: "var(--bg-2)", border: "1px solid var(--line-2)",
+                  borderRadius: 6, fontSize: 12, color: "var(--ink-2)",
+                }}>
+                  <strong>{p.nombre}</strong>
+                  <span style={{ color: "var(--ink-3)" }}> · {p.qty} u. · {fmtPrice(p.monto)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Historial de pedidos */}
         <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginBottom: 8 }}>
@@ -3150,18 +3502,65 @@ function AdminClientes({ store }) {
   const [selectedKeys, setSelectedKeys] = useStateA(() => new Set());
   const [detailKey, setDetailKey] = useStateA(null); // cliente con la ficha abierta
 
+  const [fCategoria, setFCategoria] = useStateA("todas");
+  const [fTag, setFTag] = useStateA("todas");
+  const [fSaldo, setFSaldo] = useStateA("todos");   // todos | con-saldo | sin-saldo | con-credito
+  const [fEstado, setFEstado] = useStateA("activos"); // activos | inactivos | todos
+  const [orden, setOrden] = useStateA({ campo: "lastOrder", dir: "desc" });
+
   const customers = useMemoA(() => groupCustomersFromOrders(store.orders), [store.orders]);
+
+  // Todas las etiquetas en uso, para el desplegable de filtro.
+  const tagsEnUso = useMemoA(() => {
+    const set = new Set();
+    customers.forEach((c) => c.tags.forEach((t) => set.add(t)));
+    return [...set].sort((a, b) => a.localeCompare(b, "es"));
+  }, [customers]);
+
   const filtered = useMemoA(() => {
-    if (!search.trim()) return customers;
-    const q = search.toLowerCase();
-    return customers.filter(c =>
-      (c.name || "").toLowerCase().includes(q) ||
-      (c.dni || "").toLowerCase().includes(q) ||
-      (c.email || "").toLowerCase().includes(q) ||
-      (c.contact || "").toLowerCase().includes(q) ||
-      (c.city || "").toLowerCase().includes(q)
-    );
-  }, [customers, search]);
+    const q = search.trim().toLowerCase();
+    let list = customers.filter((c) => {
+      if (fEstado === "activos"   && !c.activo) return false;
+      if (fEstado === "inactivos" &&  c.activo) return false;
+      if (fCategoria !== "todas" && (c.categoria || "") !== fCategoria) return false;
+      if (fTag !== "todas" && !c.tags.some((t) => t === fTag)) return false;
+      if (fSaldo === "con-saldo"   && !(c.totalPending > 0)) return false;
+      if (fSaldo === "sin-saldo"   && c.totalPending > 0) return false;
+      if (fSaldo === "con-credito" && !(c.creditAvailable > 0)) return false;
+      if (!q) return true;
+      // La búsqueda alcanza también a las etiquetas y a las notas: así se puede
+      // encontrar "el que pidió reishi" sin acordarse del nombre.
+      return [
+        c.name, c.dni, c.email, c.contact, c.city, c.provincia, c.razonSocial,
+        c.instagram, c.notasCliente, c.tags.join(" "),
+        (c.notasLog || []).map((n) => n.texto).join(" "),
+      ].some((v) => (v || "").toString().toLowerCase().includes(q));
+    });
+    const dir = orden.dir === "asc" ? 1 : -1;
+    const val = (c) => {
+      const v = c[orden.campo];
+      return typeof v === "string" ? v.toLowerCase() : (Number(v) || 0);
+    };
+    return list.sort((a, b) => {
+      const va = val(a), vb = val(b);
+      if (va < vb) return -1 * dir;
+      if (va > vb) return 1 * dir;
+      return 0;
+    });
+  }, [customers, search, fCategoria, fTag, fSaldo, fEstado, orden]);
+
+  // Clic en un encabezado: ordena por esa columna, y alterna la dirección si ya estaba.
+  const ordenarPor = (campo) => setOrden((o) =>
+    o.campo === campo ? { campo, dir: o.dir === "asc" ? "desc" : "asc" } : { campo, dir: campo === "name" ? "asc" : "desc" });
+  const ThOrden = ({ campo, children, align }) => (
+    <th onClick={() => ordenarPor(campo)} style={{ cursor: "pointer", userSelect: "none", textAlign: align || "left" }}
+      title="Ordenar por esta columna">
+      {children}{orden.campo === campo ? (orden.dir === "asc" ? " ▲" : " ▼") : ""}
+    </th>
+  );
+
+  const conSaldo = useMemoA(() => customers.filter((c) => c.totalPending > 0).length, [customers]);
+  const inactivos = useMemoA(() => customers.filter((c) => !c.activo).length, [customers]);
 
   // Cliente cuya ficha está abierta. Se relee de `customers` en cada render para
   // que la ficha se actualice sola al editar los datos o registrar un pago.
@@ -3184,17 +3583,25 @@ function AdminClientes({ store }) {
     const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
     exportCustomersAsExcel(selected, `clientes_${stamp}.xls`);
   };
+  // "Exportar todos" respeta los filtros: si filtraste por etiqueta o saldo, es eso
+  // lo que se baja (para armar la campaña o la lista de cobranza del día).
   const exportAll = () => {
     const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-    exportCustomersAsExcel(customers, `clientes_todos_${stamp}.xls`);
+    exportCustomersAsExcel(filtered, `clientes_todos_${stamp}.xls`);
   };
+
+  const selectStyle = { border: "1px solid var(--line-2)", borderRadius: 6, padding: "8px 10px", fontSize: 12, background: "var(--bg-1)", color: "var(--ink-1)" };
 
   return (
     <div>
       <div className="admin-head">
         <div>
           <h1>Clientes</h1>
-          <div className="sub">{customers.length} clientes únicos derivados de los pedidos.</div>
+          <div className="sub">
+            {customers.length} clientes únicos derivados de los pedidos
+            {conSaldo > 0 && <> · <strong style={{ color: "#c0392b" }}>{conSaldo} con saldo pendiente</strong></>}
+            {inactivos > 0 && <> · {inactivos} inactivos</>}
+          </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           {selectedKeys.size > 0 && (
@@ -3202,17 +3609,39 @@ function AdminClientes({ store }) {
               Exportar {selectedKeys.size} seleccionados
             </button>
           )}
-          <button className="btn-ghost" onClick={exportAll}>Exportar todos</button>
+          <button className="btn-ghost" onClick={exportAll}>Exportar {filtered.length === customers.length ? "todos" : "los filtrados"}</button>
         </div>
       </div>
 
       <div className="panel">
-        <div className="panel-head">
+        <div className="panel-head" style={{ flexWrap: "wrap", gap: 8 }}>
           <input
-            type="text" placeholder="Buscar por nombre, DNI, email, contacto…"
+            type="text" placeholder="Buscar por nombre, DNI, email, contacto, etiqueta o nota…"
             value={search} onChange={(e) => setSearch(e.target.value)}
-            style={{border: "1px solid var(--line-2)", borderRadius: 6, padding: "8px 12px", fontSize: 13, width: 360}}
+            style={{border: "1px solid var(--line-2)", borderRadius: 6, padding: "8px 12px", fontSize: 13, width: 320}}
           />
+          <select value={fCategoria} onChange={(e) => setFCategoria(e.target.value)} style={selectStyle} title="Filtrar por categoría">
+            <option value="todas">Todas las categorías</option>
+            {CATEGORIAS_CLIENTE.filter((c) => c.id).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            <option value="">Sin clasificar</option>
+          </select>
+          {tagsEnUso.length > 0 && (
+            <select value={fTag} onChange={(e) => setFTag(e.target.value)} style={selectStyle} title="Filtrar por etiqueta">
+              <option value="todas">Todas las etiquetas</option>
+              {tagsEnUso.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          )}
+          <select value={fSaldo} onChange={(e) => setFSaldo(e.target.value)} style={selectStyle} title="Filtrar por estado de cuenta">
+            <option value="todos">Cualquier saldo</option>
+            <option value="con-saldo">Con saldo pendiente</option>
+            <option value="sin-saldo">Sin deuda</option>
+            <option value="con-credito">Con crédito a favor</option>
+          </select>
+          <select value={fEstado} onChange={(e) => setFEstado(e.target.value)} style={selectStyle} title="Activos o archivados">
+            <option value="activos">Activos</option>
+            <option value="inactivos">Inactivos</option>
+            <option value="todos">Activos e inactivos</option>
+          </select>
           <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--ink-3)", fontFamily: "var(--mono)" }}>
             {filtered.length} de {customers.length}
           </span>
@@ -3229,15 +3658,15 @@ function AdminClientes({ store }) {
                   <th style={{ width: 32 }}>
                     <input type="checkbox" checked={allVisibleSelected} onChange={toggleAll} style={{ cursor: "pointer" }}/>
                   </th>
-                  <th>Cliente</th>
+                  <ThOrden campo="name">Cliente</ThOrden>
                   <th>DNI</th>
-                  <th>Email</th>
                   <th>Contacto</th>
-                  <th style={{ textAlign: "right" }}>Pedidos</th>
-                  <th style={{ textAlign: "right" }}>Total</th>
-                  <th style={{ textAlign: "right" }}>Pagado</th>
-                  <th style={{ textAlign: "right" }}>Saldo</th>
-                  <th>Última compra</th>
+                  <th>Etiquetas</th>
+                  <ThOrden campo="orderCount" align="right">Pedidos</ThOrden>
+                  <ThOrden campo="totalSpent" align="right">Total</ThOrden>
+                  <ThOrden campo="ticketPromedio" align="right">Ticket prom.</ThOrden>
+                  <ThOrden campo="totalPending" align="right">Saldo</ThOrden>
+                  <ThOrden campo="lastOrder">Última compra</ThOrden>
                 </tr>
               </thead>
               <tbody>
@@ -3259,21 +3688,52 @@ function AdminClientes({ store }) {
                       <input type="checkbox" checked={selectedKeys.has(c.key)} onChange={() => toggle(c.key)} style={{ cursor: "pointer" }}/>
                     </td>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{c.name || "—"}</div>
-                      <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{c.city}</div>
+                      <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
+                        {c.name || "—"}
+                        {!c.activo && <span style={{ fontSize: 10, color: "var(--ink-3)", fontWeight: 400 }}>(inactivo)</span>}
+                        {c.notasLog.length > 0 && (
+                          <span title={`${c.notasLog.length} nota${c.notasLog.length !== 1 ? "s" : ""} en la bitácora`}
+                            style={{ fontSize: 10, color: "var(--primary)" }}>📝 {c.notasLog.length}</span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 11, color: "var(--ink-3)" }}>
+                        {[c.categoria ? categoriaLabel(c.categoria) : "", c.city].filter(Boolean).join(" · ")}
+                      </div>
                     </td>
                     <td className="mono" style={{ fontSize: 11 }}>{c.dni || "—"}</td>
-                    <td style={{ fontSize: 12 }}>{c.email || "—"}</td>
-                    <td style={{ fontSize: 12 }}>{c.contact || "—"}</td>
+                    <td style={{ fontSize: 12 }}>
+                      <div>{c.contact || "—"}</div>
+                      {c.email && <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{c.email}</div>}
+                    </td>
+                    <td>
+                      {c.tags.length === 0 ? <span style={{ color: "var(--ink-3)", fontSize: 12 }}>—</span> : (
+                        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                          {c.tags.slice(0, 3).map((t) => <span key={t} className="tag">{t}</span>)}
+                          {c.tags.length > 3 && <span style={{ fontSize: 11, color: "var(--ink-3)" }}>+{c.tags.length - 3}</span>}
+                        </div>
+                      )}
+                    </td>
                     <td style={{ textAlign: "right" }} className="mono">{c.orderCount}</td>
                     <td style={{ textAlign: "right" }} className="mono">{fmtPrice(c.totalSpent)}</td>
-                    <td style={{ textAlign: "right", color: "#2a9d5c" }} className="mono">{fmtPrice(c.totalPaid)}</td>
+                    <td style={{ textAlign: "right" }} className="mono">{fmtPrice(c.ticketPromedio)}</td>
                     <td style={{ textAlign: "right", color: c.totalPending > 0 ? "#c0392b" : "var(--ink-3)", fontWeight: c.totalPending > 0 ? 700 : 400 }} className="mono">
                       {fmtPrice(c.totalPending)}
                     </td>
-                    <td style={{ fontSize: 12 }}>{new Date(c.lastOrder).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}</td>
+                    <td style={{ fontSize: 12 }}>
+                      <div>{new Date(c.lastOrder).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}</div>
+                      <div style={{ fontSize: 11, color: "var(--ink-3)" }}>
+                        {c.diasSinComprar === 0 ? "hoy" : `hace ${c.diasSinComprar} d.`}
+                      </div>
+                    </td>
                   </tr>
                 ))}
+                {filtered.length === 0 && (
+                  <tr>
+                    <td colSpan={10} style={{ padding: 40, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>
+                      Ningún cliente coincide con la búsqueda y los filtros aplicados.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -5383,5 +5843,5 @@ Object.assign(window, {
   AdminBanners, BannerEditor, AdminOrders, AdminConfig,
   AdminDiscountCodes, DiscountCodeEditor, AdminShell,
   AdminUsuarios, UserEditor, PermisosPicker,
-  AdminClientes, ClienteDetail, ClienteEditor, ClienteSearchSelect,
+  AdminClientes, ClienteDetail, ClienteEditor, ClienteNotas, ClienteSearchSelect,
 });
