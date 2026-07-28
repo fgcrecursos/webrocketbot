@@ -10,6 +10,37 @@ const slug = (s) => s.toString().toLowerCase().normalize("NFD").replace(/[\u0300
 // Normaliza para b\u00fasquedas: min\u00fasculas y SIN tildes ("C\u00e1psulas" == "Capsulas").
 const searchNormalize = (s) => (s == null ? "" : s.toString()).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
+// Traduce los errores del alta de usuarios a algo accionable. Los mensajes crudos
+// de Supabase ("email rate limit exceeded", "42P17") no le dicen nada a quien est\u00e1
+// cargando un usuario, y sin el detalle no se sabe si hay que esperar, revisar
+// permisos o correr una migraci\u00f3n. Siempre se conserva el texto original al final.
+function explicarErrorAlta(err, contexto) {
+  const msg    = String((err && (err.message || err.msg)) || err || "").trim();
+  const codigo = String((err && (err.code || err.status)) || "");
+  const t      = msg.toLowerCase();
+
+  let ayuda = "";
+  if (/rate limit|too many requests/.test(t) || codigo === "429") {
+    ayuda = "Supabase limita los mails de confirmaci\u00f3n por hora y ya se alcanz\u00f3 el tope. " +
+            "Esper\u00e1 un rato y reintent\u00e1, o desactiv\u00e1 'Confirm email' en Authentication \u2192 Providers \u2192 Email " +
+            "(o configur\u00e1 un SMTP propio) para que las altas no dependan del env\u00edo de mails.";
+  } else if (/infinite recursion/.test(t) || codigo === "42P17") {
+    ayuda = "La pol\u00edtica RLS de la tabla de usuarios se consulta a s\u00ed misma. Hay que corregirla en la base.";
+  } else if (/row-level security|violates/.test(t) || codigo === "42501") {
+    ayuda = "Tu usuario no figura como superadmin ACTIVO en la tabla ss_users, as\u00ed que la base rechaza la escritura " +
+            "aunque el panel te deje entrar por el fallback de SS_SUPERADMINS. Hay que cargar tu fila con rol 'superadmin'.";
+  } else if (/schema cache|does not exist|relation .* does not exist/.test(t) || codigo === "42P01") {
+    ayuda = "Falta la tabla en la base: hay que correr la migraci\u00f3n de usuarios (ss_users.sql).";
+  } else if (/password/.test(t)) {
+    ayuda = "Supabase rechaz\u00f3 la contrase\u00f1a: revis\u00e1 el largo m\u00ednimo configurado en Authentication \u2192 Policies.";
+  } else if (/invalid|email/.test(t) && /format|valid/.test(t)) {
+    ayuda = "El email no tiene un formato v\u00e1lido para Supabase.";
+  }
+
+  const detalle = [msg, codigo && `(c\u00f3digo ${codigo})`].filter(Boolean).join(" ");
+  return [contexto + ".", ayuda, detalle && "Detalle: " + detalle].filter(Boolean).join(" ");
+}
+
 // Normaliza las presentaciones de cada producto:
 //  1) Descarta presentaciones basura (sin label) para que no lleguen a la tienda
 //     \u2014 protege del bug de datos aunque la DB todav\u00eda tenga la fila vac\u00eda.
@@ -236,18 +267,23 @@ function useStore() {
         if (/already|registered|exists/i.test(error.message)) {
           authWarning = "Ya existía una cuenta con ese email: se mantuvo su contraseña actual y solo se asignaron los permisos.";
         } else {
-          return { error: "No se pudo crear la cuenta de acceso: " + error.message };
+          console.error("❌ Alta de usuario (signUp):", error);
+          return { error: explicarErrorAlta(error, "No se pudo crear la cuenta de acceso") };
         }
       }
     } catch (err) {
-      return { error: "No se pudo crear la cuenta de acceso: " + (err?.message || err) };
+      console.error("❌ Alta de usuario (signUp):", err);
+      return { error: explicarErrorAlta(err, "No se pudo crear la cuenta de acceso") };
     }
 
     const { error: rowErr } = await window.sb.from("ss_users").upsert({
       email: mail, nombre: nombre || "", rol: rol || "lectura",
       permisos: permisos || [], activo: true,
     });
-    if (rowErr) return { error: "La cuenta se creó, pero no se pudieron guardar los permisos: " + rowErr.message };
+    if (rowErr) {
+      console.error("❌ Alta de usuario (ss_users):", rowErr);
+      return { error: explicarErrorAlta(rowErr, "La cuenta de acceso se creó, pero no se pudieron guardar los permisos") };
+    }
 
     await reloadUsers();
     return { ok: true, warning: authWarning };
