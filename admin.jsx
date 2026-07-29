@@ -15,6 +15,12 @@ const tipoClienteDe = (o) => {
 };
 const TIPO_CLIENTE_LABEL = { minorista: "Minorista", mayorista: "Mayorista", distribuidor: "Distribuidor / Dietética" };
 
+// Estados de un pedido, en el orden en que avanza. El valor es lo que se guarda en la
+// columna `status` de ss_orders (sin tildes ni espacios); la etiqueta es lo que se ve.
+const ESTADOS_PEDIDO = ["nuevo", "confirmado", "preparacion", "enviado", "entregado"];
+const ESTADO_PEDIDO_LABEL = { preparacion: "en preparación" };
+const estadoLabel = (s) => ESTADO_PEDIDO_LABEL[s] || s || "nuevo";
+
 // Costos de envío por defecto para remitos (coinciden con la tienda / store.jsx).
 const REMITO_SHIP_SUCURSAL  = 5500;
 const REMITO_SHIP_DOMICILIO = 8000;
@@ -345,7 +351,7 @@ function AdminDashboard({ store }) {
                     <td>{o.name || "—"}<div style={{fontSize: 11, color: "var(--ink-3)"}}>{o.city}</div></td>
                     <td>{o.items.reduce((s, i) => s + i.qty, 0)} prod.</td>
                     <td className="mono">{fmtPrice(o.total)}</td>
-                    <td><span className="tag amber">{o.status}</span></td>
+                    <td><span className="tag amber">{estadoLabel(o.status)}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -2280,9 +2286,9 @@ function AdminOrders({ store }) {
       <div className="panel">
         <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
           <div className="chip-row">
-            {["todos", "nuevo", "confirmado", "enviado", "entregado"].map((s) => (
+            {["todos", ...ESTADOS_PEDIDO].map((s) => (
               <button key={s} className={"chip" + (filter === s ? " is-active" : "")} onClick={() => setFilter(s)}>
-                {s}{s === "nuevo" && nuevosCount > 0 ? ` (${nuevosCount})` : ""}
+                {estadoLabel(s)}{s === "nuevo" && nuevosCount > 0 ? ` (${nuevosCount})` : ""}
               </button>
             ))}
           </div>
@@ -2395,7 +2401,7 @@ function AdminOrders({ store }) {
                     {esAnulado ? (
                       <span style={{ fontSize: 11, fontWeight: 700, color: "#c0392b", textTransform: "uppercase" }}>anulado</span>
                     ) : !canEstado ? (
-                      <span style={{ fontSize: 11, fontWeight: 700, color: esConfirmado ? "#2a7a47" : "var(--ink-2)", textTransform: "uppercase" }}>{o.status}</span>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: esConfirmado ? "#2a7a47" : "var(--ink-2)", textTransform: "uppercase" }}>{estadoLabel(o.status)}</span>
                     ) : (
                       <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{
                         padding: "4px 8px", fontSize: 11, borderRadius: 4, fontWeight: esConfirmado ? 700 : 400,
@@ -2403,10 +2409,7 @@ function AdminOrders({ store }) {
                         background: esConfirmado ? "#e9f7ee" : "white",
                         color: esConfirmado ? "#2a7a47" : "var(--ink-1)",
                       }}>
-                        <option value="nuevo">nuevo</option>
-                        <option value="confirmado">confirmado</option>
-                        <option value="enviado">enviado</option>
-                        <option value="entregado">entregado</option>
+                        {ESTADOS_PEDIDO.map((s) => <option key={s} value={s}>{estadoLabel(s)}</option>)}
                       </select>
                     )}
                   </td>
@@ -3466,7 +3469,7 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
                       <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(total)}</td>
                       <td className="mono" style={{ textAlign: "right", color: "#2a9d5c" }}>{fmtPrice(paid)}</td>
                       <td className="mono" style={{ textAlign: "right", fontWeight: saldo > 0 ? 700 : 400, color: saldo > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(saldo)}</td>
-                      <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: o.status === "anulado" ? "#c0392b" : o.status === "entregado" ? "#2a7a47" : "var(--ink-2)" }}>{o.status || "nuevo"}</span></td>
+                      <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: o.status === "anulado" ? "#c0392b" : o.status === "entregado" ? "#2a7a47" : "var(--ink-2)" }}>{estadoLabel(o.status)}</span></td>
                       <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: statusColorMap[pago] || "var(--ink-3)" }}>{pago === "cuenta-corriente" ? "cta. corriente" : pago}</span></td>
                       <td>
                         {puedeVerRemito && (
