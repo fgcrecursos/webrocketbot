@@ -4054,6 +4054,60 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   const statusColorMap = { pagado: "#2a9d5c", parcial: "#e8a317", pendiente: "#c0392b", "cuenta-corriente": "#1c6cae", anulado: "var(--ink-3)" };
   const statusTextMap = { "cuenta-corriente": "cta. corriente" };
 
+  // Historial consolidado: pedidos, pagos y notas de crédito de TODOS los pedidos
+  // del cliente (no se filtra por mes: es un registro de auditoría, no debe
+  // "desaparecer" cambiando el filtro). Cada evento linkea al modal donde vive
+  // el detalle completo y se puede editar.
+  const historyItems = useMemoA(() => {
+    const items = [];
+    (customer.orders || []).forEach((o) => {
+      const remitoNum = o.remito?.numero || o.id;
+      items.push({
+        ts: o.ts, type: "pedido", orderId: o.id,
+        label: `Pedido nuevo · remito ${remitoNum}`,
+        amount: Number(o.total) || 0,
+      });
+      (o.payments || []).forEach((p) => {
+        items.push({
+          ts: p.ts || o.ts, type: p.esCredito ? "credito-aplicado" : "pago", orderId: o.id,
+          label: `${p.esCredito ? "Crédito aplicado" : "Pago"} (${p.metodo || "—"}) · remito ${remitoNum}`,
+          text: p.notas || null,
+          amount: Number(p.monto) || 0,
+        });
+      });
+      (o.creditNotes || []).forEach((n) => {
+        items.push({
+          ts: n.ts, type: "nota-credito", orderId: o.id,
+          label: `Nota de crédito ${n.numero || n.id}${n.alcance === "general" ? " (general)" : ` · remito ${remitoNum}`}`,
+          text: n.motivo || null,
+          amount: Number(n.monto) || 0,
+          extra: n.remanente > 0 ? `Quedó ${fmtPrice(n.remanente)} de crédito a favor` : null,
+        });
+      });
+      if (o.adminNotes && o.adminNotes.trim()) {
+        items.push({
+          ts: o.ts, type: "nota-interna", orderId: o.id,
+          label: `Nota interna · remito ${remitoNum}`,
+          text: o.adminNotes,
+        });
+      }
+    });
+    return items.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  }, [customer.orders]);
+
+  const historyBadge = {
+    pedido: { label: "Pedido", bg: "var(--bg-2)", color: "var(--ink-2)" },
+    pago: { label: "Pago", bg: "#e8f6ee", color: "#2a9d5c" },
+    "credito-aplicado": { label: "Crédito aplicado", bg: "#eaf3fb", color: "#1c6cae" },
+    "nota-credito": { label: "Nota de crédito", bg: "#eaf3fb", color: "#1c6cae" },
+    "nota-interna": { label: "Nota interna", bg: "var(--bg-2)", color: "var(--ink-3)" },
+  };
+
+  const openHistoryItem = (it) => {
+    if (it.type === "nota-credito") setCreditNoteOrderId(it.orderId);
+    else if (it.type === "pago" || it.type === "credito-aplicado" || it.type === "pedido") setPaymentOrderId(it.orderId);
+  };
+
   return (
     <div style={{ padding: 24 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
@@ -4197,6 +4251,54 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
           </table>
         </div>
       )}
+
+      <div style={{ marginTop: 28 }}>
+        <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700, marginBottom: 8 }}>
+          Historial de la cuenta · {historyItems.length} evento{historyItems.length !== 1 ? "s" : ""}
+        </div>
+        {historyItems.length === 0 ? (
+          <p style={{ fontSize: 12, color: "var(--ink-3)" }}>Sin actividad registrada.</p>
+        ) : (
+          <div style={{ border: "1px solid var(--line)", borderRadius: 8, maxHeight: 380, overflowY: "auto" }}>
+            {historyItems.map((it, i) => {
+              const badge = historyBadge[it.type];
+              const clickable = it.type !== "nota-interna";
+              return (
+                <div
+                  key={i}
+                  onClick={clickable ? () => openHistoryItem(it) : undefined}
+                  style={{
+                    display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10,
+                    padding: "10px 14px", borderBottom: i < historyItems.length - 1 ? "1px solid var(--line)" : "none",
+                    cursor: clickable ? "pointer" : "default",
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{
+                        fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em",
+                        padding: "2px 6px", borderRadius: 4, background: badge.bg, color: badge.color,
+                      }}>{badge.label}</span>
+                      <span style={{ fontSize: 11, color: "var(--ink-3)" }}>
+                        {new Date(it.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 13, marginTop: 4 }}>{it.label}</div>
+                    {it.text && <div style={{ fontSize: 12, color: "var(--ink-2)", marginTop: 2, fontStyle: "italic" }}>{it.text}</div>}
+                    {it.extra && <div style={{ fontSize: 11, color: "#1c6cae", marginTop: 2 }}>{it.extra}</div>}
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
+                    {typeof it.amount === "number" && (
+                      <span className="mono" style={{ fontSize: 12, fontWeight: 700 }}>{fmtPrice(it.amount)}</span>
+                    )}
+                    {clickable && <span style={{ fontSize: 11, color: "var(--primary)", fontWeight: 600 }}>Ver →</span>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {paymentOrder && (
         <PaymentModal order={paymentOrder} store={store} onClose={() => setPaymentOrderId(null)}/>

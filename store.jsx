@@ -388,7 +388,13 @@ function useStore() {
       .then(({ error }) => {
         if (error) { console.error("❌ Error guardando pedido:", error.message); onError && onError(error); }
         else { console.log("✅ Pedido guardado:", order.id); onOk && onOk(); }
-      });
+      })
+      // Sin este catch, un fallo de red (no un error de Postgrest sino un reject de
+      // la promesa — offline, timeout, CORS) no corre el .then de arriba: no hay
+      // console.error NI alert, y el cambio queda solo en el estado local/optimista.
+      // Así se perdió una nota de crédito: se descargó el PDF (no depende de red) pero
+      // el upsert nunca llegó a la base y nadie se enteró.
+      .catch((err) => { console.error("❌ Error de red guardando pedido:", err?.message || err); onError && onError(err); });
   };
 
   // Reemplaza (o inserta) un pedido en el estado local + espejo + backup localStorage.
@@ -444,7 +450,8 @@ function useStore() {
   const deleteOrder = useCallback((id) => {
     commitOrders(ordersRef.current.filter((o) => o.id !== id));
     window.sb.from("ss_orders").delete().eq("id", id)
-      .then(({ error }) => { if (error) console.error("❌ Error eliminando pedido:", error.message); });
+      .then(({ error }) => { if (error) console.error("❌ Error eliminando pedido:", error.message); })
+      .catch((err) => console.error("❌ Error de red eliminando pedido:", err?.message || err));
   }, []);
 
   // updateOrderRemito: guarda los datos del remito dentro del pedido.
