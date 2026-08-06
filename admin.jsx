@@ -5578,6 +5578,326 @@ function AdminFacturacion({ store }) {
 }
 
 // =====================================================================
+// PRODUCTOS VENDIDOS — cuántas unidades salieron, de qué y cuándo.
+// ---------------------------------------------------------------------
+// Facturación mira PLATA (cobrado, pendiente, anulado). Esta sección mira
+// UNIDADES: qué productos se están yendo y cuáles no se mueven.
+//
+// Cuenta únicamente lo que salió por la tienda / los remitos de este panel.
+// Lo que se vende y se descuenta en la plataforma de stock se cuenta allá,
+// en su propia sección de Ventas: son dos canales distintos y mezclarlos
+// duplicaría unidades.
+// =====================================================================
+function AdminVentas({ store }) {
+  const [periodo, setPeriodo] = useStateA("mes-actual");
+  const [agrupar, setAgrupar] = useStateA("presentacion"); // "producto" | "presentacion"
+
+  const monthsWithOrders = useMemoA(() => {
+    const set = new Set();
+    (store.orders || []).forEach((o) => {
+      const d = new Date(o.ts);
+      if (isNaN(d.getTime())) return;
+      set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+    });
+    return Array.from(set).sort().reverse();
+  }, [store.orders]);
+
+  const monthLabel = (ym) => {
+    const [y, m] = ym.split("-");
+    const meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+    return `${meses[parseInt(m, 10) - 1]} ${y}`;
+  };
+
+  const bounds = useMemoA(() => {
+    const now = new Date();
+    const y = now.getFullYear(), m = now.getMonth();
+    if (periodo === "todo") return null;
+    if (periodo === "mes-actual")   return { from: new Date(y, m, 1).getTime(),   to: new Date(y, m+1, 1).getTime() - 1 };
+    if (periodo === "mes-anterior") return { from: new Date(y, m-1, 1).getTime(), to: new Date(y, m, 1).getTime() - 1 };
+    if (periodo === "ult-30")       return { from: Date.now() - 30*24*3600*1000,  to: Date.now() };
+    if (periodo === "anio")         return { from: new Date(y, 0, 1).getTime(),   to: new Date(y+1, 0, 1).getTime() - 1 };
+    if (/^\d{4}-\d{2}$/.test(periodo)) { const [yy, mm] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 }; }
+    return null;
+  }, [periodo]);
+
+  const periodoLabel = () => {
+    if (periodo === "todo") return "Histórico total";
+    if (periodo === "mes-actual") return "Mes en curso";
+    if (periodo === "mes-anterior") return "Mes anterior";
+    if (periodo === "ult-30") return "Últimos 30 días";
+    if (periodo === "anio") return "Año en curso";
+    if (/^\d{4}-\d{2}$/.test(periodo)) return monthLabel(periodo);
+    return "";
+  };
+
+  const data = useMemoA(() => {
+    const pedidos = (store.orders || []).filter((o) => {
+      if (o.status === "anulado") return false;
+      if (!bounds) return true;
+      const t = Number(o.ts) || 0;
+      return t >= bounds.from && t <= bounds.to;
+    });
+
+    const acc = new Map();       // producto (o producto+presentación) → totales
+    const porMes = new Map();    // AAAA-MM → unidades
+    const porTipo = { minorista: 0, mayorista: 0, distribuidor: 0 };
+    let unidades = 0, monto = 0, lineas = 0;
+
+    pedidos.forEach((o) => {
+      const tipo = tipoClienteDe(o);
+      const d = new Date(o.ts);
+      const ym = isNaN(d.getTime()) ? "—" : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      (o.items || []).forEach((it) => {
+        const qty = Number(it.qty) || 0;
+        if (!qty) return;
+        const importe = (Number(it.price) || 0) * qty;
+        const nombre = it.productName || "Sin nombre";
+        const pres = it.presLabel || "";
+        const key = agrupar === "producto" ? nombre : `${nombre}|||${pres}`;
+        const prev = acc.get(key) || { nombre, pres: agrupar === "producto" ? "" : pres, unidades: 0, devueltas: 0, monto: 0, pedidos: new Set(), ultima: 0 };
+        prev.unidades += qty;
+        prev.monto += importe;
+        prev.pedidos.add(o.id);
+        if ((Number(o.ts) || 0) > prev.ultima) prev.ultima = Number(o.ts) || 0;
+        acc.set(key, prev);
+
+        unidades += qty;
+        monto += importe;
+        lineas += 1;
+        porMes.set(ym, (porMes.get(ym) || 0) + qty);
+        porTipo[tipo] += qty;
+      });
+
+      // Las notas de crédito son devoluciones: se descuentan de lo vendido.
+      (o.creditNotes || []).forEach((n) => {
+        (n.lineas || []).forEach((l) => {
+          const qty = Number(l.qty) || 0;
+          if (!qty || !l.productName) return;
+          const key = agrupar === "producto" ? l.productName : `${l.productName}|||${l.presLabel || ""}`;
+          const prev = acc.get(key);
+          if (prev) prev.devueltas += qty;
+        });
+      });
+    });
+
+    const ranking = Array.from(acc.values())
+      .map((r) => ({ ...r, pedidos: r.pedidos.size, netas: r.unidades - r.devueltas }))
+      .sort((a, b) => b.unidades - a.unidades);
+
+    const devueltas = ranking.reduce((s, r) => s + r.devueltas, 0);
+
+    // Productos del catálogo que NO se vendieron en el período.
+    const vendidos = new Set(ranking.map((r) => r.nombre));
+    const sinMovimiento = (store.products || [])
+      .filter((p) => p.active !== false && !vendidos.has(p.name))
+      .map((p) => p.name);
+
+    return {
+      ranking, unidades, devueltas, monto, lineas,
+      pedidosCount: pedidos.length,
+      porMes: Array.from(porMes.entries()).sort((a, b) => a[0].localeCompare(b[0])),
+      porTipo, sinMovimiento,
+    };
+  }, [store.orders, store.products, bounds, agrupar]);
+
+  const maxUnidades = data.ranking[0]?.unidades || 0;
+
+  const exportar = () => {
+    const filas = data.ranking.map((r, i) => `
+      <tr>
+        <td>${i + 1}</td><td>${r.nombre}</td><td>${r.pres || ""}</td>
+        <td>${r.unidades}</td><td>${r.devueltas || 0}</td><td>${r.netas}</td>
+        <td>${r.pedidos}</td><td>${Math.round(r.monto)}</td>
+        <td>${r.ultima ? new Date(r.ultima).toLocaleDateString("es-AR") : ""}</td>
+      </tr>`).join("");
+    const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"/>
+<style>table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:5px 8px;font-family:Arial;font-size:12px}th{background:#efe8d8;font-weight:700}</style>
+</head><body>
+<h3>Somos Setas — Productos vendidos (tienda) · ${periodoLabel()}</h3>
+<table><thead><tr><th>#</th><th>Producto</th><th>Presentación</th><th>Unidades</th><th>Devueltas</th><th>Netas</th><th>Pedidos</th><th>Monto</th><th>Última venta</th></tr></thead>
+<tbody>${filas}</tbody></table></body></html>`;
+    const blob = new Blob(["﻿" + html], { type: "application/vnd.ms-excel" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `somos-setas-productos-vendidos-${periodo}.xls`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const card = (label, value, color, sub) => (
+    <div className="stat-card">
+      <div className="stat-label">{label}</div>
+      <div className="stat-val mono" style={{ fontSize: 26, fontFamily: "var(--mono)", color: color || "var(--ink)" }}>{value}</div>
+      {sub && <div className="stat-meta">{sub}</div>}
+    </div>
+  );
+
+  return (
+    <div>
+      <div className="admin-head">
+        <div>
+          <h1>Productos vendidos</h1>
+          <div className="sub">Cuántas unidades salieron por la tienda y los remitos, y de qué productos.</div>
+        </div>
+        <button className="btn-ghost" onClick={exportar} disabled={!data.ranking.length}>↓ Descargar Excel</button>
+      </div>
+
+      {/* Filtros */}
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+          <div className="chip-row" style={{ alignItems: "center", flexWrap: "wrap" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>Período:</span>
+            <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
+            <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
+            <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
+            <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
+            <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
+            {monthsWithOrders.length > 0 && (
+              <>
+                <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Mes:</span>
+                {monthsWithOrders.slice(0, 6).map((ym) => (
+                  <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => setPeriodo(ym)}>{monthLabel(ym)}</button>
+                ))}
+              </>
+            )}
+          </div>
+          <div className="chip-row" style={{ alignItems: "center" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>Agrupar por:</span>
+            <button className={"chip" + (agrupar === "presentacion" ? " is-active" : "")} onClick={() => setAgrupar("presentacion")}>Producto y presentación</button>
+            <button className={"chip" + (agrupar === "producto" ? " is-active" : "")} onClick={() => setAgrupar("producto")}>Solo producto</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Tarjetas */}
+      <div className="stat-grid">
+        {card("Unidades vendidas", data.unidades.toLocaleString("es-AR"), "var(--ink)", `${data.pedidosCount} pedidos · ${periodoLabel()}`)}
+        {card("Productos distintos", String(data.ranking.length), "var(--ink)", `${data.lineas} líneas de pedido`)}
+        {card("Devoluciones", data.devueltas.toLocaleString("es-AR"), data.devueltas > 0 ? "#c0392b" : "#2a9d5c", "unidades con nota de crédito")}
+        {card("Promedio por pedido", data.pedidosCount ? (Math.round((data.unidades / data.pedidosCount) * 10) / 10).toLocaleString("es-AR") : "—", "var(--ink)", "unidades por pedido")}
+      </div>
+
+      {/* Ranking */}
+      <div className="panel" style={{ marginTop: 24 }}>
+        <div className="panel-head"><h3>Ranking de productos · {periodoLabel()}</h3></div>
+        <div className="panel-body" style={{ overflowX: "auto" }}>
+          {data.ranking.length === 0 ? (
+            <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>
+              No hay ventas registradas en el período.
+            </div>
+          ) : (
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th style={{ width: 34 }}>#</th>
+                  <th>Producto</th>
+                  <th style={{ textAlign: "right" }}>Unidades</th>
+                  <th style={{ width: "18%" }}>Participación</th>
+                  <th style={{ textAlign: "right" }}>Devueltas</th>
+                  <th style={{ textAlign: "right" }}>Netas</th>
+                  <th style={{ textAlign: "right" }}>Pedidos</th>
+                  <th style={{ textAlign: "right" }}>Monto</th>
+                  <th>Última venta</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.ranking.map((r, i) => (
+                  <tr key={r.nombre + r.pres}>
+                    <td style={{ color: "var(--ink-3)" }}>{i + 1}</td>
+                    <td>
+                      <strong>{r.nombre}</strong>
+                      {r.pres && <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{r.pres}</div>}
+                    </td>
+                    <td className="mono" style={{ textAlign: "right", fontWeight: 700 }}>{r.unidades.toLocaleString("es-AR")}</td>
+                    <td>
+                      <div style={{ height: 7, borderRadius: 4, background: "var(--bg-2)", overflow: "hidden", minWidth: 70 }}>
+                        <div style={{ height: "100%", borderRadius: 4, background: "#ef7911", width: `${maxUnidades ? (r.unidades / maxUnidades) * 100 : 0}%` }}/>
+                      </div>
+                      <span style={{ fontSize: 10.5, color: "var(--ink-3)" }}>
+                        {data.unidades ? Math.round((r.unidades / data.unidades) * 1000) / 10 : 0}%
+                      </span>
+                    </td>
+                    <td className="mono" style={{ textAlign: "right", color: r.devueltas ? "#c0392b" : "var(--ink-3)" }}>{r.devueltas || "—"}</td>
+                    <td className="mono" style={{ textAlign: "right" }}>{r.netas.toLocaleString("es-AR")}</td>
+                    <td className="mono" style={{ textAlign: "right", color: "var(--ink-3)" }}>{r.pedidos}</td>
+                    <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(r.monto)}</td>
+                    <td style={{ fontSize: 11, color: "var(--ink-3)" }}>
+                      {r.ultima ? new Date(r.ultima).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "2-digit" }) : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, marginTop: 24 }}>
+        {/* Evolución mensual */}
+        <div className="panel">
+          <div className="panel-head"><h3>Unidades por mes</h3></div>
+          <div className="panel-body">
+            {data.porMes.length === 0 ? (
+              <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Sin datos en el período.</div>
+            ) : (
+              <table className="tbl">
+                <thead><tr><th>Mes</th><th style={{ textAlign: "right" }}>Unidades</th></tr></thead>
+                <tbody>
+                  {data.porMes.map(([ym, u]) => (
+                    <tr key={ym}>
+                      <td>{/^\d{4}-\d{2}$/.test(ym) ? monthLabel(ym) : ym}</td>
+                      <td className="mono" style={{ textAlign: "right" }}>{u.toLocaleString("es-AR")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+
+        {/* Por tipo de cliente */}
+        <div className="panel">
+          <div className="panel-head"><h3>Unidades por tipo de cliente</h3></div>
+          <div className="panel-body">
+            <table className="tbl">
+              <thead><tr><th>Tipo</th><th style={{ textAlign: "right" }}>Unidades</th><th style={{ textAlign: "right" }}>%</th></tr></thead>
+              <tbody>
+                {["minorista", "mayorista", "distribuidor"].map((t) => (
+                  <tr key={t}>
+                    <td>{TIPO_CLIENTE_LABEL[t]}</td>
+                    <td className="mono" style={{ textAlign: "right" }}>{data.porTipo[t].toLocaleString("es-AR")}</td>
+                    <td className="mono" style={{ textAlign: "right", color: "var(--ink-3)" }}>
+                      {data.unidades ? Math.round((data.porTipo[t] / data.unidades) * 1000) / 10 : 0}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Lo que no se movió */}
+      {data.sinMovimiento.length > 0 && (
+        <div className="panel" style={{ marginTop: 24 }}>
+          <div className="panel-head">
+            <h3>Sin ventas en el período ({data.sinMovimiento.length})</h3>
+          </div>
+          <div className="panel-body">
+            <div className="chip-row">
+              {data.sinMovimiento.map((n) => (
+                <span key={n} className="chip" style={{ cursor: "default" }}>{n}</span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// =====================================================================
 // USUARIOS — roles y permisos del panel
 // =====================================================================
 function PermisosPicker({ rol, permisos, onChange }) {
@@ -5884,6 +6204,7 @@ function AdminShell({ store, section }) {
     { id: "productos",   label: "Productos",       href: "#admin/productos" },
     { id: "banners",     label: "Banners",         href: "#admin/banners" },
     { id: "pedidos",     label: "Pedidos",         href: "#admin/pedidos", badge: nuevosCount },
+    { id: "ventas",      label: "Productos vendidos", href: "#admin/ventas" },
     { id: "facturacion", label: "Facturación",     href: "#admin/facturacion" },
     { id: "clientes",    label: "Clientes",        href: "#admin/clientes" },
     { id: "cuenta",      label: "Control de pagos",href: "#admin/cuenta" },
@@ -5911,6 +6232,7 @@ function AdminShell({ store, section }) {
   else if (sec === "productos")   content = <AdminProducts store={store}/>;
   else if (sec === "banners")     content = <AdminBanners store={store}/>;
   else if (sec === "pedidos")     content = <AdminOrders store={store}/>;
+  else if (sec === "ventas")      content = <AdminVentas store={store}/>;
   else if (sec === "facturacion") content = <AdminFacturacion store={store}/>;
   else if (sec === "clientes")    content = <AdminClientes store={store}/>;
   else if (sec === "cuenta")      content = <AdminCuentaCorriente store={store}/>;
@@ -5981,6 +6303,7 @@ function AdminShell({ store, section }) {
 Object.assign(window, {
   AdminLogin, AdminSinAcceso, AdminDashboard, AdminProducts, ProductEditor,
   AdminBanners, BannerEditor, AdminOrders, AdminConfig,
+  AdminVentas, AdminFacturacion,
   AdminDiscountCodes, DiscountCodeEditor, AdminShell,
   AdminUsuarios, UserEditor, PermisosPicker,
   AdminClientes, ClienteDetail, ClienteEditor, ClienteNotas, ClienteSearchSelect,

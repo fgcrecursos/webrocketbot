@@ -61,6 +61,7 @@ window.SS_PERM_GROUPS = [
       { id: "pagos.registrar", label: "Registrar pagos",        desc: "Cargar cobros individuales, múltiples o generales." },
       { id: "pagos.credito",   label: "Notas de crédito",       desc: "Emitir y aplicar crédito a favor del cliente." },
       { id: "facturacion.ver", label: "Ver facturación",        desc: "Reportes de ventas por período y por producto." },
+      { id: "ventas.ver",      label: "Ver productos vendidos", desc: "Cuántas unidades salieron de cada producto, por período y tipo de cliente." },
     ],
   },
   {
@@ -101,7 +102,7 @@ window.SS_ROLES = [
       "descuentos.ver", "descuentos.editar",
       "pedidos.ver", "pedidos.estado", "pedidos.editar", "remitos.crear", "pedidos.anular",
       "clientes.ver", "clientes.editar",
-      "pagos.ver", "pagos.registrar", "pagos.credito", "facturacion.ver",
+      "pagos.ver", "pagos.registrar", "pagos.credito", "facturacion.ver", "ventas.ver",
       "config.editar",
     ],
   },
@@ -113,6 +114,7 @@ window.SS_ROLES = [
       "resumen.ver", "productos.ver",
       "pedidos.ver", "pedidos.estado", "pedidos.editar", "remitos.crear", "pedidos.anular",
       "clientes.ver", "clientes.editar",
+      "ventas.ver",
     ],
   },
   {
@@ -124,6 +126,7 @@ window.SS_ROLES = [
       "productos.ver", "productos.editar",
       "banners.ver", "banners.editar",
       "descuentos.ver", "descuentos.editar",
+      "ventas.ver",
     ],
   },
   {
@@ -133,7 +136,7 @@ window.SS_ROLES = [
     perms: [
       "resumen.ver", "pedidos.ver",
       "clientes.ver", "clientes.editar",
-      "pagos.ver", "pagos.registrar", "pagos.credito", "facturacion.ver",
+      "pagos.ver", "pagos.registrar", "pagos.credito", "facturacion.ver", "ventas.ver",
     ],
   },
   {
@@ -146,7 +149,7 @@ window.SS_ROLES = [
     id: "lectura",
     label: "Solo lectura",
     desc: "Consulta información pero no puede modificar nada.",
-    perms: ["resumen.ver", "productos.ver", "pedidos.ver", "clientes.ver", "pagos.ver", "facturacion.ver"],
+    perms: ["resumen.ver", "productos.ver", "pedidos.ver", "clientes.ver", "pagos.ver", "facturacion.ver", "ventas.ver"],
   },
   {
     id: "custom",
@@ -181,6 +184,7 @@ window.SS_SECTION_PERM = {
   productos:   "productos.ver",
   banners:     "banners.ver",
   pedidos:     "pedidos.ver",
+  ventas:      "ventas.ver",
   facturacion: "facturacion.ver",
   clientes:    "clientes.ver",
   cuenta:      "pagos.ver",
