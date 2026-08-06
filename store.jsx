@@ -913,7 +913,7 @@ function HomePage({ store, onQuickAdd }) {
         <div className="container" style={{position:"relative", zIndex:1}}>
           <div className="philo-grid">
             <blockquote>
-              Somos la sabiduría de <em>mil millones de años</em>. Somos creación y resurrección, somos la sanación, somos vida después de la muerte. <em>Somos setas.</em>
+              Somos <em>el bosque en una gota</em>. Somos ciencia de vanguardia. Somos equilibrio sistémico. Somos pureza. Somos evolución. <em>Somos Setas.</em>
             </blockquote>
             <div className="philo-side">
               <span className="eyebrow">Nuestra filosofía</span>
