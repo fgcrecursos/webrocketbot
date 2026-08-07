@@ -1684,6 +1684,28 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
 }
 
 // =====================================================================
+// BOTÓN CRUZADO → VCORE (con los colores de esa marca)
+// =====================================================================
+function CrossBrandVcore() {
+  return (
+    <a className="xbrand" href="https://vcore.com.ar" target="_blank" rel="noopener"
+       aria-label="Ir a Vcore — Suplementación deportiva">
+      <img className="xbrand-logo" src="assets/vcore-wordmark-white.png" alt="Vcore"/>
+      <span className="xbrand-bar"/>
+      <span className="xbrand-txt">
+        <span className="xbrand-eyebrow">También te puede interesar</span>
+        <span className="xbrand-cta">Suplementación deportiva</span>
+      </span>
+      <span className="xbrand-arrow">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" width="18" height="18">
+          <path d="M5 12h14M13 6l6 6-6 6"/>
+        </svg>
+      </span>
+    </a>
+  );
+}
+
+// =====================================================================
 // FOOTER
 // =====================================================================
 function Footer({ store }) {
@@ -1691,6 +1713,7 @@ function Footer({ store }) {
   return (
     <footer className="footer">
       <div className="container">
+        <CrossBrandVcore />
         <div className="footer-grid">
           <div>
             <a href="#" aria-label="Somos Setas — Inicio" style={{display: "inline-block", marginBottom: 14}}>
