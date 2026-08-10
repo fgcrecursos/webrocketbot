@@ -178,6 +178,11 @@ function useStore() {
   // Cart se mantiene en localStorage (es por dispositivo)
   const [cart, setCart] = useLocalState("ss_cart_v1", []);
 
+  // Localidad y CP cargados en el carrito, para estimar el envío a domicilio
+  // antes del checkout y prellenar el formulario ahí.
+  const [shipTo, setShipToState] = useLocalState("ss_ship_v1", { zona: "", cp: "" });
+  const setShipping = useCallback((patch) => setShipToState((s) => ({ ...s, ...patch })), [setShipToState]);
+
   // Auth: derivada de la sesión de Supabase (no localStorage)
   useEffect(() => {
     window.sb.auth.getSession().then(({ data: { session } }) => {
@@ -562,6 +567,7 @@ function useStore() {
     banners, setBanners,
     config, setConfig,
     cart, setCart, addToCart, updateQty, removeItem, clearCart,
+    shipTo, setShipping,
     orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes,
     updateCustomerInfo,
     discountCodes, setDiscountCodes,
@@ -1255,9 +1261,23 @@ function ProductDetailPage({ store, productId, initialPres }) {
 // =====================================================================
 // CART DRAWER
 // =====================================================================
-const SHIPPING_BRANCH       = 5500;
-const SHIPPING_HOME         = 8000;
-const SHIPPING_HOME_UPGRADE = 2500; // diferencia domicilio − sucursal (para tiers con sucursal gratis)
+// Envío a sucursal Andreani: monto plano, no depende de la zona.
+const SHIPPING_SUCURSAL      = 7500;
+const FREE_SUCURSAL_FROM     = 200000;
+// Envío a domicilio: varía por zona (ver ZONAS_ENVIO), independiente del envío a sucursal.
+const FREE_DOMICILIO_FROM    = 280000;
+const ZONAS_ENVIO = [
+  { id: "mendoza-ciudad", label: "Ciudad de Mendoza", costo: 2500 },
+  { id: "godoy-cruz",     label: "Godoy Cruz",          costo: 2500 },
+  { id: "las-heras",      label: "Las Heras",            costo: 3500 },
+  { id: "guaymallen",     label: "Guaymallén",           costo: 3500 },
+  { id: "maipu",          label: "Maipú",                costo: 3500 },
+  { id: "lujan",          label: "Luján de Cuyo",        costo: 4000 },
+  { id: "otra",           label: "Resto de la provincia / país", costo: 8800 },
+];
+function zonaEnvio(zonaId) {
+  return ZONAS_ENVIO.find((z) => z.id === zonaId) || ZONAS_ENVIO.find((z) => z.id === "otra");
+}
 
 function CartDrawer({ open, store, onClose, onCheckout }) {
   const [codeInput, setCodeInput] = useState("");
@@ -1297,21 +1317,19 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   const couponFreeShipping = appliedCode?.appliesToShipping || false;
   const isFreeShipping = tier.freeShipping || couponFreeShipping;
 
-  // Costo de envío según tipo de entrega y tier
+  // Costo de envío según tipo de entrega: sucursal y domicilio ahora se evalúan
+  // cada uno por su cuenta, gratis si se cumple CUALQUIERA de sus dos condiciones
+  // (nivel mayorista de siempre, o el nuevo piso por subtotal). Domicilio además
+  // varía por zona; sucursal es un monto plano en todo el país.
   // local: siempre gratis (retiro en local)
-  // freeToBranch: sucursal siempre gratis; domicilio paga solo la diferencia ($3.000)
-  // freeShipping: sucursal Y domicilio gratis
+  const isFreeSucursal  = isFreeShipping || tier.freeToBranch || subtotal >= FREE_SUCURSAL_FROM;
+  const isFreeDomicilio = isFreeShipping || subtotal >= FREE_DOMICILIO_FROM;
+  const zona = zonaEnvio(store.shipTo.zona);
   let shippingCost = 0;
-  if (deliveryType === "local") {
-    shippingCost = 0;
-  } else if (!isFreeShipping) {
-    if (tier.freeToBranch) {
-      shippingCost = deliveryType === "domicilio" ? SHIPPING_HOME_UPGRADE : 0;
-    } else if (deliveryType === "sucursal") {
-      shippingCost = SHIPPING_BRANCH;
-    } else {
-      shippingCost = SHIPPING_HOME;
-    }
+  if (deliveryType === "sucursal") {
+    shippingCost = isFreeSucursal ? 0 : SHIPPING_SUCURSAL;
+  } else if (deliveryType === "domicilio") {
+    shippingCost = isFreeDomicilio ? 0 : zona.costo;
   }
 
   const total = afterTier - couponDiscAmt + shippingCost;
@@ -1433,7 +1451,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                   >
                     <span className="shipping-opt-title">Sucursal Andreani</span>
                     <span className="shipping-opt-price">
-                      {(isFreeShipping || tier.freeToBranch) ? "✓ Gratis" : fmtPrice(SHIPPING_BRANCH)}
+                      {isFreeSucursal ? "✓ Gratis" : fmtPrice(SHIPPING_SUCURSAL)}
                     </span>
                   </button>
                   <button
@@ -1442,11 +1460,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                   >
                     <span className="shipping-opt-title">A domicilio</span>
                     <span className="shipping-opt-price">
-                      {isFreeShipping
-                        ? "✓ Gratis"
-                        : tier.freeToBranch
-                          ? `+ ${fmtPrice(SHIPPING_HOME_UPGRADE)} (dif.)`
-                          : fmtPrice(SHIPPING_HOME)}
+                      {isFreeDomicilio ? "✓ Gratis" : (store.shipTo.zona ? fmtPrice(zona.costo) : "Según zona")}
                     </span>
                   </button>
                   <button
@@ -1457,12 +1471,24 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                     <span className="shipping-opt-price">✓ Gratis</span>
                   </button>
                 </div>
+                {deliveryType === "domicilio" && !isFreeDomicilio && (
+                  <div className="shipping-zona-row">
+                    <select value={store.shipTo.zona} onChange={(e) => store.setShipping({ zona: e.target.value })}>
+                      <option value="">Elegí tu localidad</option>
+                      {ZONAS_ENVIO.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}
+                    </select>
+                    <input type="text" value={store.shipTo.cp}
+                      onChange={(e) => store.setShipping({ cp: e.target.value })}
+                      placeholder="Código postal"/>
+                  </div>
+                )}
+                <p className="shipping-zona-nota">El costo de envío puede variar según la zona de destino.</p>
               </div>
               <div className="cart-row total">
                 <span>Total</span>
                 <span className="val">{fmtPrice(total)}</span>
               </div>
-              <button className="btn-checkout" onClick={() => onCheckout({ appliedCode, couponDiscAmt, couponFreeShipping, deliveryType, shippingCost, total })}>
+              <button className="btn-checkout" onClick={() => onCheckout({ appliedCode, couponDiscAmt, couponFreeShipping, deliveryType, shippingCost, zona: zona.id, zonaLabel: zona.label, total })}>
                 <img src="assets/whatsapp-logo.png" alt="" style={{width:22,height:22,display:"block"}}/>
                 Finalizar por WhatsApp
               </button>
@@ -1488,6 +1514,12 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const [contact, setContact] = useState("");
   const [notes, setNotes] = useState("");
 
+  // Trae el CP que la clienta ya cargó en el carrito, sin pisar lo que haya escrito acá.
+  useEffect(() => {
+    if (!open) return;
+    if (!postalCode && store.shipTo.cp) setPostalCode(store.shipTo.cp);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const subtotal = store.cart.reduce((s, i) => s + i.price * i.qty, 0);
   const tier = getPricingTier(subtotal);
   const tierDiscAmt = Math.round(subtotal * tier.discount);
@@ -1499,6 +1531,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const couponFreeShip = cartSummary?.couponFreeShipping || false;
   const deliveryType   = cartSummary?.deliveryType   || "sucursal";
   const shippingCost   = cartSummary?.shippingCost   || 0;
+  const zonaLabel      = cartSummary?.zonaLabel      || "";
   const freeShipping   = tier.freeShipping || couponFreeShip;
   const total          = cartSummary?.total ?? (afterTier - couponDiscAmt);
 
@@ -1524,17 +1557,18 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     ].filter((l) => l !== null);
     if (tierDiscAmt > 0) lines.push(`*Descuento ${tier.name} (${Math.round(tier.discount * 100)}%):* − ${fmtPrice(tierDiscAmt)}`);
     if (couponDiscAmt > 0) lines.push(`*Cupón ${appliedCode?.code}:* − ${fmtPrice(couponDiscAmt)}`);
+    const zonaSufijo = deliveryType === "domicilio" && zonaLabel ? ` (${zonaLabel})` : "";
     const shippingLabel = shippingCost === 0
-      ? "Gratis ✓"
+      ? `Gratis ✓${zonaSufijo}`
       : deliveryType === "domicilio"
-        ? `A domicilio — ${fmtPrice(shippingCost)}`
+        ? `A domicilio${zonaSufijo} — ${fmtPrice(shippingCost)}`
         : `Sucursal Andreani — ${fmtPrice(shippingCost)}`;
     lines.push(`*Envío:* ${shippingLabel}`);
     lines.push(`*TOTAL:* ${fmtPrice(total)}`);
     if (notes.trim()) lines.push("", `*Notas:* ${notes}`);
     lines.push("", "_Pedido generado desde la web somossetas.com.ar_");
     return lines.join("\n");
-  }, [name, dni, email, domicilio, city, postalCode, deliveryType, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total]);
+  }, [name, dni, email, domicilio, city, postalCode, deliveryType, zonaLabel, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total]);
 
   if (!open) return null;
 
@@ -1560,7 +1594,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       id: "ORD-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
       ts: Date.now(),
       name, dni, email, domicilio, city, postalCode,
-      entregaTipo: deliveryType,
+      entregaTipo: deliveryType, zonaEnvio: zonaLabel,
       contact: `${contactLabel}: ${contact}`, notes,
       items: store.cart,
       subtotal, tierDiscAmt, tierName: tier.name,
@@ -1627,6 +1661,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
               <label>Tipo de envío</label>
               <div style={{padding: "8px 12px", background: "var(--bg-2)", borderRadius: "var(--radius)", fontSize: 13, color: "var(--ink-2)", fontWeight: 500}}>
                 {deliveryType === "local" ? "🏪 Retiro en local" : deliveryType === "domicilio" ? "🏠 A domicilio" : "📦 Retiro en sucursal Andreani"}
+                {deliveryType === "domicilio" && zonaLabel ? ` (${zonaLabel})` : ""}
                 {shippingCost > 0 ? ` — ${fmtPrice(shippingCost)}` : " — Gratis ✓"}
               </div>
             </div>

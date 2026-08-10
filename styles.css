@@ -1197,6 +1197,23 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 }
 .shipping-opt.is-active .shipping-opt-price { color: var(--primary); }
 
+.shipping-zona-row {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 6px;
+  margin-top: 10px;
+}
+.shipping-zona-row select, .shipping-zona-row input {
+  padding: 8px 10px;
+  border: 1.5px solid var(--line-2);
+  border-radius: calc(var(--radius) - 2px);
+  font-size: 12.5px;
+  background: var(--bg);
+  color: var(--ink-1);
+}
+.shipping-zona-row select:focus, .shipping-zona-row input:focus { outline: none; border-color: var(--primary); }
+.shipping-zona-nota { font-size: 11px; color: var(--ink-3); margin-top: 8px; line-height: 1.4; }
+
 /* --- Coupon code field in cart --- */
 .coupon-row { margin-bottom: 12px; }
 .coupon-input-row {

@@ -22,8 +22,11 @@ const ESTADO_PEDIDO_LABEL = { preparacion: "en preparación" };
 const estadoLabel = (s) => ESTADO_PEDIDO_LABEL[s] || s || "nuevo";
 
 // Costos de envío por defecto para remitos (coinciden con la tienda / store.jsx).
-const REMITO_SHIP_SUCURSAL  = 5500;
-const REMITO_SHIP_DOMICILIO = 8000;
+// Sucursal es un monto plano; domicilio ahora varía por zona, así que acá se
+// precarga con el costo de la zona "resto del país" (el más alto) y el admin
+// lo ajusta a mano según la localidad real del pedido.
+const REMITO_SHIP_SUCURSAL  = 7500;
+const REMITO_SHIP_DOMICILIO = 8800;
 // Tipos de entrega sin costo (retiro en local / en dietética).
 const isFreeDelivery = (tipo) => tipo === "local" || tipo === "dietetica";
 // Devuelve el costo por defecto según el tipo de entrega. Retiros (local/dietética) son gratis.
