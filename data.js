@@ -796,4 +796,8 @@ window.SS_DEFAULT_CONFIG = {
   address: "Marcos Sastre 985, Godoy Cruz – Mendoza, Argentina",
   instagram: "somos.setas",
   website: "somossetas.com.ar",
+  // Avisar en la web cuándo queda poco stock y bloquear la compra al llegar a
+  // cero. Arranca apagado: se enciende desde el panel (Configuración) cuando el
+  // inventario de la plataforma de stock esté al día.
+  mostrarStockWeb: false,
 };

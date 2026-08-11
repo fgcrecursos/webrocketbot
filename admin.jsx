@@ -1575,6 +1575,11 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   // Lista de precios del remito manual. No aplica a los remitos que vienen de un
   // pedido web: ahí los precios son los que el cliente ya pagó en la tienda.
   const [lista, setLista] = useStateA(order?.remito?.lista || "minorista");
+  // CONSUMO INTERNO: el pedido lo hace gente de la casa. No es una venta —queda
+  // fuera de facturación, de productos vendidos y del control de pagos— pero
+  // igual descuenta stock cuando se confirma, porque se gastaron los productos,
+  // las bolsas y la materia prima lo mismo que en una venta.
+  const [consumoInterno, setConsumoInterno] = useStateA(!!order?.consumoInterno);
   const [saved, setSaved] = useStateA(false);
   // Para remitos manuales (sin pedido), guardamos el id del pedido creado en un ref
   // (síncrono) así clics rápidos de Guardar/Imprimir no crean pedidos duplicados.
@@ -1712,8 +1717,14 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   });
 
   // Convierte los ítems del remito al formato que usa el dashboard de pedidos.
+  //
+  // productId/presId se conservan cuando la línea salió del catálogo (las carga
+  // el buscador rápido): son la única forma que tiene el sistema de stock de
+  // saber QUÉ ítem del inventario descontar cuando el pedido se confirma. Las
+  // líneas escritas a mano no tienen catálogo detrás y van vacías; esas no
+  // descuentan stock y aparecen listadas en Pedidos → Líneas sin vincular.
   const orderItemsFromRemito = () => cleanItems().map((i) => ({
-    productId: "", presId: "",
+    productId: i.productId || "", presId: i.presId || "",
     productName: i.desc || "—", presLabel: "",
     price: Number(i.unitario) || 0, qty: Number(i.cant) || 0,
   }));
@@ -1732,6 +1743,8 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
       // reflejan cualquier edición (cantidades, líneas agregadas, etc.).
       items: orderItemsFromRemito(),
       subtotal: cleanSubtotal(),
+      // Lo lee el sistema de stock para registrarlo como consumo y no como venta.
+      consumoInterno,
     };
 
     if (order?.id) {
@@ -1763,6 +1776,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
         creditApplied: creditUsed,
         status: "nuevo",
         origen: "manual",       // marca: este pedido nació de un remito manual
+        consumoInterno,         // pedido de la casa: descuenta stock, no factura
         remito: rd,
       });
     }
@@ -1805,6 +1819,46 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
           {/* En solo lectura, el <fieldset disabled> deshabilita los campos PERO deja
               hacer scroll (a diferencia de pointer-events:none, que lo bloqueaba). */}
           <fieldset disabled={readOnly} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, opacity: readOnly ? 0.9 : 1 }}>
+          {/* Consumo interno: descuenta stock pero no es una venta */}
+          <div style={{
+            display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap",
+            marginBottom: 14, padding: "10px 12px", borderRadius: 8,
+            background: consumoInterno ? "#efe6f5" : "var(--bg-2)",
+            border: "1px solid " + (consumoInterno ? "#c9b3d8" : "var(--line)"),
+          }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 12, fontWeight: 700 }}>
+              <input
+                type="checkbox"
+                checked={consumoInterno}
+                onChange={(e) => setConsumoInterno(e.target.checked)}
+                style={{ cursor: "pointer" }}
+              />
+              Consumo interno (no es una venta)
+            </label>
+            {consumoInterno ? (
+              <React.Fragment>
+                <span style={{ fontSize: 11.5, color: "#6a4f7a", flex: 1, minWidth: 200 }}>
+                  No suma a facturación, ni a productos vendidos, ni al control de pagos. Al
+                  confirmarlo descuenta stock igual que una venta.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setItems((prev) => prev.map((i) => ({ ...i, unitario: 0 })))}
+                  style={{
+                    padding: "6px 12px", fontSize: 11, fontWeight: 700, borderRadius: 6,
+                    border: "1.5px solid #6a4f7a", background: "white", color: "#6a4f7a", cursor: "pointer",
+                  }}
+                >
+                  Poner precios en $0
+                </button>
+              </React.Fragment>
+            ) : (
+              <span style={{ fontSize: 11.5, color: "var(--ink-3)" }}>
+                Marcalo si el pedido es para uso de la casa y no se cobra.
+              </span>
+            )}
+          </div>
+
           {/* Lista de precios (solo remitos manuales) */}
           {!order && (
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14, padding: "10px 12px", background: "var(--primary-soft)", borderRadius: 8, flexWrap: "wrap" }}>
@@ -2393,6 +2447,7 @@ function AdminOrders({ store }) {
                     {esAnulado && <span style={{ display: "inline-block", marginRight: 6, padding: "1px 6px", borderRadius: 4, background: "#c0392b", color: "white", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", verticalAlign: "middle" }}>ANULADO</span>}
                     {esNuevo && <span style={{ display: "inline-block", marginRight: 6, padding: "1px 6px", borderRadius: 4, background: "#ef7911", color: "white", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", verticalAlign: "middle" }}>NUEVO</span>}
                     {o.origen === "manual" && <span style={{ display: "inline-block", marginRight: 6, padding: "1px 6px", borderRadius: 4, background: "#5b6b7a", color: "white", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", verticalAlign: "middle" }}>MANUAL</span>}
+                    {o.consumoInterno && <span title="Consumo interno: descuenta stock pero no factura" style={{ display: "inline-block", marginRight: 6, padding: "1px 6px", borderRadius: 4, background: "#6a4f7a", color: "white", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", verticalAlign: "middle" }}>INTERNO</span>}
                     <span style={{ fontWeight: 700 }}>{o.remito?.numero || "—"}</span>
                     <div style={{ fontSize: 9, color: "var(--ink-3)" }}>{o.id}</div>
                   </td>
@@ -2513,6 +2568,33 @@ function AdminConfig({ store }) {
             </div>
           </div>
           <button className="btn-primary" onClick={save}>{saved ? "✓ Guardado" : "Guardar cambios"}</button>
+        </div>
+      </div>
+
+      <div className="spacer-md"></div>
+
+      {/* Disponibilidad en la web — apagado hasta que el inventario esté al día */}
+      <div className="panel">
+        <div className="panel-head"><h3>Mostrar disponibilidad en la web</h3></div>
+        <div className="panel-body">
+          <p style={{fontSize: 13, color: "var(--ink-3)", margin: "0 0 14px"}}>
+            Con esto encendido, la web avisa <strong>“últimas N unidades”</strong> cuando quedan
+            pocas y muestra <strong>“sin stock”</strong> (sin poder comprar) cuando el sistema de
+            stock marca cero. Los números salen de la plataforma de stock.
+            <br/><br/>
+            <strong>Encendelo sólo cuando el inventario esté al día:</strong> si un producto figura
+            en cero por falta de carga, la web lo va a mostrar agotado y se pierde la venta.
+            Mientras está apagado, la tienda funciona como siempre y se puede comprar todo.
+          </p>
+          <label style={{display: "flex", alignItems: "center", gap: 10, cursor: "pointer", fontSize: 13, fontWeight: 700}}>
+            <input
+              type="checkbox"
+              checked={!!form.mostrarStockWeb}
+              onChange={(e) => { const v = e.target.checked; update("mostrarStockWeb", v); store.setConfig({ ...form, mostrarStockWeb: v }); }}
+              style={{cursor: "pointer"}}
+            />
+            {form.mostrarStockWeb ? "Encendido: la web muestra la disponibilidad" : "Apagado: la web no muestra disponibilidad"}
+          </label>
         </div>
       </div>
 
@@ -2839,8 +2921,10 @@ function cumpleInfo(iso) {
 function groupCustomersFromOrders(orders) {
   // Solo pedidos vigentes y con al menos un dato identificatorio (los anulados y los
   // pedidos sin nombre/DNI/email no entran al control de pagos).
+  // El consumo interno tampoco: no se le cobra a nadie, así que no genera saldo.
   const active = (orders || []).filter((o) => {
     if (o.status === "anulado" || o.paymentStatus === "anulado") return false;
+    if (o.consumoInterno) return false;
     return normDni(o.dni) || normEmail(o.email) || normName(o.name);
   });
 
@@ -3867,6 +3951,7 @@ function AdminCuentaCorriente({ store }) {
   const monthTotals = useMemoA(() => {
     if (monthFilter === "todos") return null;
     const monthOrders = store.orders.filter(o => {
+      if (o.consumoInterno) return false;   // no se cobra: no entra al control de pagos
       const d = new Date(o.ts);
       return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}` === monthFilter;
     });
@@ -5455,6 +5540,9 @@ function AdminFacturacion({ store }) {
 
   const data = useMemoA(() => {
     const inPeriod = (store.orders || []).filter(o => {
+      // El consumo interno no es plata que entra ni que se deba: descuenta
+      // stock, pero no factura. Se cuenta en la plataforma de stock.
+      if (o.consumoInterno) return false;
       if (!bounds) return true;
       const t = Number(o.ts) || 0;
       return t >= bounds.from && t <= bounds.to;
@@ -5636,6 +5724,9 @@ function AdminVentas({ store }) {
   const data = useMemoA(() => {
     const pedidos = (store.orders || []).filter((o) => {
       if (o.status === "anulado") return false;
+      // Los pedidos de consumo interno no son ventas: las unidades que salieron
+      // se ven en la plataforma de stock, no acá.
+      if (o.consumoInterno) return false;
       if (!bounds) return true;
       const t = Number(o.ts) || 0;
       return t >= bounds.from && t <= bounds.to;

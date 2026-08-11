@@ -10,6 +10,11 @@ const slug = (s) => s.toString().toLowerCase().normalize("NFD").replace(/[\u0300
 // Normaliza para b\u00fasquedas: min\u00fasculas y SIN tildes ("C\u00e1psulas" == "Capsulas").
 const searchNormalize = (s) => (s == null ? "" : s.toString()).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
+// A partir de cu\u00e1ntas unidades disponibles se avisa "\u00faltimas N". Por encima de
+// este n\u00famero no se muestra nada: el stock exacto de la empresa no es asunto de
+// la web, s\u00f3lo el apuro cuando queda poco.
+const AVISO_POCO_STOCK = 5;
+
 // Traduce los errores del alta de usuarios a algo accionable. Los mensajes crudos
 // de Supabase ("email rate limit exceeded", "42P17") no le dicen nada a quien est\u00e1
 // cargando un usuario, y sin el detalle no se sabe si hay que esperar, revisar
@@ -341,6 +346,43 @@ function useStore() {
       .finally(() => setDbLoading(false));
   }, []);
 
+  // DISPONIBILIDAD: cuántas unidades quedan de cada presentación según el
+  // sistema de stock. Lo devuelve la función ss_disponibilidad, que ya viene
+  // recortada en 20 (la web sólo necesita saber si queda poco, no el inventario
+  // real de la empresa).
+  //
+  // Si falla —porque todavía no se conectaron los dos sistemas, o porque la
+  // presentación no está vinculada a ningún ítem— la tienda funciona igual: sin
+  // dato no se muestra ningún aviso y se puede comprar normalmente. Nunca se
+  // pierde una venta por un problema de stock.
+  const [stock, setStockState] = useState(null);
+  useEffect(() => {
+    window.sb.rpc("ss_disponibilidad")
+      .then(({ data, error }) => {
+        if (error) { console.warn("Sin datos de disponibilidad:", error.message); return; }
+        const mapa = {};
+        for (const fila of data || []) {
+          mapa[`${fila.producto_id}/${fila.pres_id}`] = Number(fila.disponible) || 0;
+        }
+        setStockState(mapa);
+      })
+      .catch((err) => console.warn("Sin datos de disponibilidad:", err?.message || err));
+  }, []);
+
+  // Unidades disponibles de una presentación.
+  // null = no lo sabemos (la disponibilidad está apagada, la presentación no
+  // está vinculada al inventario, o todavía no cargó): en ese caso no se
+  // muestra nada ni se bloquea nada.
+  //
+  // El interruptor vive en el panel (Configuración → Mostrar disponibilidad en
+  // la web) y arranca APAGADO a propósito: mientras el inventario no esté al
+  // día, un producto cargado en cero aparecería agotado y se perdería la venta.
+  const stockDe = useCallback((productId, presId) => {
+    if (!stock || !config?.mostrarStockWeb) return null;
+    const v = stock[`${productId}/${presId}`];
+    return v === undefined ? null : v;
+  }, [stock, config]);
+
   // Carga de PEDIDOS: contienen datos personales de clientes (nombre, DNI,
   // dirección, teléfono), así que solo se traen cuando hay un admin autenticado.
   // Se re-ejecuta cuando `auth` cambia: al iniciar sesión, se cargan; al cerrarla,
@@ -567,6 +609,7 @@ function useStore() {
     banners, setBanners,
     config, setConfig,
     cart, setCart, addToCart, updateQty, removeItem, clearCart,
+    stock, stockDe,
     shipTo, setShipping,
     orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes,
     updateCustomerInfo,
@@ -799,20 +842,31 @@ function BannerCarousel({ banners }) {
 // =====================================================================
 // PRODUCT CARD
 // =====================================================================
-function ProductCard({ product, onQuickAdd }) {
+function ProductCard({ product, onQuickAdd, store }) {
   const minPrice = Math.min(...product.presentations.map((p) => p.price));
   const cat = window.SS_CATEGORIES.find((c) => c.id === product.category)?.name;
+  // Agotado = TODAS las presentaciones vinculadas al inventario están en cero.
+  // Si de alguna no sabemos nada, no se marca nada: ante la duda, se vende.
+  const disponibles = store
+    ? product.presentations.map((p) => store.stockDe(product.id, p.id))
+    : [];
+  const agotado =
+    disponibles.length > 0 &&
+    disponibles.every((d) => d === 0);
   return (
-    <a href={`#producto/${product.id}`} className="card">
+    <a href={`#producto/${product.id}`} className={"card" + (agotado ? " is-out" : "")}>
       <div className={"card-img" + (product.image ? "" : " empty")} data-label="Producto">
         {product.image && <img src={product.image} alt={product.name}/>}
-        {product.promoted && <span className="card-badge is-promo">Promo</span>}
-        {!product.promoted && product.featured && <span className="card-badge">Destacado</span>}
-        <div className="card-quick">
-          <button onClick={(e) => { e.preventDefault(); onQuickAdd(product); }}>
-            + Agregar
-          </button>
-        </div>
+        {agotado && <span className="card-badge is-out">Sin stock</span>}
+        {!agotado && product.promoted && <span className="card-badge is-promo">Promo</span>}
+        {!agotado && !product.promoted && product.featured && <span className="card-badge">Destacado</span>}
+        {!agotado && (
+          <div className="card-quick">
+            <button onClick={(e) => { e.preventDefault(); onQuickAdd && onQuickAdd(product); }}>
+              + Agregar
+            </button>
+          </div>
+        )}
       </div>
       <div className="card-cat">{cat}</div>
       <h3 className="card-title">{product.name}</h3>
@@ -908,7 +962,7 @@ function HomePage({ store, onQuickAdd }) {
             <a href="#catalogo" className="section-link">Ver todo el catálogo →</a>
           </div>
           <div className="grid grid-4">
-            {featured.map((p) => <ProductCard key={p.id} product={p} onQuickAdd={onQuickAdd}/>)}
+            {featured.map((p) => <ProductCard key={p.id} product={p} onQuickAdd={onQuickAdd} store={store}/>)}
           </div>
         </div>
       </section>
@@ -941,7 +995,7 @@ function HomePage({ store, onQuickAdd }) {
             <a href="#catalogo/hongos" className="section-link">Ver todos →</a>
           </div>
           <div className="grid grid-4">
-            {hongos.map((p) => <ProductCard key={p.id} product={p} onQuickAdd={onQuickAdd}/>)}
+            {hongos.map((p) => <ProductCard key={p.id} product={p} onQuickAdd={onQuickAdd} store={store}/>)}
           </div>
         </div>
       </section>
@@ -1035,7 +1089,7 @@ function CatalogPage({ store, onQuickAdd, slug: catSlug }) {
           <span className="mono" style={{fontSize: 12, color: "var(--ink-3)"}}>{products.length} productos</span>
         </div>
         <div className="grid grid-4" style={{paddingBottom: 88}}>
-          {products.map((p) => <ProductCard key={p.id} product={p} onQuickAdd={onQuickAdd}/>)}
+          {products.map((p) => <ProductCard key={p.id} product={p} onQuickAdd={onQuickAdd} store={store}/>)}
         </div>
       </div>
     </main>
@@ -1089,14 +1143,19 @@ function ProductDetailPage({ store, productId, initialPres }) {
   const hasSelections = Object.keys(selections).length > 0;
 
   const togglePres = (pid) => {
+    if (store.stockDe(product.id, pid) === 0) return;  // agotada: no se puede elegir
     setSelections((prev) => {
       if (prev[pid]) { const n = {...prev}; delete n[pid]; return n; }
       return {...prev, [pid]: 1};
     });
   };
   const changeQty = (pid, delta) => {
+    // No se deja pedir más de lo que hay. Si no sabemos cuánto hay (presentación
+    // sin vincular al inventario), no se limita nada.
+    const disponible = store.stockDe(product.id, pid);
     setSelections((prev) => {
-      const next = Math.max(1, (prev[pid] || 1) + delta);
+      let next = Math.max(1, (prev[pid] || 1) + delta);
+      if (disponible !== null && disponible > 0) next = Math.min(next, disponible);
       return {...prev, [pid]: next};
     });
   };
@@ -1196,11 +1255,26 @@ function ProductDetailPage({ store, productId, initialPres }) {
               <div className="pres-list">
                 {product.presentations.map((p) => {
                   const selected = !!selections[p.id];
+                  // Cuántas quedan según el sistema de stock. null = no lo
+                  // sabemos: la presentación se comporta como siempre.
+                  const disponible = store.stockDe(product.id, p.id);
+                  const agotada = disponible === 0;
+                  const quedanPocas = disponible !== null && disponible > 0 && disponible <= AVISO_POCO_STOCK;
                   return (
-                    <div key={p.id} className={"pres-row" + (selected ? " is-selected" : "")}
-                         onClick={() => togglePres(p.id)} style={{cursor:"pointer"}}>
+                    <div key={p.id}
+                         className={"pres-row" + (selected ? " is-selected" : "") + (agotada ? " is-out" : "")}
+                         onClick={() => togglePres(p.id)}
+                         style={{cursor: agotada ? "default" : "pointer"}}>
                       <span className="checkbox">{selected ? "✓" : ""}</span>
-                      <span className="pres-label">{p.label}</span>
+                      <span className="pres-label">
+                        {p.label}
+                        {agotada && <span className="pres-stock is-out">Sin stock</span>}
+                        {quedanPocas && (
+                          <span className="pres-stock">
+                            {disponible === 1 ? "Última unidad" : `Últimas ${disponible} unidades`}
+                          </span>
+                        )}
+                      </span>
                       {selected && (
                         <div className="pres-qty" onClick={(e) => e.stopPropagation()}>
                           <button onClick={() => changeQty(p.id, -1)}>−</button>
@@ -1249,7 +1323,7 @@ function ProductDetailPage({ store, productId, initialPres }) {
               </div>
             </div>
             <div className="grid grid-4">
-              {similar.map((p) => <ProductCard key={p.id} product={p}/>)}
+              {similar.map((p) => <ProductCard key={p.id} product={p} store={store}/>)}
             </div>
           </div>
         );

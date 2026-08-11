@@ -534,6 +534,10 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   border-radius: 999px;
 }
 .card-badge.is-promo { background: #e0471a; }
+/* Sin stock: la tarjeta sigue siendo navegable (se puede entrar a ver el
+   producto), pero se apaga y pierde el "+ Agregar". */
+.card-badge.is-out { background: #7a1f1f; }
+.card.is-out .card-img img { opacity: 0.55; filter: saturate(0.65); }
 .card-quick {
   position: absolute;
   bottom: 12px; left: 12px; right: 12px;
@@ -933,6 +937,28 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   border-color: var(--primary);
 }
 .pres-row .pres-label { flex: 1; font-size: 13px; }
+
+/* --- Disponibilidad (viene del sistema de stock) --- */
+/* Sólo se avisa cuando queda poco o no queda nada: si hay stock de sobra, la
+   fila se ve igual que siempre. */
+.pres-stock {
+  display: inline-block;
+  margin-left: 10px;
+  font-family: var(--sans);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 3px 8px;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+.pres-stock.is-out { color: #7a1f1f; background: #f6e2e2; }
+.pres-row.is-out { opacity: 0.55; cursor: default; }
+.pres-row.is-out:hover { border-color: var(--line); }
+.pres-row.is-out .pres-price { text-decoration: line-through; }
 .pres-qty {
   display: flex; align-items: center; gap: 6px;
   background: var(--bg-2);

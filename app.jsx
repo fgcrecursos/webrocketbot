@@ -19,8 +19,15 @@ function App() {
     setTimeout(() => setToast(null), 2200);
   };
 
+  // "+ Agregar" del catálogo: agrega la primera presentación QUE TENGA STOCK.
+  // Si de una presentación no sabemos nada (no está vinculada al inventario) se
+  // considera disponible, para no dejar de vender por falta de dato.
   const handleQuickAdd = (product) => {
-    const pres = product.presentations[0];
+    const pres = product.presentations.find((p) => store.stockDe(product.id, p.id) !== 0);
+    if (!pres) {
+      showToast(`${product.name} está sin stock por el momento`);
+      return;
+    }
     store.addToCart(product, pres.id, 1);
     showToast(`${product.name} agregado al carrito`);
   };
