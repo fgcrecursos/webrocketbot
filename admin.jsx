@@ -2186,6 +2186,10 @@ function AdminOrders({ store }) {
 
   // Qué puede hacer este usuario con los pedidos (ver permissions.js).
   const canEstado    = store.can("pedidos.estado");
+  // Volver el estado hacia atrás está reservado: cualquiera puede hacer avanzar
+  // un pedido, pero deshacer un "confirmado" o un "entregado" reabre el remito
+  // a edición y toca el stock, así que solo lo hace quien tiene acceso total.
+  const canRetroceder = store.can("pedidos.retroceder");
   const canEditar    = store.can("pedidos.editar");
   const canAnular    = store.can("pedidos.anular");
   const canDesanular = store.can("pedidos.desanular"); // quitar el "anulado": solo acceso total
@@ -2238,7 +2242,26 @@ function AdminOrders({ store }) {
     return true;
   });
 
-  const updateStatus = (id, status) => store.updateOrderStatus(id, status);
+  // Cambiar el estado. Retroceder (pasar a un estado anterior de ESTADOS_PEDIDO)
+  // exige el permiso `pedidos.retroceder` y una confirmación: es lo que reabre
+  // un remito ya cerrado. Se valida acá además de deshabilitar las opciones en
+  // el select, para que no alcance con forzar el valor desde el navegador.
+  const updateStatus = (id, status) => {
+    const actual = store.orders.find((o) => o.id === id)?.status;
+    const desde = ESTADOS_PEDIDO.indexOf(actual);
+    const hasta = ESTADOS_PEDIDO.indexOf(status);
+    if (desde >= 0 && hasta >= 0 && hasta < desde) {
+      if (!canRetroceder) {
+        alert(
+          `El pedido está en "${estadoLabel(actual)}" y solo se puede avanzar.\n\n` +
+          "Volver a un estado anterior lo puede hacer únicamente un usuario con acceso total."
+        );
+        return;
+      }
+      if (!confirm(`¿Volver el pedido de "${estadoLabel(actual)}" a "${estadoLabel(status)}"?`)) return;
+    }
+    store.updateOrderStatus(id, status);
+  };
   // Anular = marcar el pedido como anulado (soft): no se borra, no cuenta en facturación.
   const anularOrder = (id) => { if (confirm("¿Anular este pedido? No se eliminará, pero dejará de contar en la facturación.")) store.updateOrderStatus(id, "anulado"); };
   // Quitar la anulación: vuelve a "confirmado" para que el remito se pueda editar
@@ -2467,7 +2490,15 @@ function AdminOrders({ store }) {
                         background: esConfirmado ? "#e9f7ee" : "white",
                         color: esConfirmado ? "#2a7a47" : "var(--ink-1)",
                       }}>
-                        {ESTADOS_PEDIDO.map((s) => <option key={s} value={s}>{estadoLabel(s)}</option>)}
+                        {ESTADOS_PEDIDO.map((s, idx) => (
+                          <option
+                            key={s}
+                            value={s}
+                            disabled={!canRetroceder && idx < ESTADOS_PEDIDO.indexOf(o.status)}
+                          >
+                            {estadoLabel(s)}
+                          </option>
+                        ))}
                       </select>
                     )}
                   </td>
@@ -2970,12 +3001,20 @@ function groupCustomersFromOrders(orders) {
     const sorted = [...groupOrders].sort((a, b) => b.ts - a.ts); // más reciente primero
     // Toma el dato más reciente NO vacío para cada campo (aunque el último pedido lo omita).
     const pick = (f) => { for (const o of sorted) { const v = o[f]; if (v != null && String(v).trim() !== "") return v; } return ""; };
-    let totalSpent = 0, totalPaid = 0, totalPending = 0, creditEarned = 0, creditSpent = 0;
+    let totalSpent = 0, totalPaid = 0, totalPending = 0, totalSobrepago = 0, creditEarned = 0, creditSpent = 0;
     let firstOrder = groupOrders[0].ts, lastOrder = groupOrders[0].ts;
     for (const o of groupOrders) {
       const total = Number(o.total) || 0;
       const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
-      totalSpent += total; totalPaid += paid; totalPending += (total - paid);
+      totalSpent += total; totalPaid += paid;
+      // La deuda suma SOLO los pedidos que deben. Antes se sumaba (total - paid)
+      // en crudo, así que un pedido pagado de más restaba deuda de los otros y
+      // el saldo quedaba más bajo que el "total de deuda" de los modales de
+      // cobro (que siempre descartaron los saldos negativos). Los dos números
+      // decían representar lo mismo y no coincidían. Ahora el sobrepago se
+      // lleva aparte, en totalSobrepago, y se muestra como saldo a favor.
+      totalPending += Math.max(total - paid, 0);
+      totalSobrepago += Math.max(paid - total, 0);
       creditEarned += (o.creditNotes || []).reduce((s, nn) => s + (Number(nn.monto) || 0), 0);
       creditSpent  += (o.payments || []).reduce((s, p) => s + (p.esCredito ? (Number(p.monto) || 0) : 0), 0);
       creditSpent  += Number(o.creditApplied) || 0; // crédito descontado en remitos
@@ -2994,7 +3033,7 @@ function groupCustomersFromOrders(orders) {
       notasLog: normNotasLog(pick("notasLog")),
       // Un cliente sin el campo cargado se considera activo (retrocompatibilidad).
       activo: pick("clienteActivo") !== false,
-      orderCount: groupOrders.length, totalSpent, totalPaid, totalPending,
+      orderCount: groupOrders.length, totalSpent, totalPaid, totalPending, totalSobrepago,
       ticketPromedio: groupOrders.length ? totalSpent / groupOrders.length : 0,
       diasSinComprar: diasDesde(lastOrder),
       creditEarned, creditSpent, creditAvailable: Math.max(creditEarned - creditSpent, 0),
@@ -3031,6 +3070,7 @@ function exportCustomersAsExcel(customers, filename = "clientes.xls") {
     ["Ticket promedio", (c) => "$" + Math.round(c.ticketPromedio).toLocaleString("es-AR"), "right"],
     ["Pagado",          (c) => "$" + Math.round(c.totalPaid).toLocaleString("es-AR"), "right"],
     ["Saldo pendiente", (c) => "$" + Math.round(c.totalPending).toLocaleString("es-AR"), "right"],
+    ["Pagado de más",   (c) => "$" + Math.round(c.totalSobrepago || 0).toLocaleString("es-AR"), "right"],
     ["Crédito a favor", (c) => "$" + Math.round(c.creditAvailable).toLocaleString("es-AR"), "right"],
     ["Primera compra",  (c) => fecha(c.firstOrder)],
     ["Última compra",   (c) => fecha(c.lastOrder)],
@@ -3488,7 +3528,8 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
 
         {/* Resumen del estado de cuenta */}
         <div style={{
-          display: "grid", gridTemplateColumns: `repeat(${customer.creditAvailable > 0 ? 6 : 5}, minmax(0, 1fr))`,
+          display: "grid",
+          gridTemplateColumns: `repeat(${5 + (customer.creditAvailable > 0 ? 1 : 0) + (customer.totalSobrepago > 0 ? 1 : 0)}, minmax(0, 1fr))`,
           gap: 12, padding: "14px 16px", background: "var(--bg-2)", borderRadius: 8, marginBottom: 18,
         }}>
           <CCStat label="Pedidos" value={String(customer.orderCount)}/>
@@ -3496,6 +3537,7 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
           <CCStat label="Ticket promedio" value={fmtPrice(customer.ticketPromedio)}/>
           <CCStat label="Total pagado" value={fmtPrice(customer.totalPaid)} color="#2a9d5c"/>
           <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
+          {customer.totalSobrepago > 0 && <CCStat label="Pagado de más" value={fmtPrice(customer.totalSobrepago)} color="#1c6cae"/>}
           {customer.creditAvailable > 0 && <CCStat label="Crédito a favor" value={fmtPrice(customer.creditAvailable)} color="#1c6cae"/>}
         </div>
 
@@ -3917,16 +3959,19 @@ function AdminCuentaCorriente({ store }) {
           return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}` === monthFilter;
         });
         if (ordersInMonth.length === 0) return;
-        let totalSpent = 0, totalPaid = 0, totalPending = 0;
+        let totalSpent = 0, totalPaid = 0, totalPending = 0, totalSobrepago = 0;
         ordersInMonth.forEach(o => {
           const total = Number(o.total) || 0;
           const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
           if (o.status === "anulado" || o.paymentStatus === "anulado") return;
           totalSpent  += total;
           totalPaid   += paid;
-          totalPending += (total - paid);
+          // Mismo criterio que groupCustomersFromOrders: la deuda no se compensa
+          // con los pedidos pagados de más, esos van aparte.
+          totalPending += Math.max(total - paid, 0);
+          totalSobrepago += Math.max(paid - total, 0);
         });
-        recalc.push({ ...c, orderCount: ordersInMonth.length, totalSpent, totalPaid, totalPending });
+        recalc.push({ ...c, orderCount: ordersInMonth.length, totalSpent, totalPaid, totalPending, totalSobrepago });
       });
       list = recalc;
     }
@@ -4084,12 +4129,18 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   const [creditNoteOrderId, setCreditNoteOrderId] = useStateA(null);
   const [generalOpen, setGeneralOpen] = useStateA(false);
   const [generalNCOpen, setGeneralNCOpen] = useStateA(false);
+  const [remitoOrderId, setRemitoOrderId] = useStateA(null);
 
   // Sin permiso de registrar pagos la ficha queda en modo consulta.
   const puedeCobrar  = store.can("pagos.registrar");
   const puedeCredito = store.can("pagos.credito");
+  // Desde el historial se puede saltar al remito del movimiento: el recibo dice
+  // cuánto se pagó, el remito dice de qué. Mismo permiso que en Pedidos.
+  const puedeVerRemito = store.can("pedidos.ver");
+  const puedeEditarRemito = store.can("pedidos.editar");
 
   const creditAvail = customer.creditAvailable || 0;
+  const sobrepago = customer.totalSobrepago || 0;
 
   // Filtrar pedidos del cliente por mes si aplica
   const orders = useMemoA(() => {
@@ -4105,6 +4156,7 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
 
   const paymentOrder = paymentOrderId ? store.orders.find(o => o.id === paymentOrderId) : null;
   const creditNoteOrder = creditNoteOrderId ? store.orders.find(o => o.id === creditNoteOrderId) : null;
+  const remitoOrder = remitoOrderId ? store.orders.find(o => o.id === remitoOrderId) : null;
   const selectedOrders = orders.filter(o => selectedIds.has(o.id));
 
   // Aplica el crédito disponible del cliente al pedido indicado, como un pago
@@ -4240,10 +4292,14 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: `repeat(${creditAvail > 0 ? 4 : 3}, 1fr)`, gap: 12, marginBottom: 16 }}>
+      {/* El saldo a favor sale de pedidos pagados de más. Va como columna propia
+          y no restando la deuda, así este "Saldo pendiente" es el mismo número
+          que el "Total de deuda" de los modales de cobro. */}
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${3 + (creditAvail > 0 ? 1 : 0) + (sobrepago > 0 ? 1 : 0)}, 1fr)`, gap: 12, marginBottom: 16 }}>
         <CCStat label="Total comprado" value={fmtPrice(customer.totalSpent)}/>
         <CCStat label="Total pagado"   value={fmtPrice(customer.totalPaid)} color="#2a9d5c"/>
         <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
+        {sobrepago > 0 && <CCStat label="Pagado de más" value={fmtPrice(sobrepago)} color="#1c6cae"/>}
         {creditAvail > 0 && <CCStat label="Crédito disponible" value={fmtPrice(creditAvail)} color="#1c6cae"/>}
       </div>
 
@@ -4379,7 +4435,22 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
                     {typeof it.amount === "number" && (
                       <span className="mono" style={{ fontSize: 12, fontWeight: 700 }}>{fmtPrice(it.amount)}</span>
                     )}
-                    {clickable && <span style={{ fontSize: 11, color: "var(--primary)", fontWeight: 600 }}>Ver →</span>}
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      {puedeVerRemito && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); setRemitoOrderId(it.orderId); }}
+                          title="Abrir el remito al que corresponde este movimiento"
+                          style={{
+                            fontSize: 11, fontWeight: 600, padding: "3px 8px", borderRadius: 4,
+                            border: "1px solid var(--line-2)", background: "white",
+                            color: "var(--ink-2)", cursor: "pointer", whiteSpace: "nowrap",
+                          }}
+                        >
+                          Remito
+                        </button>
+                      )}
+                      {clickable && <span style={{ fontSize: 11, color: "var(--primary)", fontWeight: 600 }}>Ver →</span>}
+                    </div>
                   </div>
                 </div>
               );
@@ -4389,7 +4460,20 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
       </div>
 
       {paymentOrder && (
-        <PaymentModal order={paymentOrder} store={store} onClose={() => setPaymentOrderId(null)}/>
+        <PaymentModal
+          order={paymentOrder}
+          store={store}
+          onClose={() => setPaymentOrderId(null)}
+          onVerRemito={puedeVerRemito ? () => setRemitoOrderId(paymentOrder.id) : undefined}
+        />
+      )}
+      {remitoOrder && (
+        <RemitoModal
+          store={store}
+          order={remitoOrder}
+          readOnly={remitoOrder.status === "entregado" || remitoOrder.status === "anulado" || !puedeEditarRemito}
+          onClose={() => setRemitoOrderId(null)}
+        />
       )}
       {bulkOpen && (
         <BulkPaymentModal
@@ -4498,7 +4582,7 @@ function printComprobantePago({ titulo, cliente, remito, dni, fecha, total, tota
   if (win) { win.document.write(html); win.document.close(); }
 }
 
-function PaymentModal({ order, store, onClose }) {
+function PaymentModal({ order, store, onClose, onVerRemito }) {
   const [payments, setPayments] = useStateA(order.payments || []);
   const [paymentStatus, setPaymentStatus] = useStateA(order.paymentStatus || "pendiente");
   const [adminNotes, setAdminNotes] = useStateA(order.adminNotes || "");
@@ -4608,6 +4692,15 @@ function PaymentModal({ order, store, onClose }) {
         </div>
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
+          {onVerRemito && (
+            <button
+              className="btn-ghost"
+              onClick={() => { onClose(); onVerRemito(); }}
+              title="Ver el remito de este pedido"
+            >
+              Ver remito
+            </button>
+          )}
           <button className="btn-ghost" onClick={descargarPDF}>Descargar PDF</button>
           {store.can("pagos.registrar") && (
             <button className="btn-primary" onClick={save}>{saved ? "✓ Guardado" : "Guardar pagos"}</button>
@@ -4834,6 +4927,7 @@ function CreditNoteModal({ order, store, onClose }) {
   const [lineas, setLineas] = useStateA(() => [newCreditLine(options)]);
   const [motivo, setMotivo] = useStateA("");
   const [saved, setSaved] = useStateA(false);
+  const [emitiendo, setEmitiendo] = useStateA(false);
 
   const notas = order.creditNotes || [];
   const clienteName = order.name || order.remito?.cliente || "Cliente";
@@ -4849,7 +4943,8 @@ function CreditNoteModal({ order, store, onClose }) {
   const remanente = totalNC - aplicado;
   const nuevoSaldo = saldoActual - aplicado;
 
-  const emitir = () => {
+  const emitir = async () => {
+    if (emitiendo) return;
     const validas = lineas.filter(l => creditLineTotal(l) > 0);
     if (!validas.length) { alert("Cargá al menos un ítem con cantidad y precio mayores a 0."); return; }
     const total = validas.reduce((s, l) => s + creditLineTotal(l), 0);
@@ -4900,7 +4995,22 @@ function CreditNoteModal({ order, store, onClose }) {
       }
     }
 
-    store.updateOrderCreditNotes(order.id, [...notas, nueva], aplica > 0 ? { payments, paymentStatus } : undefined);
+    // Se espera la confirmación de la base ANTES de descargar el PDF y de cerrar.
+    // Si el guardado falla, la nota no se emite: no queremos un PDF circulando
+    // por una nota que no quedó registrada.
+    setEmitiendo(true);
+    const res = await store.updateOrderCreditNotes(
+      order.id, [...notas, nueva], aplica > 0 ? { payments, paymentStatus } : undefined
+    );
+    setEmitiendo(false);
+    if (!res || !res.ok) {
+      alert(
+        "⚠️ No se pudo guardar la nota de crédito.\n\n" +
+        (res?.error?.message || "Revisá la conexión.") +
+        "\n\nNo se descargó el comprobante. Probá de nuevo."
+      );
+      return;
+    }
     downloadNotaCreditoPDF({ nota: nueva, cliente: clienteName, dni, remito: remitoNum, totalPedido });
     setSaved(true);
     setTimeout(() => { setSaved(false); onClose(); }, 1400);
@@ -4977,8 +5087,8 @@ function CreditNoteModal({ order, store, onClose }) {
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
           {store.can("pagos.credito") && (
-            <button className="btn-primary" onClick={emitir} disabled={totalNC <= 0}>
-              {saved ? "✓ Emitida" : `Emitir y descontar ${fmtPrice(totalNC)}`}
+            <button className="btn-primary" onClick={emitir} disabled={totalNC <= 0 || emitiendo}>
+              {saved ? "✓ Emitida" : emitiendo ? "Guardando…" : `Emitir y descontar ${fmtPrice(totalNC)}`}
             </button>
           )}
         </div>
@@ -5001,6 +5111,7 @@ function GeneralCreditNoteModal({ customer, orders, store, onClose, onDone }) {
   const [lineas, setLineas] = useStateA(() => [newCreditLine(options)]);
   const [motivo, setMotivo] = useStateA("");
   const [saved, setSaved] = useStateA(false);
+  const [emitiendo, setEmitiendo] = useStateA(false);
 
   const pendientes = (orders || [])
     .filter(o => o.status !== "anulado" && o.paymentStatus !== "anulado")
@@ -5027,7 +5138,8 @@ function GeneralCreditNoteModal({ customer, orders, store, onClose, onDone }) {
   const aplicado = totalNC - restante;
   const remanente = restante;
 
-  const emitir = () => {
+  const emitir = async () => {
+    if (emitiendo) return;
     const validas = lineas.filter(l => creditLineTotal(l) > 0);
     if (!validas.length) { alert("Cargá al menos un ítem con cantidad y precio mayores a 0."); return; }
     const total = validas.reduce((s, l) => s + creditLineTotal(l), 0);
@@ -5083,7 +5195,18 @@ function GeneralCreditNoteModal({ customer, orders, store, onClose, onDone }) {
       else store.updateOrderPayments(o.id, { payments, paymentStatus, adminNotes: o.adminNotes || "" });
     });
 
-    store.updateOrderCreditNotes(host.id, [...(host.creditNotes || []), nota], hostPatch);
+    // Igual que en la nota por pedido: primero la base confirma, después el PDF.
+    setEmitiendo(true);
+    const res = await store.updateOrderCreditNotes(host.id, [...(host.creditNotes || []), nota], hostPatch);
+    setEmitiendo(false);
+    if (!res || !res.ok) {
+      alert(
+        "⚠️ No se pudo guardar la nota de crédito.\n\n" +
+        (res?.error?.message || "Revisá la conexión.") +
+        "\n\nNo se descargó el comprobante. Probá de nuevo."
+      );
+      return;
+    }
     downloadNotaCreditoPDF({ nota, cliente: customer.name, dni: customer.dni, remito: "Varios" });
     setSaved(true);
     setTimeout(() => { setSaved(false); onDone ? onDone() : onClose(); }, 1400);
@@ -5159,8 +5282,8 @@ function GeneralCreditNoteModal({ customer, orders, store, onClose, onDone }) {
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
           {store.can("pagos.credito") && (
-            <button className="btn-primary" onClick={emitir} disabled={totalNC <= 0}>
-              {saved ? "✓ Emitida" : `Emitir y descontar ${fmtPrice(totalNC)}`}
+            <button className="btn-primary" onClick={emitir} disabled={totalNC <= 0 || emitiendo}>
+              {saved ? "✓ Emitida" : emitiendo ? "Guardando…" : `Emitir y descontar ${fmtPrice(totalNC)}`}
             </button>
           )}
         </div>
@@ -5682,6 +5805,7 @@ function AdminFacturacion({ store }) {
 function AdminVentas({ store }) {
   const [periodo, setPeriodo] = useStateA("mes-actual");
   const [agrupar, setAgrupar] = useStateA("presentacion"); // "producto" | "presentacion"
+  const [busqueda, setBusqueda] = useStateA("");
 
   const monthsWithOrders = useMemoA(() => {
     const set = new Set();
@@ -5796,6 +5920,19 @@ function AdminVentas({ store }) {
 
   const maxUnidades = data.ranking[0]?.unidades || 0;
 
+  // El buscador filtra SOLO la tabla: las tarjetas de arriba siguen mostrando el
+  // total del período. El puesto (#) se calcula antes de filtrar, así el número
+  // sigue diciendo qué lugar ocupa el producto en el ranking real.
+  const rankingVisible = useMemoA(() => {
+    const conPuesto = data.ranking.map((r, i) => ({ ...r, puesto: i + 1 }));
+    const partes = searchNormalize(busqueda.trim()).split(/\s+/).filter(Boolean);
+    if (!partes.length) return conPuesto;
+    return conPuesto.filter((r) => {
+      const texto = searchNormalize(`${r.nombre} ${r.pres || ""}`);
+      return partes.every((p) => texto.includes(p));
+    });
+  }, [data.ranking, busqueda]);
+
   const exportar = () => {
     const filas = data.ranking.map((r, i) => `
       <tr>
@@ -5874,11 +6011,32 @@ function AdminVentas({ store }) {
 
       {/* Ranking */}
       <div className="panel" style={{ marginTop: 24 }}>
-        <div className="panel-head"><h3>Ranking de productos · {periodoLabel()}</h3></div>
+        <div className="panel-head" style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <h3 style={{ margin: 0 }}>Ranking de productos · {periodoLabel()}</h3>
+          {busqueda.trim() && (
+            <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+              {rankingVisible.length} de {data.ranking.length}
+            </span>
+          )}
+          <input
+            type="search"
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            placeholder="Buscar producto…"
+            style={{
+              marginLeft: "auto", minWidth: 220, padding: "6px 10px", fontSize: 13,
+              borderRadius: 6, border: "1px solid var(--line-2)", background: "white",
+            }}
+          />
+        </div>
         <div className="panel-body" style={{ overflowX: "auto" }}>
           {data.ranking.length === 0 ? (
             <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>
               No hay ventas registradas en el período.
+            </div>
+          ) : rankingVisible.length === 0 ? (
+            <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>
+              Ningún producto coincide con “{busqueda.trim()}”.
             </div>
           ) : (
             <table className="tbl">
@@ -5896,9 +6054,9 @@ function AdminVentas({ store }) {
                 </tr>
               </thead>
               <tbody>
-                {data.ranking.map((r, i) => (
+                {rankingVisible.map((r) => (
                   <tr key={r.nombre + r.pres}>
-                    <td style={{ color: "var(--ink-3)" }}>{i + 1}</td>
+                    <td style={{ color: "var(--ink-3)" }}>{r.puesto}</td>
                     <td>
                       <strong>{r.nombre}</strong>
                       {r.pres && <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{r.pres}</div>}

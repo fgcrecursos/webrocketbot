@@ -429,19 +429,22 @@ function useStore() {
   // Escribir la fila entera desde el estado local evita releer de la DB y elimina
   // el race SELECT→UPDATE y el clobbering entre guardados. Mantiene la columna
   // `status` y `data.status` siempre sincronizadas.
+  // Devuelve una promesa que SIEMPRE resuelve a { ok, error }: quien guarde algo
+  // que no se puede perder (una nota de crédito) puede esperarla y recién ahí
+  // avisar que salió bien, en vez de asumirlo.
   const persistOrder = (order, { onError, onOk } = {}) => {
-    window.sb.from("ss_orders")
+    return window.sb.from("ss_orders")
       .upsert({ id: order.id, ts: order.ts, status: order.status || "nuevo", data: { ...order, status: order.status || "nuevo" } })
       .then(({ error }) => {
-        if (error) { console.error("❌ Error guardando pedido:", error.message); onError && onError(error); }
-        else { console.log("✅ Pedido guardado:", order.id); onOk && onOk(); }
+        if (error) { console.error("❌ Error guardando pedido:", error.message); onError && onError(error); return { ok: false, error }; }
+        console.log("✅ Pedido guardado:", order.id); onOk && onOk(); return { ok: true };
       })
       // Sin este catch, un fallo de red (no un error de Postgrest sino un reject de
       // la promesa — offline, timeout, CORS) no corre el .then de arriba: no hay
       // console.error NI alert, y el cambio queda solo en el estado local/optimista.
       // Así se perdió una nota de crédito: se descargó el PDF (no depende de red) pero
       // el upsert nunca llegó a la base y nadie se enteró.
-      .catch((err) => { console.error("❌ Error de red guardando pedido:", err?.message || err); onError && onError(err); });
+      .catch((err) => { console.error("❌ Error de red guardando pedido:", err?.message || err); onError && onError(err); return { ok: false, error: err }; });
   };
 
   // Reemplaza (o inserta) un pedido en el estado local + espejo + backup localStorage.
@@ -553,12 +556,20 @@ function useStore() {
   // queden la nota y su descuento en dos guardados separados.
   // Si la nota supera el saldo, el remanente queda como crédito disponible del cliente
   // y se aplica a otro pedido con "Aplicar crédito" en el panel de control de pagos.
+  // Devuelve la promesa del guardado ({ ok, error }) para que el modal espere la
+  // confirmación de la base antes de decir "emitida" y cerrarse. Antes esto era
+  // fire-and-forget: el PDF se descargaba igual (no depende de la red) y el
+  // modal se cerraba a los 1400 ms, así que si el upsert fallaba o tardaba, la
+  // nota quedaba SOLO en el estado local y desaparecía al recargar la página.
   const updateOrderCreditNotes = useCallback((id, creditNotes, patch) => {
     const base = ordersRef.current.find((o) => o.id === id);
-    if (!base) { console.error("❌ Nota de crédito: pedido no encontrado en estado local:", id); return; }
+    if (!base) {
+      console.error("❌ Nota de crédito: pedido no encontrado en estado local:", id);
+      return Promise.resolve({ ok: false, error: { message: "El pedido no está cargado en el panel." } });
+    }
     const updated = { ...base, ...(patch || {}), creditNotes };
     commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
-    persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar la nota de crédito en el servidor. Revisá tu conexión.") });
+    return persistOrder(updated);
   }, []);
 
   const setDiscountCodes = useCallback((updater) => {

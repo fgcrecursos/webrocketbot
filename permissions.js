@@ -40,6 +40,7 @@ window.SS_PERM_GROUPS = [
     perms: [
       { id: "pedidos.ver",       label: "Ver pedidos",              desc: "Acceso a la lista de pedidos y a ver los remitos." },
       { id: "pedidos.estado",    label: "Cambiar estado",           desc: "Pasar un pedido de nuevo → confirmado → en preparación → enviado → entregado." },
+      { id: "pedidos.retroceder",label: "Retroceder el estado",     desc: "Volver un pedido a un estado anterior (por ejemplo, de entregado a en preparación). Sin esto el estado solo avanza." },
       { id: "pedidos.editar",    label: "Editar remitos",           desc: "Modificar ítems, precios, descuentos y datos de un remito." },
       { id: "remitos.crear",     label: "Crear remitos manuales",   desc: "Generar un remito sin un pedido previo de la tienda." },
       { id: "pedidos.anular",    label: "Anular pedidos",           desc: "Marcar un pedido como anulado (no se borra)." },
