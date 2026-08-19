@@ -3007,12 +3007,8 @@ function groupCustomersFromOrders(orders) {
       const total = Number(o.total) || 0;
       const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
       totalSpent += total; totalPaid += paid;
-      // La deuda suma SOLO los pedidos que deben. Antes se sumaba (total - paid)
-      // en crudo, así que un pedido pagado de más restaba deuda de los otros y
-      // el saldo quedaba más bajo que el "total de deuda" de los modales de
-      // cobro (que siempre descartaron los saldos negativos). Los dos números
-      // decían representar lo mismo y no coincidían. Ahora el sobrepago se
-      // lleva aparte, en totalSobrepago, y se muestra como saldo a favor.
+      // Deuda bruta = solo los pedidos que deben (sin compensar con los pagados
+      // de más). El sobrepago se junta aparte, en totalSobrepago.
       totalPending += Math.max(total - paid, 0);
       totalSobrepago += Math.max(paid - total, 0);
       creditEarned += (o.creditNotes || []).reduce((s, nn) => s + (Number(nn.monto) || 0), 0);
@@ -3021,6 +3017,11 @@ function groupCustomersFromOrders(orders) {
       if (o.ts < firstOrder) firstOrder = o.ts;
       if (o.ts > lastOrder)  lastOrder = o.ts;
     }
+    // El "Saldo pendiente" que se muestra es la deuda YA descontado lo pagado de
+    // más: si un pedido quedó sobrepagado, ese excedente reduce lo que el
+    // cliente debe en total. totalSobrepago se conserva aparte solo para
+    // aclarar que ese descuento existió (se ve como "Pagado de más").
+    totalPending = Math.max(totalPending - totalSobrepago, 0);
     const dni = pick("dni"), email = pick("email"), name = pick("name");
     const key = customerKeyOf({ dni, email, name });
     const ficha = {};
@@ -3537,7 +3538,9 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
           <CCStat label="Ticket promedio" value={fmtPrice(customer.ticketPromedio)}/>
           <CCStat label="Total pagado" value={fmtPrice(customer.totalPaid)} color="#2a9d5c"/>
           <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
-          {customer.totalSobrepago > 0 && <CCStat label="Pagado de más" value={fmtPrice(customer.totalSobrepago)} color="#1c6cae"/>}
+          {customer.totalSobrepago > 0 && (
+            <CCStat label="Pagado de más" value={fmtPrice(customer.totalSobrepago)} color="#1c6cae" sub="Ya descontado del saldo"/>
+          )}
           {customer.creditAvailable > 0 && <CCStat label="Crédito a favor" value={fmtPrice(customer.creditAvailable)} color="#1c6cae"/>}
         </div>
 
@@ -3966,11 +3969,12 @@ function AdminCuentaCorriente({ store }) {
           if (o.status === "anulado" || o.paymentStatus === "anulado") return;
           totalSpent  += total;
           totalPaid   += paid;
-          // Mismo criterio que groupCustomersFromOrders: la deuda no se compensa
-          // con los pedidos pagados de más, esos van aparte.
           totalPending += Math.max(total - paid, 0);
           totalSobrepago += Math.max(paid - total, 0);
         });
+        // Mismo criterio que groupCustomersFromOrders: lo pagado de más
+        // descuenta la deuda total y se aclara aparte en totalSobrepago.
+        totalPending = Math.max(totalPending - totalSobrepago, 0);
         recalc.push({ ...c, orderCount: ordersInMonth.length, totalSpent, totalPaid, totalPending, totalSobrepago });
       });
       list = recalc;
@@ -4113,11 +4117,12 @@ function AdminCuentaCorriente({ store }) {
   );
 }
 
-function CCStat({ label, value, color }) {
+function CCStat({ label, value, color, sub }) {
   return (
     <div>
       <div style={{ fontSize: 10, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}>{label}</div>
       <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: color || "var(--ink)", marginTop: 2 }}>{value}</div>
+      {sub && <div style={{ fontSize: 10.5, color: "var(--ink-3)", marginTop: 1 }}>{sub}</div>}
     </div>
   );
 }
@@ -4292,14 +4297,21 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
         </div>
       </div>
 
-      {/* El saldo a favor sale de pedidos pagados de más. Va como columna propia
-          y no restando la deuda, así este "Saldo pendiente" es el mismo número
-          que el "Total de deuda" de los modales de cobro. */}
+      {/* "Saldo pendiente" ya tiene descontado lo pagado de más (por eso coincide
+          con el "Total de deuda" de los modales de cobro). "Pagado de más" se
+          muestra igual, aparte, solo para aclarar que ese descuento existió. */}
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${3 + (creditAvail > 0 ? 1 : 0) + (sobrepago > 0 ? 1 : 0)}, 1fr)`, gap: 12, marginBottom: 16 }}>
         <CCStat label="Total comprado" value={fmtPrice(customer.totalSpent)}/>
         <CCStat label="Total pagado"   value={fmtPrice(customer.totalPaid)} color="#2a9d5c"/>
         <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
-        {sobrepago > 0 && <CCStat label="Pagado de más" value={fmtPrice(sobrepago)} color="#1c6cae"/>}
+        {sobrepago > 0 && (
+          <CCStat
+            label="Pagado de más"
+            value={fmtPrice(sobrepago)}
+            color="#1c6cae"
+            sub="Ya descontado del saldo"
+          />
+        )}
         {creditAvail > 0 && <CCStat label="Crédito disponible" value={fmtPrice(creditAvail)} color="#1c6cae"/>}
       </div>
 
@@ -5123,7 +5135,10 @@ function GeneralCreditNoteModal({ customer, orders, store, onClose, onDone }) {
     .filter(x => x.saldo > 0)
     .sort((a, b) => a.o.ts - b.o.ts); // más antiguos primero
 
-  const deudaTotal = pendientes.reduce((s, x) => s + x.saldo, 0);
+  // Ya descuenta lo pagado de más (mismo número que la ficha del cliente): si
+  // sumáramos el saldo bruto de `pendientes` acá, este total no coincidiría
+  // con el "Saldo pendiente" que se ve en el resto del panel.
+  const deudaTotal = customer.totalPending;
   const totalNC = lineas.reduce((s, l) => s + creditLineTotal(l), 0);
 
   // Reparto del total entre los pedidos con saldo, del más antiguo al más nuevo.
@@ -5500,7 +5515,10 @@ function GeneralPaymentModal({ customer, orders, store, onClose, onDone }) {
     .filter(x => x.saldo > 0)
     .sort((a, b) => a.o.ts - b.o.ts); // más antiguos primero
 
-  const deudaTotal = pendientes.reduce((s, x) => s + x.saldo, 0);
+  // Ya descuenta lo pagado de más: es el mismo "Saldo pendiente" que se ve en
+  // el resto del panel, así el monto que se prellena para cobrar es el que
+  // realmente falta después de compensar el sobrepago.
+  const deudaTotal = customer.totalPending;
 
   const [monto, setMonto] = useStateA(deudaTotal);
   const [metodo, setMetodo] = useStateA("Transferencia");
