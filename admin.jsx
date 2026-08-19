@@ -807,7 +807,7 @@ function BannerEditor({ store, bannerId, onClose }) {
       id: "b" + Date.now().toString(36),
       eyebrow: "Promo", title: "", subtitle: "",
       ctaLabel: "Ver productos", ctaHref: "#catalogo",
-      bg: "#2D3B2C", fg: "#F5F0E6", accent: "#D9CCB3",
+      bg: "#2E2D2C", fg: "#F6F4E6", accent: "#F9A559",
       image: "", gallery: [], video: "", active: true,
     };
   });
@@ -6225,7 +6225,7 @@ function AdminUsuarios({ store }) {
                         <span style={{
                           display: "inline-block", padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700,
                           letterSpacing: "0.04em", textTransform: "uppercase",
-                          background: total ? "#2d3b2c" : "var(--primary-soft)",
+                          background: total ? "var(--ink)" : "var(--primary-soft)",
                           color: total ? "white" : "var(--primary)",
                         }}>{rolLabel(u.rol)}</span>
                       </td>
@@ -6267,7 +6267,7 @@ function AdminUsuarios({ store }) {
               <span style={{
                 flexShrink: 0, minWidth: 150, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700,
                 letterSpacing: "0.04em", textTransform: "uppercase", textAlign: "center",
-                background: r.id === "superadmin" ? "#2d3b2c" : "var(--primary-soft)",
+                background: r.id === "superadmin" ? "var(--ink)" : "var(--primary-soft)",
                 color: r.id === "superadmin" ? "white" : "var(--primary)",
               }}>{r.label}</span>
               <span style={{ fontSize: 12, color: "var(--ink-2)", lineHeight: 1.45 }}>{r.desc}</span>
