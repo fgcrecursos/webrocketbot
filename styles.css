@@ -1874,17 +1874,15 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 
   /* Product detail */
   .pd { padding: 24px 0 56px; }
-  .pd-img { position: static; aspect-ratio: 3/4; }
+  .pd-img { position: static; }
   .pd-media { position: static; }
   .pd-info h1 { font-size: clamp(30px, 8.5vw, 48px); }
   .pd-thumbs { gap: 8px; }
-  .pd-thumb { width: 54px; height: 54px; }
+  .pd-thumb { width: 54px; height: 68px; }
   .breadcrumb { font-size: 11px; gap: 4px; }
   .pres-row { padding: 13px 12px; gap: 8px; }
   .pres-row .pres-price { font-size: 13px; }
 
-  /* Card: aspect-ratio más corto en 2 cols */
-  .card-img { aspect-ratio: 3/4; }
   .card-title { font-size: 17px; }
   .card-price { margin-top: 8px; }
   .card:hover { transform: none; } /* sin lift en touch */
