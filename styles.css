@@ -155,7 +155,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   align-items: center;
 }
 .header-logo-img {
-  height: 44px;
+  height: 60px;
   width: auto;
   display: block;
 }
@@ -173,7 +173,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 @media (max-width: 880px) {
   /* Header */
   .header-inner    { height: 62px; gap: 8px; }
-  .header-logo-img { height: 36px; }
+  .header-logo-img { height: 44px; }
   .hamburger       { display: flex; }
 
   /* Nav móvil: panel lateral izquierdo */
