@@ -127,6 +127,7 @@ const Icon = {
   edit:   (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><path d="M14 5l5 5L8 21H3v-5L14 5z"/></svg>,
   trash:  (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>,
   insta:  (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="0.8" fill="currentColor"/></svg>,
+  whatsappOutline: (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><path d="M12 21c-1.6 0-3.1-.4-4.5-1.2L3 21l1.3-4.4A8.9 8.9 0 0 1 3 12a9 9 0 1 1 9 9z"/><path d="M8.5 9.3c.1-.6.6-1 1.1-1 .3 0 .6.2.7.5l.6 1.5c.1.3.1.6-.1.8l-.5.6c.4.9 1.3 1.8 2.2 2.2l.6-.5c.2-.2.5-.2.8-.1l1.5.6c.3.1.5.4.5.7 0 .5-.4 1-1 1.1-1.6.2-3.4-.6-4.7-1.9s-2.1-3.1-1.9-4.7z"/></svg>,
   pin:    (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><path d="M12 21s7-7 7-12a7 7 0 1 0-14 0c0 5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>,
   phone:    (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><path d="M5 4h4l2 5-3 2c1 2 3 4 5 5l2-3 5 2v4c0 1-1 2-2 2C9 21 3 15 3 6c0-1 1-2 2-2"/></svg>,
   download: (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/></svg>,
@@ -663,7 +664,7 @@ function Header({ store, currentRoute, onCartOpen, onSearchOpen }) {
         <div className="container">
           <div className="header-inner">
             <a href="#" className="header-logo" aria-label="Somos Setas — Inicio">
-              <img src="assets/logo-vertical.png" alt="Somos Setas" className="header-logo-img"/>
+              <img src="assets/favicon.png" alt="Somos Setas" className="header-logo-img"/>
             </a>
             <nav className={"header-nav" + (mobileMenuOpen ? " is-open" : "")}>
               {navLinks}
@@ -827,7 +828,7 @@ function BannerCarousel({ banners }) {
               <span className="eyebrow" style={{color: b.fg}}>{b.eyebrow}</span>
               <h1>{b.title}</h1>
               <p>{b.subtitle}</p>
-              <a href={b.ctaHref} className="banner-cta" style={{background: b.accent, color: b.bg}}>
+              <a href={b.ctaHref} className="banner-cta">
                 {b.ctaLabel}
                 <Icon.arrow width="14" height="14"/>
               </a>
@@ -984,7 +985,12 @@ function HomePage({ store, onQuickAdd }) {
         <div className="container" style={{position:"relative", zIndex:1}}>
           <div className="philo-grid">
             <blockquote>
-              Somos <em>el bosque en una gota</em>. Somos ciencia de vanguardia. Somos equilibrio sistémico. Somos pureza. Somos evolución. <em>Somos Setas.</em>
+              <span className="philo-line">Somos <em>el bosque en una gota.</em></span>
+              <span className="philo-line">Somos ciencia de vanguardia.</span>
+              <span className="philo-line">Somos equilibrio sistémico.</span>
+              <span className="philo-line">Somos evolución.</span>
+              <span className="philo-line">Somos pureza.</span>
+              <span className="philo-line"><em>Somos Setas.</em></span>
             </blockquote>
             <div className="philo-side">
               <span className="eyebrow">Nuestra filosofía</span>
@@ -1017,7 +1023,7 @@ function HomePage({ store, onQuickAdd }) {
           <div className="facts">
             <div className="fact"><h4>Ratio 10:1</h4><p>Extracciones concentradas: 10 g de materia para 1 g de extracto.</p></div>
             <div className="fact"><h4>Cavitación</h4><p>Tecnología por ultrasonido: más moléculas bioactivas disponibles.</p></div>
-            <div className="fact"><h4>Sin Azúcar</h4><p>Formulaciones sin azúcares añadidos. Aptos para una alimentación consciente y saludable.</p></div>
+            <div className="fact"><h4>Sin Azúcar</h4><p>Formulaciones sin azúcares añadidos, para una alimentación consciente y saludable.</p></div>
             <div className="fact"><h4>Mendoza</h4><p>Producido en Godoy Cruz, Mendoza. Envíos a todo el país.</p></div>
           </div>
         </div>
@@ -1841,8 +1847,8 @@ function Footer({ store }) {
             </a>
             <p className="footer-tag">Hongos adaptógenos y suplementos naturales. La sabiduría de mil millones de años, en una gota.</p>
             <div style={{display: "flex", gap: 12, marginTop: 12}}>
-              <a href={`https://instagram.com/${config.instagram}`} target="_blank" className="icon-btn" style={{background: "rgba(255,255,255,0.06)", color: "white"}}><Icon.insta width="16" height="16"/></a>
-              <a href={`https://wa.me/${config.whatsapp}`} target="_blank" className="icon-btn" style={{background: "rgba(255,255,255,0.06)"}}><img src="assets/whatsapp-logo.png" alt="WhatsApp" style={{width:16,height:16,display:"block"}}/></a>
+              <a href={`https://instagram.com/${config.instagram}`} target="_blank" rel="noopener" className="icon-btn" style={{background: "rgba(255,255,255,0.06)", color: "white"}}><Icon.insta width="16" height="16"/></a>
+              <a href={`https://wa.me/${config.whatsapp}`} target="_blank" rel="noopener" className="icon-btn" style={{background: "rgba(255,255,255,0.06)", color: "white"}}><Icon.whatsappOutline width="16" height="16"/></a>
             </div>
           </div>
           <div>
@@ -1863,9 +1869,18 @@ function Footer({ store }) {
           <div>
             <h5>Contacto</h5>
             <ul>
-              <li><Icon.pin width="14" height="14" style={{display: "inline", marginRight: 8, verticalAlign: "middle"}}/>{config.address}</li>
-              <li><Icon.phone width="14" height="14" style={{display: "inline", marginRight: 8, verticalAlign: "middle"}}/>{config.whatsappDisplay}</li>
-              <li><Icon.insta width="14" height="14" style={{display: "inline", marginRight: 8, verticalAlign: "middle"}}/>@{config.instagram}</li>
+              <li className="footer-contact-item">
+                <Icon.pin width="14" height="14"/>
+                <a href={`https://maps.google.com/?q=${encodeURIComponent(config.address)}`} target="_blank" rel="noopener">{config.address}</a>
+              </li>
+              <li className="footer-contact-item">
+                <Icon.phone width="14" height="14"/>
+                <a href={`tel:+${config.whatsapp}`}>{config.whatsappDisplay}</a>
+              </li>
+              <li className="footer-contact-item">
+                <Icon.insta width="14" height="14"/>
+                <a href={`https://instagram.com/${config.instagram}`} target="_blank" rel="noopener">@{config.instagram}</a>
+              </li>
             </ul>
           </div>
         </div>
