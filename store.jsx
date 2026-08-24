@@ -1358,13 +1358,17 @@ const FREE_SUCURSAL_FROM     = 200000;
 // Envío a domicilio: varía por zona (ver ZONAS_ENVIO), independiente del envío a sucursal.
 const FREE_DOMICILIO_FROM    = 280000;
 const ZONAS_ENVIO = [
-  { id: "mendoza-ciudad", label: "Ciudad de Mendoza", costo: 2500 },
-  { id: "godoy-cruz",     label: "Godoy Cruz",          costo: 2500 },
-  { id: "las-heras",      label: "Las Heras",            costo: 3500 },
-  { id: "guaymallen",     label: "Guaymallén",           costo: 3500 },
-  { id: "maipu",          label: "Maipú",                costo: 3500 },
-  { id: "lujan",          label: "Luján de Cuyo",        costo: 4000 },
-  { id: "otra",           label: "Resto de la provincia / país", costo: 8800 },
+  { id: "mendoza-ciudad",        label: "Ciudad de Mendoza",                                          costo: 3000 },
+  { id: "godoy-cruz",            label: "Godoy Cruz",                                                 costo: 3000 },
+  { id: "las-heras",             label: "Las Heras (Centro y El Plumerillo)",                         costo: 3500 },
+  { id: "las-heras-algarrobal",  label: "Las Heras (Algarrobal, Panquegua, Borbollón)",                costo: 4000 },
+  { id: "guaymallen",            label: "Guaymallén (Centro y Villanueva)",                           costo: 3500 },
+  { id: "guaymallen-corralitos", label: "Guaymallén (Corralitos, Rodeo de la Cruz, Corralitos)",       costo: 4000 },
+  { id: "maipu",                 label: "Maipú",                                                      costo: 3500 },
+  { id: "lujan",                 label: "Luján de Cuyo (Centro y Carrodilla)",                        costo: 3500 },
+  { id: "lujan-chacras",         label: "Luján de Cuyo (Chacras, Vistalba, Mayor Drummond)",           costo: 4000 },
+  { id: "perdriel",              label: "Perdriel",                                                    costo: 4500 },
+  { id: "otra",                  label: "Resto de la provincia / país",                                costo: 8800 },
 ];
 function zonaEnvio(zonaId) {
   return ZONAS_ENVIO.find((z) => z.id === zonaId) || ZONAS_ENVIO.find((z) => z.id === "otra");
