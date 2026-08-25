@@ -1365,8 +1365,8 @@ const ZONAS_ENVIO = [
   { id: "guaymallen",            label: "Guaymallén (Centro y Villanueva)",                           costo: 3500 },
   { id: "guaymallen-corralitos", label: "Guaymallén (Corralitos, Rodeo de la Cruz, Corralitos)",       costo: 4000 },
   { id: "maipu",                 label: "Maipú",                                                      costo: 3500 },
-  { id: "lujan",                 label: "Luján de Cuyo (Centro y Carrodilla)",                        costo: 3500 },
-  { id: "lujan-chacras",         label: "Luján de Cuyo (Chacras, Vistalba, Mayor Drummond)",           costo: 4000 },
+  { id: "lujan",                 label: "Luján de Cuyo (Centro y Carrodilla)",                        costo: 4000 },
+  { id: "lujan-chacras",         label: "Luján de Cuyo (Chacras, Vistalba, Mayor Drummond)",           costo: 4500 },
   { id: "perdriel",              label: "Perdriel",                                                    costo: 4500 },
   { id: "otra",                  label: "Resto de la provincia / país",                                costo: 8800 },
 ];
