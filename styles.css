@@ -1499,12 +1499,35 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 }
 .chip:hover { background: var(--bg-3); }
 .chip.is-active { background: var(--primary); color: white; border-color: var(--primary); }
-/* Chip con el mini calendario del navegador para elegir un día concreto */
-.chip--dia { display: inline-flex; align-items: center; min-height: 33px; padding: 0 14px; cursor: pointer; }
-.chip--dia input { border: none; background: none; font-family: var(--sans); font-size: 12px; font-weight: 700; letter-spacing: normal; text-transform: none; color: inherit; padding: 0; width: 104px; cursor: pointer; }
-.chip--dia input::-webkit-calendar-picker-indicator { cursor: pointer; opacity: .5; padding: 0; }
-.chip--dia:hover input::-webkit-calendar-picker-indicator { opacity: .8; }
-.chip--dia.is-active input::-webkit-calendar-picker-indicator { filter: invert(1); opacity: .9; }
+
+/* ===== Mini calendario para elegir un día concreto en los filtros =====
+   Propio y no un <input type="date">: el calendario nativo se dibuja con los
+   colores del sistema y no acepta CSS, así que rompía la paleta del panel. */
+.cal { position: relative; display: inline-flex; }
+.cal__btn { display: inline-flex; align-items: center; gap: 6px; min-height: 33px; padding: 0 14px; letter-spacing: .06em; cursor: pointer; }
+.cal__btn svg { opacity: .7; }
+.cal__btn.is-active svg { opacity: 1; }
+
+.cal__pop { position: absolute; top: calc(100% + 8px); left: 0; z-index: 60; width: 264px; padding: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
+.cal__head { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.cal__mes { flex: 1; text-align: center; font-family: var(--display); font-size: 14px; font-weight: 700; letter-spacing: .02em; color: var(--ink); }
+.cal__nav { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--ink-2); cursor: pointer; }
+.cal__nav:hover:not(:disabled) { background: var(--primary-soft); border-color: var(--primary); color: var(--primary-dark); }
+.cal__nav:disabled { opacity: .3; cursor: default; }
+
+.cal__grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal__dow { text-align: center; font-size: 9.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); padding-bottom: 6px; }
+.cal__dia { height: 31px; border: none; background: none; border-radius: 999px; font-family: var(--sans); font-size: 12.5px; font-weight: 600; color: var(--ink); cursor: pointer; transition: background .12s, color .12s; }
+.cal__dia:hover:not(:disabled) { background: var(--bg-3); }
+.cal__dia:disabled { color: var(--ink-3); opacity: .35; cursor: default; }
+.cal__dia.hoy { color: var(--primary-dark); font-weight: 800; }
+.cal__dia.sel { background: var(--primary); color: #fff; font-weight: 700; }
+.cal__dia.sel:hover { background: var(--primary-dark); }
+
+.cal__foot { display: flex; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.cal__link { background: none; border: none; padding: 4px 8px; border-radius: 999px; font-family: var(--sans); font-size: 12px; font-weight: 700; color: var(--ink-2); cursor: pointer; }
+.cal__link:hover { background: var(--bg-3); color: var(--ink); }
+.cal__link--der { margin-left: auto; color: var(--primary-dark); }
 .chip-row { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* ====== HOW TO BUY ====== */

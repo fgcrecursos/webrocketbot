@@ -2,7 +2,7 @@
 // SOMOS SETAS — Admin Panel
 // =====================================================================
 
-const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA } = React;
+const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA, useRef: useRefA } = React;
 
 // Quién puede hacer qué ya no se decide por email fijo: sale de la tabla ss_users
 // y del catálogo de permisos de permissions.js (store.can("…")).
@@ -5824,17 +5824,123 @@ function AdminFacturacion({ store }) {
 // los meses, un día concreto elegido en el mini calendario: AAAA-MM-DD.
 const esDiaSuelto = (periodo) => /^\d{4}-\d{2}-\d{2}$/.test(periodo);
 
-/** Hoy en el formato que espera <input type="date">, en hora local */
+const MESES_DIA = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+const MESES_CORTOS = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+/** La semana argentina arranca el lunes, no el domingo */
+const DIAS_SEMANA = ["Lu","Ma","Mi","Ju","Vi","Sá","Do"];
+
+const ymdDe = (a, m, d) => `${a}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
+/** Hoy en AAAA-MM-DD, en hora local */
 function hoyISO() {
   const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return ymdDe(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
 /** "25 de agosto de 2026" a partir de AAAA-MM-DD */
 function dayLabel(ymd) {
   const [y, m, d] = ymd.split("-").map(Number);
-  const meses = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
-  return `${d} de ${meses[m - 1]} de ${y}`;
+  return `${d} de ${MESES_DIA[m - 1].toLowerCase()} de ${y}`;
+}
+
+/** "25 ago 2026" — la versión corta que entra en un chip */
+function dayLabelShort(ymd) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return `${d} ${MESES_CORTOS[m - 1]} ${y}`;
+}
+
+const IcoCal = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ flex: "none" }}>
+    <rect x="3" y="4.5" width="18" height="17" rx="2.5"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/>
+  </svg>
+);
+const IcoChevron = ({ dir }) => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d={dir === "izq" ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7"}/>
+  </svg>
+);
+
+/**
+ * Mini calendario propio. No es un <input type="date"> porque el calendario
+ * nativo del navegador se dibuja con los colores del sistema y no acepta CSS:
+ * rompía la estética del panel apenas se abría.
+ */
+function CalendarioDia({ value, onChange }) {
+  const [abierto, setAbierto] = useStateA(false);
+  const cont = useRefA(null);
+
+  const hoy = new Date();
+  const hoyYmd = hoyISO();
+  const [cursor, setCursor] = useStateA({ a: hoy.getFullYear(), m: hoy.getMonth() });
+
+  // Al abrir, el calendario se para en el día elegido (o en el mes en curso)
+  useEffectA(() => {
+    if (!abierto) return;
+    if (value) { const [a, m] = value.split("-").map(Number); setCursor({ a, m: m - 1 }); }
+    else setCursor({ a: hoy.getFullYear(), m: hoy.getMonth() });
+  }, [abierto, value]);
+
+  // Se cierra al tocar afuera o con Escape, como cualquier menú del panel
+  useEffectA(() => {
+    if (!abierto) return;
+    const fuera = (e) => { if (cont.current && !cont.current.contains(e.target)) setAbierto(false); };
+    const escape = (e) => { if (e.key === "Escape") setAbierto(false); };
+    document.addEventListener("mousedown", fuera);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", fuera); document.removeEventListener("keydown", escape); };
+  }, [abierto]);
+
+  // Huecos del arranque + días del mes. Sin días del mes vecino: ensucian.
+  const celdas = useMemoA(() => {
+    const arranque = (new Date(cursor.a, cursor.m, 1).getDay() + 6) % 7;
+    const largo = new Date(cursor.a, cursor.m + 1, 0).getDate();
+    return [...Array(arranque).fill(null), ...Array.from({ length: largo }, (_, i) => i + 1)];
+  }, [cursor]);
+
+  const sinFuturo = cursor.a > hoy.getFullYear() || (cursor.a === hoy.getFullYear() && cursor.m >= hoy.getMonth());
+  const mover = (paso) => { const d = new Date(cursor.a, cursor.m + paso, 1); setCursor({ a: d.getFullYear(), m: d.getMonth() }); };
+  const elegir = (ymd) => { onChange(ymd); setAbierto(false); };
+
+  return (
+    <div className="cal" ref={cont}>
+      <button type="button" className={"chip cal__btn" + (value ? " is-active" : "")} onClick={() => setAbierto(!abierto)} title="Elegir un día">
+        <IcoCal />
+        {value ? dayLabelShort(value) : "Un día"}
+      </button>
+
+      {abierto && (
+        <div className="cal__pop">
+          <div className="cal__head">
+            <button type="button" className="cal__nav" onClick={() => mover(-1)} title="Mes anterior"><IcoChevron dir="izq"/></button>
+            <div className="cal__mes">{MESES_DIA[cursor.m]} {cursor.a}</div>
+            <button type="button" className="cal__nav" onClick={() => mover(1)} disabled={sinFuturo} title="Mes siguiente"><IcoChevron dir="der"/></button>
+          </div>
+
+          <div className="cal__grid">
+            {DIAS_SEMANA.map((d) => <span key={d} className="cal__dow">{d}</span>)}
+            {celdas.map((dia, i) => {
+              if (dia === null) return <span key={"h" + i} />;
+              const ymd = ymdDe(cursor.a, cursor.m, dia);
+              return (
+                <button
+                  key={ymd}
+                  type="button"
+                  className={"cal__dia" + (ymd === value ? " sel" : "") + (ymd === hoyYmd && ymd !== value ? " hoy" : "")}
+                  disabled={ymd > hoyYmd}
+                  onClick={() => elegir(ymd)}
+                >{dia}</button>
+              );
+            })}
+          </div>
+
+          <div className="cal__foot">
+            <button type="button" className="cal__link" onClick={() => elegir(hoyYmd)}>Hoy</button>
+            {value && <button type="button" className="cal__link cal__link--der" onClick={() => { onChange(null); setAbierto(false); }}>Quitar</button>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function AdminVentas({ store }) {
@@ -6022,14 +6128,10 @@ function AdminVentas({ store }) {
             <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
             <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
             <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Día:</span>
-            <label className={"chip chip--dia" + (esDiaSuelto(periodo) ? " is-active" : "")} title="Elegir un día concreto">
-              <input
-                type="date"
-                value={esDiaSuelto(periodo) ? periodo : ""}
-                max={hoyISO()}
-                onChange={(e) => e.target.value && setPeriodo(e.target.value)}
-              />
-            </label>
+            <CalendarioDia
+              value={esDiaSuelto(periodo) ? periodo : null}
+              onChange={(dia) => setPeriodo(dia || "mes-actual")}
+            />
             {monthsWithOrders.length > 0 && (
               <>
                 <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Mes:</span>
