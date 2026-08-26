@@ -1530,6 +1530,20 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .cal__link--der { margin-left: auto; color: var(--primary-dark); }
 .chip-row { display: flex; gap: 8px; flex-wrap: wrap; }
 
+/* ===== Barra de filtros: buscador + botón que abre el modal con el resto ===== */
+.filtro-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: 1 1 320px; }
+.filtro-bar__search { position: relative; flex: 1 1 220px; min-width: 180px; max-width: 460px; }
+.filtro-bar__search input { width: 100%; padding: 9px 30px 9px 12px; font-family: var(--sans); font-size: 13px; border: 1px solid var(--line-2); border-radius: 8px; background: #fff; color: var(--ink); }
+.filtro-bar__x { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; color: var(--ink-3); font-size: 15px; line-height: 1; }
+.chip--filtrar { display: inline-flex; align-items: center; gap: 6px; min-height: 33px; cursor: pointer; }
+.chip__num { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--primary); color: #fff; font-size: 10.5px; font-weight: 800; letter-spacing: 0; }
+.chip--filtrar.is-active .chip__num { background: #fff; color: var(--primary); }
+
+/* Contenido del modal de filtros */
+.filtros { display: flex; flex-direction: column; gap: 20px; }
+.filtro-grupo__tit { font-size: 11px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 9px; }
+.filtro-grupo__ayuda { font-size: 12px; color: var(--ink-3); margin: -4px 0 9px; }
+
 /* ====== HOW TO BUY ====== */
 /* --- Homepage pricing tiers --- */
 .tiers-section { background: var(--plum-3); }

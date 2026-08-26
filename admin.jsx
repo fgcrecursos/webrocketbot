@@ -238,6 +238,7 @@ function AdminDashboard({ store }) {
       return { from: new Date(y, 0, 1).getTime(), to: new Date(y + 1, 0, 1).getTime() - 1 };
     }
     if (/^\d{4}-\d{2}$/.test(periodo)) {
+    if (esDiaSuelto(periodo)) { const [yy, mm, dd] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, dd).getTime(), to: new Date(yy, mm-1, dd+1).getTime() - 1 }; }
       const [yy, mm] = periodo.split("-").map(Number);
       return { from: new Date(yy, mm - 1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 };
     }
@@ -270,6 +271,7 @@ function AdminDashboard({ store }) {
     if (periodo === "ult-30") return "Últimos 30 días";
     if (periodo === "anio") return "Año en curso";
     if (/^\d{4}-\d{2}$/.test(periodo)) return monthLabel(periodo);
+    if (esDiaSuelto(periodo)) return dayLabel(periodo);
     return "";
   };
 
@@ -288,23 +290,34 @@ function AdminDashboard({ store }) {
 
       {/* Filtro de período */}
       <div className="panel" style={{ marginBottom: 16 }}>
-        <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
-          <div className="chip-row" style={{ alignItems: "center", flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>Período:</span>
-            <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
-            <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
-            <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
-            <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
-            <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
+        <div className="panel-head" style={{ gap: 10 }}>
+          <BarraFiltros
+            activos={periodo !== "mes-actual" ? [periodoLabel()] : []}
+            onLimpiar={() => setPeriodo("mes-actual")}
+          >
+            <GrupoFiltro titulo="Período">
+              <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
+              <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
+              <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
+              <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
+              <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
+            </GrupoFiltro>
+
+            <GrupoFiltro titulo="Un día concreto">
+              <CalendarioDia
+                value={esDiaSuelto(periodo) ? periodo : null}
+                onChange={(dia) => setPeriodo(dia || "mes-actual")}
+              />
+            </GrupoFiltro>
+
             {monthsWithOrders.length > 0 && (
-              <>
-                <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Mes específico:</span>
-                {monthsWithOrders.slice(0, 6).map(ym => (
+              <GrupoFiltro titulo="Mes" ayuda="Los últimos meses con pedidos.">
+                {monthsWithOrders.slice(0, 12).map(ym => (
                   <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => setPeriodo(ym)}>{monthLabel(ym)}</button>
                 ))}
-              </>
+              </GrupoFiltro>
             )}
-          </div>
+          </BarraFiltros>
         </div>
       </div>
 
@@ -436,20 +449,21 @@ function AdminProducts({ store }) {
       </div>
 
       <div className="panel">
-        <div className="panel-head">
-          <div className="chip-row">
-            <button className={"chip" + (filter === "all" ? " is-active" : "")} onClick={() => setFilter("all")}>Todos</button>
-            {window.SS_CATEGORIES.map((c) => (
-              <button key={c.id} className={"chip" + (filter === c.id ? " is-active" : "")} onClick={() => setFilter(c.id)}>{c.name}</button>
-            ))}
-          </div>
-          <input
-            type="text"
+        <div className="panel-head" style={{ gap: 10 }}>
+          <BarraFiltros
+            search={search}
+            setSearch={setSearch}
             placeholder="Buscar por nombre…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{border: "1px solid var(--line-2)", borderRadius: 6, padding: "8px 12px", fontSize: 13, width: 220}}
-          />
+            activos={filter !== "all" ? [window.SS_CATEGORIES.find((c) => c.id === filter)?.name || filter] : []}
+            onLimpiar={() => setFilter("all")}
+          >
+            <GrupoFiltro titulo="Categoría">
+              <button className={"chip" + (filter === "all" ? " is-active" : "")} onClick={() => setFilter("all")}>Todos</button>
+              {window.SS_CATEGORIES.map((c) => (
+                <button key={c.id} className={"chip" + (filter === c.id ? " is-active" : "")} onClick={() => setFilter(c.id)}>{c.name}</button>
+              ))}
+            </GrupoFiltro>
+          </BarraFiltros>
         </div>
 
         <div className="tbl-wrap">
@@ -2364,54 +2378,51 @@ function AdminOrders({ store }) {
       )}
 
       <div className="panel">
-        <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
-          <div className="chip-row">
-            {["todos", ...ESTADOS_PEDIDO].map((s) => (
-              <button key={s} className={"chip" + (filter === s ? " is-active" : "")} onClick={() => setFilter(s)}>
-                {estadoLabel(s)}{s === "nuevo" && nuevosCount > 0 ? ` (${nuevosCount})` : ""}
-              </button>
-            ))}
-          </div>
-          <div className="chip-row" style={{ alignItems: "center" }}>
-            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginRight: 4 }}>Fecha:</span>
-            <button className={"chip" + (dateFilter === "todos" ? " is-active" : "")} onClick={() => { setDateFilter("todos"); setSelectedMonth(""); }}>Todas</button>
-            <button className={"chip" + (dateFilter === "semana" ? " is-active" : "")} onClick={() => { setDateFilter("semana"); setSelectedMonth(""); }}>Última semana</button>
-            <button className={"chip" + (dateFilter === "mes" ? " is-active" : "")} onClick={() => { setDateFilter("mes"); setSelectedMonth(""); }}>Último mes</button>
-            <select
-              value={dateFilter === "mes-especifico" ? selectedMonth : ""}
-              onChange={(e) => {
-                if (e.target.value) { setDateFilter("mes-especifico"); setSelectedMonth(e.target.value); }
-                else { setDateFilter("todos"); setSelectedMonth(""); }
-              }}
-              style={{ padding: "6px 10px", fontSize: 12, border: "1px solid var(--line-2)", borderRadius: 999, background: dateFilter === "mes-especifico" ? "var(--primary-soft)" : "white", color: dateFilter === "mes-especifico" ? "var(--primary)" : "var(--ink-2)", fontWeight: 600, cursor: "pointer" }}
-            >
-              <option value="">— Mes específico —</option>
-              {availableMonths.map((ym) => <option key={ym} value={ym}>{monthLabel(ym)}</option>)}
-            </select>
-            <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--ink-3)", fontFamily: "var(--mono)" }}>
-              {filtered.length} de {store.orders.length}
-            </span>
-          </div>
-          <div className="chip-row" style={{ alignItems: "center" }}>
-            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginRight: 4 }}>Cliente:</span>
-            {["todos", "minorista", "mayorista", "distribuidor"].map((t) => (
-              <button key={t} className={"chip" + (tipoCliente === t ? " is-active" : "")} onClick={() => setTipoCliente(t)}>
-                {t === "todos" ? "Todos" : TIPO_CLIENTE_LABEL[t]}
-              </button>
-            ))}
-          </div>
-          <div style={{ position: "relative" }}>
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por nombre, DNI, email, teléfono, ciudad o N° de remito…"
-              style={{ width: "100%", padding: "9px 12px", fontSize: 13, border: "1px solid var(--line-2)", borderRadius: 8 }}
-            />
-            {search && (
-              <button type="button" onClick={() => setSearch("")} title="Limpiar"
-                style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 16 }}>✕</button>
-            )}
+        <div className="panel-head" style={{ gap: 10 }}>
+          <BarraFiltros
+            search={search}
+            setSearch={setSearch}
+            placeholder="Buscar por nombre, DNI, email, teléfono, ciudad o N° de remito…"
+            activos={[
+              ...(filter !== "todos" ? [estadoLabel(filter)] : []),
+              ...(dateFilter === "semana" ? ["Última semana"] : []),
+              ...(dateFilter === "mes" ? ["Último mes"] : []),
+              ...(dateFilter === "mes-especifico" && selectedMonth ? [monthLabel(selectedMonth)] : []),
+              ...(tipoCliente !== "todos" ? [TIPO_CLIENTE_LABEL[tipoCliente]] : []),
+            ]}
+            onLimpiar={() => { setFilter("todos"); setDateFilter("todos"); setSelectedMonth(""); setTipoCliente("todos"); }}
+          >
+            <GrupoFiltro titulo="Estado del pedido">
+              {["todos", ...ESTADOS_PEDIDO].map((s) => (
+                <button key={s} className={"chip" + (filter === s ? " is-active" : "")} onClick={() => setFilter(s)}>
+                  {estadoLabel(s)}{s === "nuevo" && nuevosCount > 0 ? ` (${nuevosCount})` : ""}
+                </button>
+              ))}
+            </GrupoFiltro>
+
+            <GrupoFiltro titulo="Fecha">
+              <button className={"chip" + (dateFilter === "todos" ? " is-active" : "")} onClick={() => { setDateFilter("todos"); setSelectedMonth(""); }}>Todas</button>
+              <button className={"chip" + (dateFilter === "semana" ? " is-active" : "")} onClick={() => { setDateFilter("semana"); setSelectedMonth(""); }}>Última semana</button>
+              <button className={"chip" + (dateFilter === "mes" ? " is-active" : "")} onClick={() => { setDateFilter("mes"); setSelectedMonth(""); }}>Último mes</button>
+              {availableMonths.slice(0, 12).map((ym) => (
+                <button
+                  key={ym}
+                  className={"chip" + (dateFilter === "mes-especifico" && selectedMonth === ym ? " is-active" : "")}
+                  onClick={() => { setDateFilter("mes-especifico"); setSelectedMonth(ym); }}
+                >{monthLabel(ym)}</button>
+              ))}
+            </GrupoFiltro>
+
+            <GrupoFiltro titulo="Tipo de cliente">
+              {["todos", "minorista", "mayorista", "distribuidor"].map((t) => (
+                <button key={t} className={"chip" + (tipoCliente === t ? " is-active" : "")} onClick={() => setTipoCliente(t)}>
+                  {t === "todos" ? "Todos" : TIPO_CLIENTE_LABEL[t]}
+                </button>
+              ))}
+            </GrupoFiltro>
+          </BarraFiltros>
+          <div style={{ fontSize: 11, color: "var(--ink-3)", fontFamily: "var(--mono)" }}>
+            {filtered.length} de {store.orders.length}
           </div>
         </div>
         {filtered.length === 0 ? (
@@ -2909,6 +2920,8 @@ const CATEGORIAS_CLIENTE = [
   { id: "revendedor",   label: "Revendedor" },
 ];
 const categoriaLabel = (id) => (CATEGORIAS_CLIENTE.find((c) => c.id === id) || CATEGORIAS_CLIENTE[0]).label;
+const SALDO_CLIENTE_LABEL = { todos: "Cualquier saldo", "con-saldo": "Con saldo pendiente", "sin-saldo": "Sin deuda", "con-credito": "Con crédito a favor" };
+const ESTADO_CLIENTE_LABEL = { activos: "Activos", inactivos: "Inactivos", todos: "Activos e inactivos" };
 const ETIQUETAS_SUGERIDAS = ["VIP", "Frecuente", "Moroso", "Mayorista", "Instagram", "Mercado Libre", "Recomendado", "No contactar"];
 const CANALES_CLIENTE = ["", "Instagram", "WhatsApp", "Local", "Recomendado", "Mercado Libre", "Web", "Feria / evento"];
 
@@ -3738,8 +3751,6 @@ function AdminClientes({ store }) {
     exportCustomersAsExcel(filtered, `clientes_todos_${stamp}.xls`);
   };
 
-  const selectStyle = { border: "1px solid var(--line-2)", borderRadius: 6, padding: "8px 10px", fontSize: 12, background: "var(--bg-1)", color: "var(--ink-1)" };
-
   return (
     <div>
       <div className="admin-head">
@@ -3762,35 +3773,49 @@ function AdminClientes({ store }) {
       </div>
 
       <div className="panel">
-        <div className="panel-head" style={{ flexWrap: "wrap", gap: 8 }}>
-          <input
-            type="text" placeholder="Buscar por nombre, DNI, email, contacto, etiqueta o nota…"
-            value={search} onChange={(e) => setSearch(e.target.value)}
-            style={{border: "1px solid var(--line-2)", borderRadius: 6, padding: "8px 12px", fontSize: 13, width: 320}}
-          />
-          <select value={fCategoria} onChange={(e) => setFCategoria(e.target.value)} style={selectStyle} title="Filtrar por categoría">
-            <option value="todas">Todas las categorías</option>
-            {CATEGORIAS_CLIENTE.filter((c) => c.id).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-            <option value="">Sin clasificar</option>
-          </select>
-          {tagsEnUso.length > 0 && (
-            <select value={fTag} onChange={(e) => setFTag(e.target.value)} style={selectStyle} title="Filtrar por etiqueta">
-              <option value="todas">Todas las etiquetas</option>
-              {tagsEnUso.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-          )}
-          <select value={fSaldo} onChange={(e) => setFSaldo(e.target.value)} style={selectStyle} title="Filtrar por estado de cuenta">
-            <option value="todos">Cualquier saldo</option>
-            <option value="con-saldo">Con saldo pendiente</option>
-            <option value="sin-saldo">Sin deuda</option>
-            <option value="con-credito">Con crédito a favor</option>
-          </select>
-          <select value={fEstado} onChange={(e) => setFEstado(e.target.value)} style={selectStyle} title="Activos o archivados">
-            <option value="activos">Activos</option>
-            <option value="inactivos">Inactivos</option>
-            <option value="todos">Activos e inactivos</option>
-          </select>
-          <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--ink-3)", fontFamily: "var(--mono)" }}>
+        <div className="panel-head" style={{ flexWrap: "wrap", gap: 10 }}>
+          <BarraFiltros
+            search={search}
+            setSearch={setSearch}
+            placeholder="Buscar por nombre, DNI, email, contacto, etiqueta o nota…"
+            activos={[
+              ...(fCategoria !== "todas" ? [categoriaLabel(fCategoria)] : []),
+              ...(fTag !== "todas" ? [fTag] : []),
+              ...(fSaldo !== "todos" ? [SALDO_CLIENTE_LABEL[fSaldo]] : []),
+              ...(fEstado !== "activos" ? [ESTADO_CLIENTE_LABEL[fEstado]] : []),
+            ]}
+            onLimpiar={() => { setFCategoria("todas"); setFTag("todas"); setFSaldo("todos"); setFEstado("activos"); }}
+          >
+            <GrupoFiltro titulo="Categoría">
+              <button className={"chip" + (fCategoria === "todas" ? " is-active" : "")} onClick={() => setFCategoria("todas")}>Todas</button>
+              {CATEGORIAS_CLIENTE.filter((c) => c.id).map((c) => (
+                <button key={c.id} className={"chip" + (fCategoria === c.id ? " is-active" : "")} onClick={() => setFCategoria(c.id)}>{c.label}</button>
+              ))}
+              <button className={"chip" + (fCategoria === "" ? " is-active" : "")} onClick={() => setFCategoria("")}>Sin clasificar</button>
+            </GrupoFiltro>
+
+            {tagsEnUso.length > 0 && (
+              <GrupoFiltro titulo="Etiqueta">
+                <button className={"chip" + (fTag === "todas" ? " is-active" : "")} onClick={() => setFTag("todas")}>Todas</button>
+                {tagsEnUso.map((t) => (
+                  <button key={t} className={"chip" + (fTag === t ? " is-active" : "")} onClick={() => setFTag(t)}>{t}</button>
+                ))}
+              </GrupoFiltro>
+            )}
+
+            <GrupoFiltro titulo="Estado de cuenta">
+              {Object.keys(SALDO_CLIENTE_LABEL).map((v) => (
+                <button key={v} className={"chip" + (fSaldo === v ? " is-active" : "")} onClick={() => setFSaldo(v)}>{SALDO_CLIENTE_LABEL[v]}</button>
+              ))}
+            </GrupoFiltro>
+
+            <GrupoFiltro titulo="Activos o archivados">
+              {Object.keys(ESTADO_CLIENTE_LABEL).map((v) => (
+                <button key={v} className={"chip" + (fEstado === v ? " is-active" : "")} onClick={() => setFEstado(v)}>{ESTADO_CLIENTE_LABEL[v]}</button>
+              ))}
+            </GrupoFiltro>
+          </BarraFiltros>
+          <span style={{ fontSize: 11, color: "var(--ink-3)", fontFamily: "var(--mono)" }}>
             {filtered.length} de {customers.length}
           </span>
         </div>
@@ -3926,6 +3951,8 @@ function AdminClientes({ store }) {
 // =====================================================================
 // CUENTA CORRIENTE
 // =====================================================================
+const SALDO_LABEL = { todos: "Todos", "con-saldo": "Con deuda", "sin-saldo": "Saldadas", "cuenta-corriente": "Cuenta corriente" };
+
 function AdminCuentaCorriente({ store }) {
   const [selectedCustomerKey, setSelectedCustomerKey] = useStateA(null);
   const [monthFilter, setMonthFilter] = useStateA("todos"); // "todos" | "YYYY-MM"
@@ -4031,32 +4058,30 @@ function AdminCuentaCorriente({ store }) {
 
       {/* Filtros y resumen mensual */}
       <div className="panel">
-        <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
-          <div className="chip-row" style={{ alignItems: "center" }}>
-            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>Mes:</span>
-            <button className={"chip" + (monthFilter === "todos" ? " is-active" : "")} onClick={() => setMonthFilter("todos")}>Todos</button>
-            {months.slice(0, 6).map(ym => (
-              <button key={ym} className={"chip" + (monthFilter === ym ? " is-active" : "")} onClick={() => setMonthFilter(ym)}>{monthLabel(ym)}</button>
-            ))}
-            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 16 }}>Saldo:</span>
-            <button className={"chip" + (filterSaldo === "todos" ? " is-active" : "")} onClick={() => setFilterSaldo("todos")}>Todos</button>
-            <button className={"chip" + (filterSaldo === "con-saldo" ? " is-active" : "")} onClick={() => setFilterSaldo("con-saldo")}>Con deuda</button>
-            <button className={"chip" + (filterSaldo === "sin-saldo" ? " is-active" : "")} onClick={() => setFilterSaldo("sin-saldo")}>Saldadas</button>
-            <button className={"chip" + (filterSaldo === "cuenta-corriente" ? " is-active" : "")} onClick={() => setFilterSaldo("cuenta-corriente")}>Cuenta corriente</button>
-          </div>
-          <div style={{ position: "relative" }}>
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por nombre, DNI o N° de remito…"
-              style={{ width: "100%", padding: "9px 12px", fontSize: 13, border: "1px solid var(--line-2)", borderRadius: 8 }}
-            />
-            {search && (
-              <button type="button" onClick={() => setSearch("")} title="Limpiar"
-                style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 16 }}>✕</button>
-            )}
-          </div>
+        <div className="panel-head" style={{ gap: 10 }}>
+          <BarraFiltros
+            search={search}
+            setSearch={setSearch}
+            placeholder="Buscar por nombre, DNI o N° de remito…"
+            activos={[
+              ...(monthFilter !== "todos" ? [monthLabel(monthFilter)] : []),
+              ...(filterSaldo !== "todos" ? [SALDO_LABEL[filterSaldo]] : []),
+            ]}
+            onLimpiar={() => { setMonthFilter("todos"); setFilterSaldo("todos"); }}
+          >
+            <GrupoFiltro titulo="Mes">
+              <button className={"chip" + (monthFilter === "todos" ? " is-active" : "")} onClick={() => setMonthFilter("todos")}>Todos</button>
+              {months.slice(0, 12).map(ym => (
+                <button key={ym} className={"chip" + (monthFilter === ym ? " is-active" : "")} onClick={() => setMonthFilter(ym)}>{monthLabel(ym)}</button>
+              ))}
+            </GrupoFiltro>
+
+            <GrupoFiltro titulo="Saldo">
+              {["todos", "con-saldo", "sin-saldo", "cuenta-corriente"].map(v => (
+                <button key={v} className={"chip" + (filterSaldo === v ? " is-active" : "")} onClick={() => setFilterSaldo(v)}>{SALDO_LABEL[v]}</button>
+              ))}
+            </GrupoFiltro>
+          </BarraFiltros>
         </div>
         {monthTotals && (
           <div style={{ padding: "16px 24px", borderBottom: "1px solid var(--line)", display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12, background: "var(--bg-2)" }}>
@@ -5666,6 +5691,7 @@ function AdminFacturacion({ store }) {
     if (periodo === "ult-30")       return { from: Date.now() - 30*24*3600*1000, to: Date.now() };
     if (periodo === "anio")         return { from: new Date(y, 0, 1).getTime(), to: new Date(y+1, 0, 1).getTime() - 1 };
     if (/^\d{4}-\d{2}$/.test(periodo)) { const [yy, mm] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 }; }
+    if (esDiaSuelto(periodo)) { const [yy, mm, dd] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, dd).getTime(), to: new Date(yy, mm-1, dd+1).getTime() - 1 }; }
     return null;
   }, [periodo]);
 
@@ -5676,6 +5702,7 @@ function AdminFacturacion({ store }) {
     if (periodo === "ult-30") return "Últimos 30 días";
     if (periodo === "anio") return "Año en curso";
     if (/^\d{4}-\d{2}$/.test(periodo)) return monthLabel(periodo);
+    if (esDiaSuelto(periodo)) return dayLabel(periodo);
     return "";
   };
 
@@ -5742,23 +5769,35 @@ function AdminFacturacion({ store }) {
 
       {/* Filtro de período */}
       <div className="panel" style={{ marginBottom: 16 }}>
-        <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
-          <div className="chip-row" style={{ alignItems: "center", flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>Período:</span>
-            <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
-            <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
-            <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
-            <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
-            <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
+        <div className="panel-head" style={{ gap: 10 }}>
+          <BarraFiltros
+            activos={periodo !== "mes-actual" ? [periodoLabel()] : []}
+            onLimpiar={() => setPeriodo("mes-actual")}
+          >
+            <GrupoFiltro titulo="Período">
+              <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
+              <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
+              <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
+              <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
+              <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
+            </GrupoFiltro>
+
+            <GrupoFiltro titulo="Un día concreto">
+              <CalendarioDia
+                value={esDiaSuelto(periodo) ? periodo : null}
+                onChange={(dia) => setPeriodo(dia || "mes-actual")}
+              />
+            </GrupoFiltro>
+
             {monthsWithOrders.length > 0 && (
-              <>
-                <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Mes:</span>
-                {monthsWithOrders.slice(0, 6).map(ym => (
+              <GrupoFiltro titulo="Mes" ayuda="Los últimos meses con pedidos.">
+                {monthsWithOrders.slice(0, 12).map(ym => (
                   <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => setPeriodo(ym)}>{monthLabel(ym)}</button>
                 ))}
-              </>
+              </GrupoFiltro>
             )}
-          </div>
+          </BarraFiltros>
+          <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{periodoLabel()}</span>
         </div>
       </div>
 
@@ -5860,6 +5899,84 @@ const IcoChevron = ({ dir }) => (
   </svg>
 );
 
+
+const IcoFiltro = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ flex: "none" }}>
+    <path d="M4 6h16M7 12h10M10 18h4"/>
+  </svg>
+);
+
+/**
+ * Barra de filtros de una sección: el buscador queda a la vista, que es lo que
+ * más se usa, y el resto se guarda en un modal detrás del botón "Filtrar".
+ * Antes cada sección apilaba tres o cuatro hileras de chips —estados, fechas,
+ * tipo de cliente— antes de que empezara la tabla.
+ *
+ * Los filtros se aplican al tocarlos: el modal es dónde viven, no un
+ * formulario que haya que confirmar.
+ */
+function BarraFiltros({ search, setSearch, placeholder, activos, onLimpiar, children }) {
+  const [abierto, setAbierto] = useStateA(false);
+
+  return (
+    <div className="filtro-bar">
+      {setSearch && (
+        <div className="filtro-bar__search">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={placeholder || "Buscar…"}
+          />
+          {search && (
+            <button type="button" className="filtro-bar__x" onClick={() => setSearch("")} title="Limpiar búsqueda">✕</button>
+          )}
+        </div>
+      )}
+
+      <button
+        type="button"
+        className={"chip chip--filtrar" + (activos.length ? " is-active" : "")}
+        onClick={() => setAbierto(true)}
+        title={activos.length ? activos.join(" · ") : "Sin filtros"}
+      >
+        <IcoFiltro />
+        {/* Con un solo filtro puesto se lee cuál es sin tener que abrir nada */}
+        {activos.length === 1 ? `Filtrar · ${activos[0]}` : "Filtrar"}
+        {activos.length > 1 && <span className="chip__num">{activos.length}</span>}
+      </button>
+
+      {abierto && (
+        <div className="modal-overlay" onClick={() => setAbierto(false)}>
+          <div className="modal" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>Filtros</h3>
+              <button className="icon-btn" onClick={() => setAbierto(false)}><Icon.close width="18" height="18"/></button>
+            </div>
+            <div className="modal-body">
+              <div className="filtros">{children}</div>
+            </div>
+            <div className="modal-foot">
+              <button className="btn-ghost" onClick={onLimpiar} disabled={!activos.length}>Limpiar filtros</button>
+              <button className="btn-primary" onClick={() => setAbierto(false)}>Listo</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GrupoFiltro({ titulo, ayuda, children }) {
+  return (
+    <div className="filtro-grupo">
+      <div className="filtro-grupo__tit">{titulo}</div>
+      {ayuda && <div className="filtro-grupo__ayuda">{ayuda}</div>}
+      <div className="chip-row">{children}</div>
+    </div>
+  );
+}
+
 /* Medidas del desplegable, fijas porque el contenido siempre es el mismo */
 const CAL_ANCHO = 264, CAL_ALTO = 345, CAL_MARGEN = 10;
 
@@ -5946,7 +6063,13 @@ function CalendarioDia({ value, onChange }) {
       </button>
 
       {abierto && ReactDOM.createPortal(
-        <div className="cal__pop" ref={pop} style={{ top: pos.top, left: pos.left }}>
+        <div
+          className="cal__pop"
+          ref={pop}
+          style={{ top: pos.top, left: pos.left }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="cal__head">
             <button type="button" className="cal__nav" onClick={() => mover(-1)} title="Mes anterior"><IcoChevron dir="izq"/></button>
             <div className="cal__mes">{MESES_DIA[cursor.m]} {cursor.a}</div>
@@ -6157,33 +6280,45 @@ function AdminVentas({ store }) {
 
       {/* Filtros */}
       <div className="panel" style={{ marginBottom: 16 }}>
-        <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
-          <div className="chip-row" style={{ alignItems: "center", flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>Período:</span>
-            <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
-            <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
-            <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
-            <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
-            <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
-            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Día:</span>
-            <CalendarioDia
-              value={esDiaSuelto(periodo) ? periodo : null}
-              onChange={(dia) => setPeriodo(dia || "mes-actual")}
-            />
+        <div className="panel-head" style={{ gap: 10 }}>
+          <BarraFiltros
+            search={busqueda}
+            setSearch={setBusqueda}
+            placeholder="Buscar producto…"
+            activos={[
+              ...(periodo !== "mes-actual" ? [periodoLabel()] : []),
+              ...(agrupar === "producto" ? ["Solo producto"] : []),
+            ]}
+            onLimpiar={() => { setPeriodo("mes-actual"); setAgrupar("presentacion"); }}
+          >
+            <GrupoFiltro titulo="Período">
+              <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
+              <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
+              <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
+              <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
+              <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
+            </GrupoFiltro>
+
+            <GrupoFiltro titulo="Un día concreto">
+              <CalendarioDia
+                value={esDiaSuelto(periodo) ? periodo : null}
+                onChange={(dia) => setPeriodo(dia || "mes-actual")}
+              />
+            </GrupoFiltro>
+
             {monthsWithOrders.length > 0 && (
-              <>
-                <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Mes:</span>
-                {monthsWithOrders.slice(0, 6).map((ym) => (
+              <GrupoFiltro titulo="Mes" ayuda="Los últimos meses con pedidos.">
+                {monthsWithOrders.slice(0, 12).map((ym) => (
                   <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => setPeriodo(ym)}>{monthLabel(ym)}</button>
                 ))}
-              </>
+              </GrupoFiltro>
             )}
-          </div>
-          <div className="chip-row" style={{ alignItems: "center" }}>
-            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>Agrupar por:</span>
-            <button className={"chip" + (agrupar === "presentacion" ? " is-active" : "")} onClick={() => setAgrupar("presentacion")}>Producto y presentación</button>
-            <button className={"chip" + (agrupar === "producto" ? " is-active" : "")} onClick={() => setAgrupar("producto")}>Solo producto</button>
-          </div>
+
+            <GrupoFiltro titulo="Agrupar por">
+              <button className={"chip" + (agrupar === "presentacion" ? " is-active" : "")} onClick={() => setAgrupar("presentacion")}>Producto y presentación</button>
+              <button className={"chip" + (agrupar === "producto" ? " is-active" : "")} onClick={() => setAgrupar("producto")}>Solo producto</button>
+            </GrupoFiltro>
+          </BarraFiltros>
         </div>
       </div>
 
@@ -6200,20 +6335,10 @@ function AdminVentas({ store }) {
         <div className="panel-head" style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <h3 style={{ margin: 0 }}>Ranking de productos · {periodoLabel()}</h3>
           {busqueda.trim() && (
-            <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+            <span style={{ fontSize: 12, color: "var(--ink-3)", marginLeft: "auto" }}>
               {rankingVisible.length} de {data.ranking.length}
             </span>
           )}
-          <input
-            type="search"
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            placeholder="Buscar producto…"
-            style={{
-              marginLeft: "auto", minWidth: 220, padding: "6px 10px", fontSize: 13,
-              borderRadius: 6, border: "1px solid var(--line-2)", background: "white",
-            }}
-          />
         </div>
         <div className="panel-body" style={{ overflowX: "auto" }}>
           {data.ranking.length === 0 ? (
