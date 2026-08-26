@@ -1503,12 +1503,12 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 /* ===== Mini calendario para elegir un día concreto en los filtros =====
    Propio y no un <input type="date">: el calendario nativo se dibuja con los
    colores del sistema y no acepta CSS, así que rompía la paleta del panel. */
-.cal { position: relative; display: inline-flex; }
 .cal__btn { display: inline-flex; align-items: center; gap: 6px; min-height: 33px; padding: 0 14px; letter-spacing: .06em; cursor: pointer; }
 .cal__btn svg { opacity: .7; }
 .cal__btn.is-active svg { opacity: 1; }
 
-.cal__pop { position: absolute; top: calc(100% + 8px); left: 0; z-index: 60; width: 264px; padding: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
+/* Va montado en <body>: los .panel tienen overflow oculto y lo cortaban */
+.cal__pop { position: absolute; z-index: 80; width: 264px; padding: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
 .cal__head { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
 .cal__mes { flex: 1; text-align: center; font-family: var(--display); font-size: 14px; font-weight: 700; letter-spacing: .02em; color: var(--ink); }
 .cal__nav { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--ink-2); cursor: pointer; }

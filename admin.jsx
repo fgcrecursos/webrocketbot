@@ -5860,18 +5860,27 @@ const IcoChevron = ({ dir }) => (
   </svg>
 );
 
+/* Medidas del desplegable, fijas porque el contenido siempre es el mismo */
+const CAL_ANCHO = 264, CAL_ALTO = 345, CAL_MARGEN = 10;
+
 /**
  * Mini calendario propio. No es un <input type="date"> porque el calendario
  * nativo del navegador se dibuja con los colores del sistema y no acepta CSS:
  * rompía la estética del panel apenas se abría.
+ *
+ * El desplegable se monta en <body> (portal) y no al lado del botón: los
+ * paneles del admin tienen `overflow: hidden`, y ahí adentro el calendario
+ * aparecía cortado.
  */
 function CalendarioDia({ value, onChange }) {
   const [abierto, setAbierto] = useStateA(false);
-  const cont = useRefA(null);
+  const btn = useRefA(null);
+  const pop = useRefA(null);
 
   const hoy = new Date();
   const hoyYmd = hoyISO();
   const [cursor, setCursor] = useStateA({ a: hoy.getFullYear(), m: hoy.getMonth() });
+  const [pos, setPos] = useStateA({ top: 0, left: 0 });
 
   // Al abrir, el calendario se para en el día elegido (o en el mes en curso)
   useEffectA(() => {
@@ -5880,10 +5889,38 @@ function CalendarioDia({ value, onChange }) {
     else setCursor({ a: hoy.getFullYear(), m: hoy.getMonth() });
   }, [abierto, value]);
 
+  /* Lo pega debajo del botón, en coordenadas de la página. Si abajo no entra
+     lo pasa arriba, y si se pasa de un borde lo corre hacia adentro. */
+  useEffectA(() => {
+    if (!abierto) return;
+    const ubicar = () => {
+      const r = btn.current && btn.current.getBoundingClientRect();
+      if (!r) return;
+      const anchoVista = document.documentElement.clientWidth;
+      const altoVista = document.documentElement.clientHeight;
+      const abajoEntra = r.bottom + 8 + CAL_ALTO <= altoVista - CAL_MARGEN;
+      const arribaEntra = r.top - 8 - CAL_ALTO >= CAL_MARGEN;
+      const preferido = (abajoEntra || !arribaEntra) ? r.bottom + 8 : r.top - 8 - CAL_ALTO;
+      // En una ventana muy baja no entra de ningún lado: ahí se pega al borde
+      const top = Math.max(CAL_MARGEN, Math.min(preferido, altoVista - CAL_ALTO - CAL_MARGEN));
+      const left = Math.max(CAL_MARGEN, Math.min(r.left, anchoVista - CAL_ANCHO - CAL_MARGEN));
+      setPos({ top: top + window.scrollY, left: left + window.scrollX });
+    };
+    ubicar();
+    // El scroll puede venir de la página o de un contenedor con scroll propio
+    window.addEventListener("scroll", ubicar, true);
+    window.addEventListener("resize", ubicar);
+    return () => { window.removeEventListener("scroll", ubicar, true); window.removeEventListener("resize", ubicar); };
+  }, [abierto]);
+
   // Se cierra al tocar afuera o con Escape, como cualquier menú del panel
   useEffectA(() => {
     if (!abierto) return;
-    const fuera = (e) => { if (cont.current && !cont.current.contains(e.target)) setAbierto(false); };
+    const fuera = (e) => {
+      if (btn.current && btn.current.contains(e.target)) return;
+      if (pop.current && pop.current.contains(e.target)) return;
+      setAbierto(false);
+    };
     const escape = (e) => { if (e.key === "Escape") setAbierto(false); };
     document.addEventListener("mousedown", fuera);
     document.addEventListener("keydown", escape);
@@ -5902,14 +5939,14 @@ function CalendarioDia({ value, onChange }) {
   const elegir = (ymd) => { onChange(ymd); setAbierto(false); };
 
   return (
-    <div className="cal" ref={cont}>
-      <button type="button" className={"chip cal__btn" + (value ? " is-active" : "")} onClick={() => setAbierto(!abierto)} title="Elegir un día">
+    <>
+      <button ref={btn} type="button" className={"chip cal__btn" + (value ? " is-active" : "")} onClick={() => setAbierto(!abierto)} title="Elegir un día">
         <IcoCal />
         {value ? dayLabelShort(value) : "Un día"}
       </button>
 
-      {abierto && (
-        <div className="cal__pop">
+      {abierto && ReactDOM.createPortal(
+        <div className="cal__pop" ref={pop} style={{ top: pos.top, left: pos.left }}>
           <div className="cal__head">
             <button type="button" className="cal__nav" onClick={() => mover(-1)} title="Mes anterior"><IcoChevron dir="izq"/></button>
             <div className="cal__mes">{MESES_DIA[cursor.m]} {cursor.a}</div>
@@ -5937,9 +5974,10 @@ function CalendarioDia({ value, onChange }) {
             <button type="button" className="cal__link" onClick={() => elegir(hoyYmd)}>Hoy</button>
             {value && <button type="button" className="cal__link cal__link--der" onClick={() => { onChange(null); setAbierto(false); }}>Quitar</button>}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
-    </div>
+    </>
   );
 }
 
