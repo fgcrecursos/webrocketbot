@@ -5820,6 +5820,23 @@ function AdminFacturacion({ store }) {
 // en su propia sección de Ventas: son dos canales distintos y mezclarlos
 // duplicaría unidades.
 // =====================================================================
+// El filtro de período de "Productos vendidos" acepta, además de los atajos y
+// los meses, un día concreto elegido en el mini calendario: AAAA-MM-DD.
+const esDiaSuelto = (periodo) => /^\d{4}-\d{2}-\d{2}$/.test(periodo);
+
+/** Hoy en el formato que espera <input type="date">, en hora local */
+function hoyISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** "25 de agosto de 2026" a partir de AAAA-MM-DD */
+function dayLabel(ymd) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const meses = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+  return `${d} de ${meses[m - 1]} de ${y}`;
+}
+
 function AdminVentas({ store }) {
   const [periodo, setPeriodo] = useStateA("mes-actual");
   const [agrupar, setAgrupar] = useStateA("presentacion"); // "producto" | "presentacion"
@@ -5850,6 +5867,7 @@ function AdminVentas({ store }) {
     if (periodo === "ult-30")       return { from: Date.now() - 30*24*3600*1000,  to: Date.now() };
     if (periodo === "anio")         return { from: new Date(y, 0, 1).getTime(),   to: new Date(y+1, 0, 1).getTime() - 1 };
     if (/^\d{4}-\d{2}$/.test(periodo)) { const [yy, mm] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 }; }
+    if (esDiaSuelto(periodo)) { const [yy, mm, dd] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, dd).getTime(), to: new Date(yy, mm-1, dd+1).getTime() - 1 }; }
     return null;
   }, [periodo]);
 
@@ -5860,6 +5878,7 @@ function AdminVentas({ store }) {
     if (periodo === "ult-30") return "Últimos 30 días";
     if (periodo === "anio") return "Año en curso";
     if (/^\d{4}-\d{2}$/.test(periodo)) return monthLabel(periodo);
+    if (esDiaSuelto(periodo)) return dayLabel(periodo);
     return "";
   };
 
@@ -6002,6 +6021,15 @@ function AdminVentas({ store }) {
             <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
             <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
             <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Día:</span>
+            <label className={"chip chip--dia" + (esDiaSuelto(periodo) ? " is-active" : "")} title="Elegir un día concreto">
+              <input
+                type="date"
+                value={esDiaSuelto(periodo) ? periodo : ""}
+                max={hoyISO()}
+                onChange={(e) => e.target.value && setPeriodo(e.target.value)}
+              />
+            </label>
             {monthsWithOrders.length > 0 && (
               <>
                 <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", marginLeft: 12 }}>Mes:</span>
