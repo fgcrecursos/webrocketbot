@@ -161,8 +161,10 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 }
 
 /* ── Hamburguesa (solo visible en mobile) ── */
-.hamburger { display: none; }
-.mobile-nav-close { display: none; }
+/* Especificidad 0,2,0 a propósito: .icon-btn (más abajo) define display:inline-flex
+   y, con un solo class de especificidad, ganaba por orden y los mostraba en desktop. */
+.header .hamburger { display: none; }
+.header .mobile-nav-close { display: none; }
 .mobile-nav-overlay {
   display: none;
   position: fixed; inset: 0;
@@ -174,7 +176,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   /* Header */
   .header-inner    { height: 62px; gap: 8px; }
   .header-logo-img { height: 44px; }
-  .hamburger       { display: flex; }
+  .header .hamburger { display: flex; }
 
   /* Nav móvil: panel lateral izquierdo */
   .header-nav {
@@ -196,7 +198,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   }
   .header-nav.is-open       { transform: translateX(0); }
   .mobile-nav-overlay       { display: block; }
-  .mobile-nav-close         { display: flex; margin: 0 16px 16px auto; }
+  .header .mobile-nav-close { display: flex; margin: 0 16px 16px auto; }
 
   .header-nav a {
     width: 100%;
