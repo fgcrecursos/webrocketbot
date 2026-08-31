@@ -92,10 +92,10 @@ function parseVideoUrl(raw) {
 
 // ---------- Pricing tiers ----------
 // T_MINORISTA: subtotal >= $150k \u2192 env\u00edo gratis a sucursal, sin descuento
-// T_MAYORISTA: total pagado >= $250k con \u221230% \u2192 subtotal >= $250k / 0.70 \u2248 $357.143
+// T_MAYORISTA: total pagado >= $280k con \u221230% \u2192 subtotal >= $280k / 0.70 = $400.000
 // T_DISTRIBUIDOR: total pagado >= $500k con \u221240% \u2192 subtotal >= $500k / 0.60 \u2248 $833.334
 const T_MINORISTA    = 150000;
-const T_MAYORISTA    = Math.ceil(250000 / 0.70); // 357143 \u2192 paga $250k con \u221230%
+const T_MAYORISTA    = Math.ceil(280000 / 0.70); // 400000 \u2192 paga $280k con \u221230%
 const T_DISTRIBUIDOR = Math.ceil(500000 / 0.60); // 833334 \u2192 paga $500k con \u221240%
 
 function getPricingTier(subtotal) {
@@ -112,6 +112,36 @@ function getPricingTier(subtotal) {
   }
   return { id: null, name: null, discount: 0, freeShipping: false, freeToBranch: false,
     next: { name: "Env\u00edo gratis a sucursal", threshold: T_MINORISTA, label: "env\u00edo gratis a sucursal \ud83d\ude9a" } };
+}
+
+// ---------- Tipo de cliente (Minorista / Mayorista / Distribuidor) ----------
+// PROTOTIPO: al entrar a la web se elige el tipo de cliente y toda la tienda
+// muestra la lista de precios correspondiente. Minorista = precio de gondola
+// (`price`); Mayorista y Distribuidor = `priceMayorista`. Por ahora Distribuidor
+// comparte la lista Mayorista hasta que exista una lista propia.
+// Monto minimo a PAGAR por pedido y descuento sobre la lista minorista de cada
+// perfil (los mismos numeros que muestran las tarjetas "Beneficios por volumen").
+const MIN_PEDIDO = { minorista: 0, mayorista: 280000, distribuidor: 500000 };
+const DESC_PCT   = { minorista: 0, mayorista: 30,     distribuidor: 40 };
+const minPedidoLabel = (id) => MIN_PEDIDO[id] ? `Compra mínima ${fmtPrice(MIN_PEDIDO[id])}` : "Sin compra mínima";
+const descuentoLabel = (id) => DESC_PCT[id] ? `${DESC_PCT[id]}% de descuento` : "Precios de lista";
+
+const CLIENT_TYPES = [
+  { id: "minorista",    label: "Minorista",    tagline: "Compro para consumo propio",
+    desc: "Precios de venta al publico.", needsReg: false },
+  { id: "mayorista",    label: "Mayorista",    tagline: "Revendo o compro por volumen",
+    desc: "Lista con precio preferencial en todo el catalogo.", needsReg: true },
+  { id: "distribuidor", label: "Distribuidor", tagline: "Distribuyo la marca en mi zona",
+    desc: "El mejor precio y acompanamiento comercial en tu zona.", needsReg: true },
+];
+const clientTypeInfo = (id) => CLIENT_TYPES.find((t) => t.id === id) || null;
+const isWholesaleClient = (id) => id === "mayorista" || id === "distribuidor";
+
+// Precio de una presentacion segun el tipo de cliente elegido.
+function priceForClient(pres, clientType) {
+  if (!pres) return 0;
+  if (isWholesaleClient(clientType)) return pres.priceMayorista ?? pres.price ?? 0;
+  return pres.price ?? 0;
 }
 
 // ---------- Inline SVG icons (minimal line set) ----------
@@ -132,6 +162,7 @@ const Icon = {
   phone:    (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><path d="M5 4h4l2 5-3 2c1 2 3 4 5 5l2-3 5 2v4c0 1-1 2-2 2C9 21 3 15 3 6c0-1 1-2 2-2"/></svg>,
   download: (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/></svg>,
   info:     (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>,
+  refresh:  (p) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" {...p}><path d="M4 12a8 8 0 0 1 14-5.2M20 12a8 8 0 0 1-14 5.2"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>,
 };
 
 // ---------- Hooks ----------
@@ -183,6 +214,45 @@ function useStore() {
 
   // Cart se mantiene en localStorage (es por dispositivo)
   const [cart, setCart] = useLocalState("ss_cart_v1", []);
+
+  // Tipo de cliente elegido al entrar (Minorista / Mayorista / Distribuidor) y
+  // los datos de registro de los mayoristas/distribuidores para seguimiento.
+  // PROTOTIPO: viven en localStorage; en produccion el registro iria a una tabla
+  // en Supabase (o a un mail / planilla del equipo comercial).
+  const [clientType, setClientTypeState] = useLocalState("ss_client_type_v1", null);
+  const [clientReg,  setClientRegState]  = useLocalState("ss_client_reg_v1", null);
+  // Fuerza abrir el modal aunque ya haya un tipo elegido: false | "choose" |
+  // "mayorista" | "distribuidor" (estos dos abren directo en el paso de registro).
+  const [ctModal, setCtModal] = useState(false);
+  const openClientType  = useCallback((step) => setCtModal(step || "choose"), []);
+  const closeClientType = useCallback(() => setCtModal(false), []);
+  const setClientType = useCallback((tipo, reg) => {
+    setClientTypeState(tipo);
+    if (reg !== undefined) setClientRegState(reg);
+    setCtModal(false);
+  }, [setClientTypeState, setClientRegState]);
+  const resetClientType = useCallback(() => {
+    setClientTypeState(null);
+    setCtModal(false);
+  }, [setClientTypeState]);
+
+  // Cuando cambia el tipo de cliente (o se recarga el catalogo), re-precia lo que
+  // ya estaba en el carrito para que siempre refleje la lista vigente.
+  useEffect(() => {
+    if (!clientType) return;
+    setCart((prev) => {
+      let changed = false;
+      const next = prev.map((it) => {
+        const prod = products.find((p) => p.id === it.productId);
+        const pres = prod?.presentations?.find((pr) => pr.id === it.presId);
+        if (!pres) return it;
+        const np = priceForClient(pres, clientType);
+        if (np !== it.price) { changed = true; return { ...it, price: np }; }
+        return it;
+      });
+      return changed ? next : prev;
+    });
+  }, [clientType, products]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Localidad y CP cargados en el carrito, para estimar el envío a domicilio
   // antes del checkout y prellenar el formulario ahí.
@@ -597,11 +667,11 @@ function useStore() {
         productImage: product.image || "",
         presId,
         presLabel: pres?.label || "",
-        price: pres?.price || 0,
+        price: priceForClient(pres, clientType),
         qty,
       }];
     });
-  }, [setCart]);
+  }, [setCart, clientType]);
 
   const updateQty = useCallback((productId, presId, delta) => {
     setCart((prev) => prev
@@ -621,6 +691,8 @@ function useStore() {
     banners, setBanners,
     config, setConfig,
     cart, setCart, addToCart, updateQty, removeItem, clearCart,
+    clientType, clientReg, setClientType, resetClientType,
+    ctModal, openClientType, closeClientType,
     stock, stockDe,
     shipTo, setShipping,
     orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes,
@@ -772,7 +844,7 @@ function SearchModal({ open, store, onClose }) {
                 </div>
                 <div className="search-result-info">
                   <div className="search-result-name">{p.name} — {pr.label}</div>
-                  <div className="search-result-meta">{catName}{pr.price ? ` · ${fmtPrice(pr.price)}` : ""}</div>
+                  <div className="search-result-meta">{catName}{priceForClient(pr, store.clientType) ? ` · ${fmtPrice(priceForClient(pr, store.clientType))}` : ""}</div>
                 </div>
                 <Icon.arrow width="16" height="16" style={{color: "var(--ink-3)", flexShrink: 0}}/>
               </a>
@@ -855,7 +927,7 @@ function BannerCarousel({ banners }) {
 // PRODUCT CARD
 // =====================================================================
 function ProductCard({ product, onQuickAdd, store }) {
-  const minPrice = Math.min(...product.presentations.map((p) => p.price));
+  const minPrice = Math.min(...product.presentations.map((p) => priceForClient(p, store?.clientType)));
   const cat = window.SS_CATEGORIES.find((c) => c.id === product.category)?.name;
   // Agotado = TODAS las presentaciones vinculadas al inventario están en cero.
   // Si de alguna no sabemos nada, no se marca nada: ante la duda, se vende.
@@ -895,6 +967,15 @@ function HomePage({ store, onQuickAdd }) {
   const featured = store.products.filter((p) => p.featured && p.visible !== false).slice(0, 4);
   const hongos = store.products.filter((p) => p.category === "hongos" && p.visible !== false).slice(0, 8);
 
+  // Cambiar de perfil desde la home, con la misma lógica que el modal / la barra:
+  // si el perfil pide registro y todavía no hay datos, se abre el modal en ese paso.
+  const pickTier = (id) => {
+    if (store.clientType === id) return;
+    const t = clientTypeInfo(id);
+    if (t.needsReg && !store.clientReg) { store.openClientType(id); return; }
+    store.setClientType(id);
+  };
+
   return (
     <main>
       <BannerCarousel banners={store.banners}/>
@@ -904,51 +985,42 @@ function HomePage({ store, onQuickAdd }) {
         <div className="container">
           <div className="section-header">
             <div>
-              <span className="eyebrow">Comprá más, pagá menos</span>
-              <h2>Beneficios por volumen</h2>
+              <span className="eyebrow">Cómo querés comprar</span>
+              <h2>Perfiles de compra</h2>
             </div>
             <a href="#catalogo" className="section-link">Ir al catálogo →</a>
           </div>
           <div className="tiers-grid">
-            <div className="tier-card is-highlight-mid">
-              <h3 className="tier-card-title">Envío Gratis</h3>
-              <p className="tier-card-sub">En compras de $150.000 o más</p>
-              <div className="tier-card-andreani">
-                <img src="assets/andreani.png" alt="Andreani" className="tier-andreani-logo"/>
-                <span>Rápido despacho</span>
-              </div>
-              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
-            </div>
-            <div className="tier-card is-highlight">
-              <div className="tier-card-badge">Más popular</div>
-              <h3 className="tier-card-title">Mayorista</h3>
-              <p className="tier-card-sub">En compras de $250.000 o más</p>
-              <ul className="tier-card-perks">
-                <li>✔ <strong>30% de descuento</strong> en todo el pedido</li>
-                <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>
-              </ul>
-              <div className="tier-card-andreani">
-                <img src="assets/andreani.png" alt="Andreani" className="tier-andreani-logo"/>
-                <span>Rápido despacho</span>
-              </div>
-              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
-            </div>
-            <div className="tier-card is-highlight-top">
-              <div className="tier-card-badge">Mejor precio</div>
-              <h3 className="tier-card-title">Distribuidor</h3>
-              <p className="tier-card-sub">En compras de $500.000 o más</p>
-              <ul className="tier-card-perks">
-                <li>✔ <strong>40% de descuento</strong> en todo el pedido</li>
-                <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>
-                <li>✔ <strong>Envío gratis</strong> a domicilio también</li>
-              </ul>
-              <div className="tier-card-andreani">
-                <img src="assets/andreani.png" alt="Andreani" className="tier-andreani-logo"/>
-                <span>Rápido despacho</span>
-              </div>
-              <a href="#catalogo" className="tier-card-cta">Armar pedido →</a>
-            </div>
+            {CLIENT_TYPES.map((t) => {
+              const isCurrent = store.clientType === t.id;
+              const variant = t.id === "mayorista" ? " is-highlight"
+                : t.id === "distribuidor" ? " is-highlight-top" : "";
+              const badge = isCurrent ? "Tu perfil ✓"
+                : t.id === "mayorista" ? "Más popular"
+                : t.id === "distribuidor" ? "Mejor precio" : null;
+              return (
+                <div key={t.id} className={"tier-card" + variant + (isCurrent ? " is-current" : "")}>
+                  {badge && <div className={"tier-card-badge" + (isCurrent ? " is-current" : "")}>{badge}</div>}
+                  <h3 className="tier-card-title">{t.label}</h3>
+                  <p className="tier-card-sub">{t.tagline}</p>
+                  <ul className="tier-card-perks">
+                    <li>✔ <strong>{minPedidoLabel(t.id)}</strong></li>
+                    <li>✔ <strong>{descuentoLabel(t.id)}</strong></li>
+                    {t.id !== "minorista" && <li>✔ <strong>Envío gratis</strong> a sucursal Andreani</li>}
+                    {t.id === "distribuidor" && <li>✔ <strong>Envío gratis</strong> a domicilio también</li>}
+                  </ul>
+                  <button className="tier-card-cta" onClick={() => pickTier(t.id)} disabled={isCurrent}>
+                    {isCurrent ? "Perfil activo"
+                      : t.needsReg && !store.clientReg ? "Elegir y registrarme →"
+                      : "Elegir este perfil →"}
+                  </button>
+                </div>
+              );
+            })}
           </div>
+          <p className="tiers-note">
+            Envío gratis a sucursal Andreani desde $150.000 en cualquier perfil. Los descuentos se aplican sobre la lista minorista.
+          </p>
         </div>
       </section>
 
@@ -1155,7 +1227,7 @@ function ProductDetailPage({ store, productId, initialPres }) {
   const cat = window.SS_CATEGORIES.find((c) => c.id === product.category);
   const total = Object.entries(selections).reduce((sum, [pid, qty]) => {
     const pres = product.presentations.find((p) => p.id === pid);
-    return sum + (pres?.price || 0) * qty;
+    return sum + priceForClient(pres, store.clientType) * qty;
   }, 0);
   const hasSelections = Object.keys(selections).length > 0;
 
@@ -1299,7 +1371,12 @@ function ProductDetailPage({ store, productId, initialPres }) {
                           <button onClick={() => changeQty(p.id, 1)}>+</button>
                         </div>
                       )}
-                      <span className="pres-price">{fmtPrice(p.price)}</span>
+                      <span className="pres-price">
+                        {isWholesaleClient(store.clientType) && p.priceMayorista && p.priceMayorista !== p.price && (
+                          <span className="pres-price-was">{fmtPrice(p.price)}</span>
+                        )}
+                        {fmtPrice(priceForClient(p, store.clientType))}
+                      </span>
                     </div>
                   );
                 })}
@@ -1405,7 +1482,12 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   const removeCode = () => { setAppliedCode(null); setCodeError(""); setCodeInput(""); };
 
   const subtotal = store.cart.reduce((s, i) => s + i.price * i.qty, 0);
-  const tier = getPricingTier(subtotal);
+  // Con tipo de cliente mayorista/distribuidor los precios YA vienen con la lista
+  // preferencial, asi que no se vuelve a aplicar el descuento por escalon de
+  // subtotal (evita el doble descuento). Se conserva envio gratis a sucursal.
+  const tier = isWholesaleClient(store.clientType)
+    ? { id: store.clientType, name: null, discount: 0, freeShipping: false, freeToBranch: true, next: null }
+    : getPricingTier(subtotal);
   const tierDiscAmt = Math.round(subtotal * tier.discount);
   const afterTier = subtotal - tierDiscAmt;
 
@@ -1438,6 +1520,14 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   const nextThreshold = tier.next ? tier.next.threshold : null;
   const progress = nextThreshold ? Math.min(subtotal / nextThreshold, 1) : 1;
   const remaining = nextThreshold ? nextThreshold - subtotal : 0;
+
+  // Mínimo a pagar según el perfil mayorista/distribuidor elegido. Si el pedido
+  // no lo alcanza se bloquea el checkout y se ofrece cambiar de modo de compra o
+  // cancelar el pedido (vaciar el carrito).
+  const minPedido = isWholesaleClient(store.clientType) ? (MIN_PEDIDO[store.clientType] || 0) : 0;
+  const belowMin = minPedido > 0 && subtotal < minPedido;
+  const faltaMin = Math.max(minPedido - subtotal, 0);
+  const cancelarPedido = () => { store.clearCart(); onClose(); };
 
   return (
     <React.Fragment>
@@ -1486,7 +1576,32 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
             </div>
             <div className="cart-foot">
               {/* Tier progress indicator */}
-              {tier.next ? (
+              {isWholesaleClient(store.clientType) ? (
+                belowMin ? (
+                  <div className="cart-min-alert" role="alert">
+                    <p className="cart-min-alert-msg">
+                      No llegás al mínimo de compra {clientTypeInfo(store.clientType)?.label}.
+                      {" "}Te faltan <strong>{fmtPrice(faltaMin)}</strong> para el mínimo de{" "}
+                      <strong>{fmtPrice(minPedido)}</strong>.
+                    </p>
+                    <p className="cart-min-alert-sub">
+                      Sumá más productos, cambiá el modo de compra o cancelá el pedido.
+                    </p>
+                    <div className="cart-min-alert-actions">
+                      <button className="cart-min-alert-btn is-primary" onClick={() => store.openClientType("choose")}>
+                        Cambiar modo de compra
+                      </button>
+                      <button className="cart-min-alert-btn" onClick={cancelarPedido}>
+                        Cancelar pedido
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="tier-reached">
+                    🏷 Estás viendo precios de {clientTypeInfo(store.clientType)?.label} — ya aplicados en cada producto
+                  </div>
+                )
+              ) : tier.next ? (
                 <div className="tier-progress">
                   <div className="tier-progress-bar">
                     <div className="tier-progress-fill" style={{width: `${progress * 100}%`}}></div>
@@ -1589,9 +1704,10 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                 <span>Total</span>
                 <span className="val">{fmtPrice(total)}</span>
               </div>
-              <button className="btn-checkout" onClick={() => onCheckout({ appliedCode, couponDiscAmt, couponFreeShipping, deliveryType, shippingCost, zona: zona.id, zonaLabel: zona.label, total })}>
+              <button className="btn-checkout" disabled={belowMin}
+                onClick={() => { if (belowMin) return; onCheckout({ appliedCode, couponDiscAmt, couponFreeShipping, deliveryType, shippingCost, zona: zona.id, zonaLabel: zona.label, total }); }}>
                 <img src="assets/whatsapp-logo.png" alt="" style={{width:22,height:22,display:"block"}}/>
-                Finalizar por WhatsApp
+                {belowMin ? "Falta llegar al mínimo" : "Finalizar por WhatsApp"}
               </button>
             </div>
           </React.Fragment>
@@ -1622,9 +1738,14 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const subtotal = store.cart.reduce((s, i) => s + i.price * i.qty, 0);
-  const tier = getPricingTier(subtotal);
+  const tier = isWholesaleClient(store.clientType)
+    ? { id: store.clientType, name: null, discount: 0, freeShipping: false, freeToBranch: true, next: null }
+    : getPricingTier(subtotal);
   const tierDiscAmt = Math.round(subtotal * tier.discount);
   const afterTier = subtotal - tierDiscAmt;
+
+  const clientInfo = clientTypeInfo(store.clientType);
+  const reg = store.clientReg;
 
   // Datos del código aplicado que vienen del carrito
   const appliedCode    = cartSummary?.appliedCode    || null;
@@ -1642,6 +1763,10 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     const lines = [
       "*🍄 Pedido — SOMOS SETAS*",
       "",
+      clientInfo ? `*Tipo de cliente:* ${clientInfo.label}` : null,
+      isWholesaleClient(store.clientType) && reg
+        ? `*Registro ${clientInfo.label}:* ${reg.nombre || "—"} · ${reg.negocio || "—"} · ${reg.telefono || "—"} · ${reg.email || "—"}${reg.localidad ? " · " + reg.localidad : ""}`
+        : null,
       `*Cliente:* ${name || "—"}`,
       `*DNI:* ${dni || "—"}`,
       `*Email:* ${email || "—"}`,
@@ -1669,7 +1794,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     if (notes.trim()) lines.push("", `*Notas:* ${notes}`);
     lines.push("", "_Pedido generado desde la web somossetas.com.ar_");
     return lines.join("\n");
-  }, [name, dni, email, domicilio, city, postalCode, deliveryType, zonaLabel, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total]);
+  }, [name, dni, email, domicilio, city, postalCode, deliveryType, zonaLabel, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total, store.clientType, reg]);
 
   if (!open) return null;
 
@@ -1695,6 +1820,8 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       id: "ORD-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
       ts: Date.now(),
       name, dni, email, domicilio, city, postalCode,
+      clientType: store.clientType || null,
+      clientReg: isWholesaleClient(store.clientType) ? (store.clientReg || null) : null,
       entregaTipo: deliveryType, zonaEnvio: zonaLabel,
       contact: `${contactLabel}: ${contact}`, notes,
       items: store.cart,
@@ -1908,6 +2035,183 @@ function Footer({ store }) {
 }
 
 // =====================================================================
+// MODAL DE TIPO DE CLIENTE (se muestra al entrar a la web y al cambiar de perfil)
+// =====================================================================
+function ClientTypeModal({ store }) {
+  // Se puede abrir forzado desde la barra superior directo en el paso de registro
+  // de un perfil mayorista/distribuidor.
+  const forced = isWholesaleClient(store.ctModal) ? store.ctModal : null;
+  const [tipo, setTipo] = useState(forced);
+  const [form, setForm] = useState(() => {
+    const r = store.clientReg || {};
+    return { nombre: r.nombre || "", negocio: r.negocio || "", telefono: r.telefono || "", email: r.email || "", localidad: r.localidad || "" };
+  });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  // Vacía el formulario (sin tocar lo ya guardado hasta que confirmen) para poder
+  // tipear datos nuevos en vez de corregir los que quedaron precargados.
+  const formVacio = { nombre: "", negocio: "", telefono: "", email: "", localidad: "" };
+  const formTieneDatos = Object.values(form).some((v) => v.trim());
+  const vaciarForm = () => setForm(formVacio);
+
+  // Se puede cerrar sin elegir solo si ya hay un perfil activo (es un cambio, no la
+  // primera entrada). En la primera entrada el modal es obligatorio.
+  const dismissable = !!store.clientType;
+  const cerrar = () => { if (dismissable) store.closeClientType(); };
+
+  const elegir = (t) => {
+    if (t.needsReg) { setTipo(t.id); return; }
+    store.setClientType(t.id);
+  };
+
+  const regValida = form.nombre.trim() && form.negocio.trim() && form.telefono.trim() && form.email.trim() && form.localidad.trim();
+  const confirmarRegistro = () => {
+    if (!regValida) return;
+    store.setClientType(tipo, { tipo, ...form, ts: Date.now() });
+  };
+
+  const info = clientTypeInfo(tipo);
+
+  return (
+    <div className="modal-overlay ct-overlay" onClick={cerrar}>
+      <div className="modal ct-modal" onClick={(e) => e.stopPropagation()}>
+        {!tipo ? (
+          <React.Fragment>
+            <div className="modal-head ct-head">
+              <div>
+                <h3>¿Cómo querés comprar?</h3>
+                <p className="ct-sub">Elegí tu perfil y te mostramos la lista de precios que te corresponde.</p>
+              </div>
+              {dismissable && (
+                <button className="icon-btn" onClick={cerrar} aria-label="Cerrar"><Icon.close width="18" height="18"/></button>
+              )}
+            </div>
+            <div className="modal-body ct-body">
+              <div className="ct-cards">
+                {CLIENT_TYPES.map((t) => (
+                  <button key={t.id} className={"ct-card" + (t.id === store.clientType ? " is-current" : "")} onClick={() => elegir(t)}>
+                    <span className="ct-card-label">{t.label}</span>
+                    <span className="ct-card-tag">{t.tagline}</span>
+                    <span className="ct-card-desc">{t.desc}</span>
+                    <span className="ct-card-facts">
+                      <span className="ct-fact">{minPedidoLabel(t.id)}</span>
+                      <span className="ct-fact is-disc">{descuentoLabel(t.id)}</span>
+                    </span>
+                    <span className="ct-card-cta">
+                      {t.id === store.clientType ? "Perfil actual" : t.needsReg ? "Registrarme y ver precios" : "Ver precios"}
+                      <Icon.arrow width="16" height="16"/>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <p className="ct-foot-note">
+                Los montos son el mínimo a pagar por pedido. El descuento se calcula sobre la lista minorista.
+                {" "}Prototipo: Distribuidor usa por ahora la lista Mayorista.
+              </p>
+            </div>
+          </React.Fragment>
+        ) : (
+          <React.Fragment>
+            <div className="modal-head ct-head">
+              <div>
+                <h3>Registro {info?.label}</h3>
+                <p className="ct-sub">
+                  Con estos datos te contactamos y te hacemos seguimiento por WhatsApp o mail.
+                  {" "}{minPedidoLabel(tipo)} · {descuentoLabel(tipo)}.
+                </p>
+              </div>
+              <button className="icon-btn" onClick={() => (forced && dismissable ? cerrar() : setTipo(null))} aria-label="Volver">
+                <Icon.arrowL width="18" height="18"/>
+              </button>
+            </div>
+            <div className="modal-body ct-body">
+              {formTieneDatos && (
+                <div className="ct-form-reset-row">
+                  <button type="button" className="ct-form-reset" onClick={vaciarForm}>
+                    <Icon.refresh width="12" height="12"/><span>Vaciar y escribir de nuevo</span>
+                  </button>
+                </div>
+              )}
+              <div className="field-row">
+                <div className="field">
+                  <label>Nombre y apellido <span style={{color:"var(--primary)"}}>*</span></label>
+                  <input type="text" value={form.nombre} onChange={set("nombre")} placeholder="Ej. María González"/>
+                </div>
+                <div className="field">
+                  <label>Comercio / emprendimiento <span style={{color:"var(--primary)"}}>*</span></label>
+                  <input type="text" value={form.negocio} onChange={set("negocio")} placeholder="Ej. Dietética La Semilla"/>
+                </div>
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>WhatsApp / celular <span style={{color:"var(--primary)"}}>*</span></label>
+                  <input type="text" value={form.telefono} onChange={set("telefono")} placeholder="Ej. +54 261 555-0000"/>
+                </div>
+                <div className="field">
+                  <label>Email <span style={{color:"var(--primary)"}}>*</span></label>
+                  <input type="email" value={form.email} onChange={set("email")} placeholder="Ej. nombre@email.com"/>
+                </div>
+              </div>
+              <div className="field">
+                <label>Localidad <span style={{color:"var(--primary)"}}>*</span></label>
+                <input type="text" value={form.localidad} onChange={set("localidad")} placeholder="Ej. Godoy Cruz, Mendoza"/>
+              </div>
+            </div>
+            <div className="modal-foot ct-modal-foot">
+              <button className="btn-ghost" onClick={() => (forced && dismissable ? cerrar() : setTipo(null))}>
+                {forced && dismissable ? "Cancelar" : "Volver"}
+              </button>
+              <button className="btn-primary" onClick={confirmarRegistro} disabled={!regValida}
+                style={{opacity: regValida ? 1 : 0.5, cursor: regValida ? "pointer" : "not-allowed"}}>
+                Confirmar y ver precios {info?.label}
+              </button>
+            </div>
+          </React.Fragment>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Barra fina, fija bajo el header en todo el scroll: switch de perfil siempre a
+// mano + aviso del mínimo de compra y el descuento del perfil activo.
+function PricingModeBar({ store }) {
+  const info = clientTypeInfo(store.clientType);
+  if (!info) return null;
+
+  const pick = (id) => {
+    if (id === store.clientType) return;
+    const t = clientTypeInfo(id);
+    if (t.needsReg && !store.clientReg) { store.openClientType(id); return; }
+    store.setClientType(id);
+  };
+
+  return (
+    <div className={"pricing-mode-bar is-" + info.id}>
+      <span className="pmb-label">Precios</span>
+      <div className="pmb-switch" role="group" aria-label="Tipo de cliente">
+        {CLIENT_TYPES.map((t) => (
+          <button key={t.id} className={"pmb-opt" + (t.id === store.clientType ? " is-active" : "")}
+            onClick={() => pick(t.id)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div className="pmb-meta">
+        <span className="pmb-txt">
+          {MIN_PEDIDO[info.id] ? <>mín. <strong>{fmtPrice(MIN_PEDIDO[info.id])}</strong> · </> : null}
+          {DESC_PCT[info.id] ? <><strong>{DESC_PCT[info.id]}%</strong> de descuento</> : "precios de lista"}
+        </span>
+        {isWholesaleClient(store.clientType) && store.clientReg && (
+          <button className="pmb-change" onClick={() => store.openClientType(store.clientType)}>
+            <Icon.edit width="12" height="12"/><span className="pmb-change-txt">Editar mis datos</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
 // EXPORT TO WINDOW
 // =====================================================================
 Object.assign(window, {
@@ -1915,4 +2219,5 @@ Object.assign(window, {
   useLocalState, useHashRoute, useStore, navigate,
   Header, BannerCarousel, ProductCard, HomePage, CatalogPage,
   ProductDetailPage, CartDrawer, WhatsAppCheckout, SearchModal, Footer,
+  ClientTypeModal, PricingModeBar,
 });

@@ -104,8 +104,10 @@ function App() {
   return (
     <React.Fragment>
       <Header store={store} currentRoute={currentRoute} onCartOpen={() => setCartOpen(true)} onSearchOpen={() => setSearchOpen(true)}/>
+      <PricingModeBar store={store}/>
       {page}
       <Footer store={store}/>
+      {(!store.clientType || store.ctModal) && <ClientTypeModal store={store}/>}
       <CartDrawer open={cartOpen} store={store} onClose={() => setCartOpen(false)} onCheckout={handleCheckout}/>
       <WhatsAppCheckout open={waOpen} store={store} onClose={() => setWaOpen(false)} cartSummary={cartSummary}/>
       <SearchModal open={searchOpen} store={store} onClose={() => setSearchOpen(false)}/>
