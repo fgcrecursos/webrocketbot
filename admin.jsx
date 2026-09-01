@@ -7,13 +7,32 @@ const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA, useRef: u
 // Quién puede hacer qué ya no se decide por email fijo: sale de la tabla ss_users
 // y del catálogo de permisos de permissions.js (store.can("…")).
 
-// Clasifica el tipo de cliente de un pedido según su subtotal (mismos tramos que la tienda).
+// Perfil comercial DECLARADO de un pedido, en orden de confianza: el que se
+// guardó en el remito, el que el cliente eligió al comprar en la tienda
+// (`clientType`) o, para remitos manuales anteriores a este campo, el que se
+// deduce de la lista de precios que se usó. Vacío = nadie lo declaró nunca.
+const tipoClienteDeclarado = (o) =>
+  o?.remito?.tipoCliente
+  || o?.clientType
+  || (o?.remito?.lista === "mayorista" ? "mayorista" : "")
+  || "";
+
+// Tipo de cliente de un pedido. Manda lo declarado; recién si no hay dato se
+// clasifica por el subtotal (mismos tramos que la tienda), que es lo que hacía
+// el panel cuando el perfil no se guardaba en ningún lado. Así un mayorista que
+// hizo una compra chica deja de contarse como minorista en los reportes.
 const tipoClienteDe = (o) => {
+  const declarado = tipoClienteDeclarado(o);
+  if (declarado) return declarado;
   const sub = Number(o.subtotal) || (o.items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
   const t = (typeof getPricingTier === "function") ? getPricingTier(sub) : { id: null };
   return t.id === "distribuidor" ? "distribuidor" : t.id === "mayorista" ? "mayorista" : "minorista";
 };
 const TIPO_CLIENTE_LABEL = { minorista: "Minorista", mayorista: "Mayorista", distribuidor: "Distribuidor / Dietética" };
+// En el remito impreso va la etiqueta que el cliente ve en la tienda ("Distribuidor"),
+// no la interna de los reportes ("Distribuidor / Dietética").
+const tipoClienteLabel = (id) =>
+  (typeof clientTypeInfo === "function" ? clientTypeInfo(id)?.label : "") || TIPO_CLIENTE_LABEL[id] || "";
 
 // Estados de un pedido, en el orden en que avanza. El valor es lo que se guarda en la
 // columna `status` de ss_orders (sin tildes ni espacios); la etiqueta es lo que se ve.
@@ -1046,7 +1065,7 @@ function genRemitoNumero(order, allOrders) {
   return `${String(maxSeq + 1).padStart(2, "0")}-${fechaStr}`;
 }
 
-function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega, tierDiscAmt, tierName, tierPct, couponDiscAmt, couponCode, couponPct, creditAplicado }) {
+function buildRemitoTableHtml({ numero, fecha, cliente, dni, tipoCliente, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega, tierDiscAmt, tierName, tierPct, couponDiscAmt, couponCode, couponPct, creditAplicado }) {
   const rowsHtml = items.map((item, idx) => {
     const loteShow = item.lote || loteGlobal || "";
     return `
@@ -1152,7 +1171,7 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, items, descuentoMod
   <tr>
     <td colspan="2" rowspan="2" style="border:1px solid #bbb;padding:6px 10px;vertical-align:top">
       <div style="font-weight:700;font-size:13px;text-transform:uppercase;line-height:1.2">${cliente || "CLIENTE"}${dni ? ` <span style="font-size:10px;font-weight:600;color:#555;text-transform:none">— DNI ${dni}</span>` : ""}</div>
-      <div style="font-size:10px;color:#555;margin-top:3px">${fecha}</div>
+      <div style="font-size:10px;color:#555;margin-top:3px">${fecha}${tipoClienteLabel(tipoCliente) ? ` · <span style="font-weight:700;color:#333">${tipoClienteLabel(tipoCliente).toUpperCase()}</span>` : ""}</div>
     </td>
     <td colspan="2" style="border:1px solid #bbb;padding:5px 8px;font-family:monospace;font-size:11px;text-align:center">${numero}</td>
     <td style="border:1px solid #bbb;padding:5px 8px;text-align:center;font-weight:700;font-size:10px;letter-spacing:2px">DESPACHO</td>
@@ -1241,6 +1260,7 @@ function buildRemitoFromOrder(order, allOrders) {
       couponDiscAmt, couponCode, couponPct,
       entregaTipo, shippingCost,
       ...order.remito,
+      tipoCliente: tipoClienteDeclarado(order),
       // Número con el formato NN-DDMMYY (corrige remitos guardados con formato viejo)
       numero,
       dni: order.remito.dni || order.dni || "",
@@ -1250,6 +1270,7 @@ function buildRemitoFromOrder(order, allOrders) {
   return {
     numero, fecha,
     cliente: order.name || "", dni: order.dni || "",
+    tipoCliente: tipoClienteDeclarado(order),
     items,
     // Descuento manual = 0 cuando viene de pedido (tier y cupón ya están separados)
     descuentoMode: "pct", descuentoPct: 0, descuentoFijo: 0,
@@ -1600,7 +1621,15 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const [items, setItems] = useStateA(initItems);
   // Lista de precios del remito manual. No aplica a los remitos que vienen de un
   // pedido web: ahí los precios son los que el cliente ya pagó en la tienda.
-  const [lista, setLista] = useStateA(order?.remito?.lista || "minorista");
+  const [lista, setLista] = useStateA(() => {
+    if (order?.remito?.lista) return order.remito.lista;
+    const perfil = tipoClienteDeclarado(order);
+    return perfil && perfil !== "minorista" ? "mayorista" : "minorista";
+  });
+  // Perfil comercial del cliente. En los pedidos de la tienda ya viene elegido
+  // por el cliente; en los remitos manuales se carga acá. Va impreso en el
+  // remito y se sincroniza al pedido, que es donde vive el dato.
+  const [tipoCliente, setTipoCliente] = useStateA(() => tipoClienteDeclarado(order) || "minorista");
   // CONSUMO INTERNO: el pedido lo hace gente de la casa. No es una venta —queda
   // fuera de facturación, de productos vendidos y del control de pagos— pero
   // igual descuenta stock cuando se confirma, porque se gastaron los productos,
@@ -1722,13 +1751,33 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     }));
   };
 
+  // Elegir el perfil también mueve la lista de precios, pero solo en los remitos
+  // manuales: en los que vienen de la tienda los precios son los que el cliente
+  // ya pagó y no se tocan. Mayorista y Distribuidor comparten lista mayorista
+  // (igual que en la tienda), y después se puede ajustar la lista a mano.
+  const cambiarTipoCliente = (nuevo) => {
+    setTipoCliente(nuevo);
+    if (order) return;
+    cambiarLista(nuevo === "minorista" ? "minorista" : "mayorista");
+  };
+
+  // Estilo de los chips del encabezado del remito (perfil del cliente y lista de precios).
+  const rotuloRemito = { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--primary)" };
+  const chipRemito = (activo) => ({
+    padding: "8px 16px", fontSize: 12, fontWeight: 700,
+    border: "1.5px solid " + (activo ? "var(--primary)" : "var(--line-2)"),
+    background: activo ? "var(--primary)" : "white",
+    color: activo ? "white" : "var(--ink-3)",
+    borderRadius: 6, cursor: "pointer",
+  });
+
   // Ítems válidos: descartamos filas vacías (sin descripción) para no persistir basura.
   const cleanItems = () => items.filter((i) => (i.desc || "").trim() !== "");
   // Subtotal recalculado desde los ítems limpios (coincide con la suma de líneas).
   const cleanSubtotal = () => cleanItems().reduce((s, i) => s + (Number(i.cant) || 0) * (Number(i.unitario) || 0), 0);
 
   const remitoData = () => ({
-    numero, fecha, cliente, dni, email, contacto, ciudad, cp, items: cleanItems(), lista,
+    numero, fecha, cliente, dni, email, contacto, ciudad, cp, items: cleanItems(), lista, tipoCliente,
     // Persistimos los valores APLICADOS (lo que afecta al total impreso),
     // no los que están pendientes en el input.
     descuentoMode: appliedMode,
@@ -1762,6 +1811,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
       // Ficha del cliente: se sincroniza con el pedido para que el listado de
       // Clientes y el control de pagos muestren los datos completos.
       email, contact: contacto, city: ciudad, postalCode: cp,
+      clientType: tipoCliente,
       creditApplied: creditUsed, // crédito a favor descontado en este remito
       entregaTipo, shippingCost: Number(shippingCost) || 0,
       // Sincronizamos SIEMPRE los ítems y el subtotal del pedido con lo que
@@ -1788,6 +1838,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
       store.addOrder({
         id: newId, ts: Date.now(),
         name: cliente, dni, email,
+        clientType: tipoCliente,
         // Con retiro en local el campo lleva el texto del punto de retiro, que no
         // es el domicilio del cliente: en ese caso no lo guardamos como tal.
         domicilio: entregaTipo === "local" ? "" : domicilioEntrega,
@@ -1885,31 +1936,39 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
             )}
           </div>
 
-          {/* Lista de precios (solo remitos manuales) */}
-          {!order && (
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14, padding: "10px 12px", background: "var(--primary-soft)", borderRadius: 8, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--primary)" }}>Lista de precios</span>
+          {/* Perfil del cliente (siempre) + lista de precios (solo remitos manuales) */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 14, padding: "10px 12px", background: "var(--primary-soft)", borderRadius: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span style={rotuloRemito}>Perfil del cliente</span>
               <div style={{ display: "flex", gap: 6 }}>
-                {LISTAS_PRECIO.map((l) => (
-                  <button
-                    key={l.id}
-                    type="button"
-                    onClick={() => cambiarLista(l.id)}
-                    style={{
-                      padding: "8px 16px", fontSize: 12, fontWeight: 700,
-                      border: "1.5px solid " + (lista === l.id ? "var(--primary)" : "var(--line-2)"),
-                      background: lista === l.id ? "var(--primary)" : "white",
-                      color: lista === l.id ? "white" : "var(--ink-3)",
-                      borderRadius: 6, cursor: "pointer",
-                    }}
-                  >{l.label}</button>
+                {CLIENT_TYPES.map((t) => (
+                  <button key={t.id} type="button" onClick={() => cambiarTipoCliente(t.id)} style={chipRemito(tipoCliente === t.id)}>
+                    {t.label}
+                  </button>
                 ))}
               </div>
               <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
-                Se aplica a los productos que elijas del catálogo. Podés editar cualquier precio a mano.
+                {order
+                  ? "Sale impreso en el remito. Los pedidos de la tienda ya lo traen elegido; acá se corrige."
+                  : "Sale impreso en el remito. Mayorista y Distribuidor usan la lista mayorista."}
               </span>
             </div>
-          )}
+            {!order && (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <span style={rotuloRemito}>Lista de precios</span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {LISTAS_PRECIO.map((l) => (
+                    <button key={l.id} type="button" onClick={() => cambiarLista(l.id)} style={chipRemito(lista === l.id)}>
+                      {l.label}
+                    </button>
+                  ))}
+                </div>
+                <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                  Se aplica a los productos que elijas del catálogo. Podés editar cualquier precio a mano.
+                </span>
+              </div>
+            )}
+          </div>
 
           {/* Encabezado del remito */}
           <div className="field-row" style={{ gap: 10, marginBottom: 12 }}>
