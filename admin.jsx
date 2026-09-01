@@ -4249,9 +4249,9 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
         label: `Pedido nuevo · remito ${remitoNum}`,
         amount: Number(o.total) || 0,
       });
-      (o.payments || []).forEach((p) => {
+      (o.payments || []).forEach((p, pi) => {
         items.push({
-          ts: p.ts || o.ts, type: p.esCredito ? "credito-aplicado" : "pago", orderId: o.id,
+          ts: p.ts || o.ts, type: p.esCredito ? "credito-aplicado" : "pago", orderId: o.id, payIdx: pi,
           label: `${p.esCredito ? "Crédito aplicado" : "Pago"} (${p.metodo || "—"}) · remito ${remitoNum}`,
           text: p.notas || null,
           amount: Number(p.monto) || 0,
@@ -4259,7 +4259,7 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
       });
       (o.creditNotes || []).forEach((n) => {
         items.push({
-          ts: n.ts, type: "nota-credito", orderId: o.id,
+          ts: n.ts, type: "nota-credito", orderId: o.id, ncId: n.id, ncNumero: n.numero,
           label: `Nota de crédito ${n.numero || n.id}${n.alcance === "general" ? " (general)" : ` · remito ${remitoNum}`}`,
           text: n.motivo || null,
           amount: Number(n.monto) || 0,
@@ -4288,6 +4288,128 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   const openHistoryItem = (it) => {
     if (it.type === "nota-credito") setCreditNoteOrderId(it.orderId);
     else if (it.type === "pago" || it.type === "credito-aplicado" || it.type === "pedido") setPaymentOrderId(it.orderId);
+  };
+
+  // ---------------------------------------------------------------------
+  // Borrar un evento del historial (solo usuarios con acceso total)
+  // ---------------------------------------------------------------------
+  // El historial no es una tabla propia: se arma leyendo los pedidos. Borrar un
+  // evento significa entonces reescribir el pedido del que salió.
+  //   pago / crédito aplicado → sale de o.payments y se recalcula el estado
+  //   nota de crédito         → sale de o.creditNotes y, además, se deshacen los
+  //                             pagos esCredito que generó (una nota general los
+  //                             reparte entre varios pedidos del cliente)
+  //   nota interna            → se vacía o.adminNotes
+  //   pedido                  → se elimina el pedido entero, con todo lo suyo
+  // Es irreversible: no hay papelera, por eso pasa antes por el modal de aviso.
+  const esAccesoTotal = store.me?.rol === "superadmin";
+  const [borrarItem, setBorrarItem] = useStateA(null);
+
+  // Estado de cobro que queda un pedido después de sacarle pagos. "anulado" y
+  // "cuenta-corriente" son marcas manuales: no se pisan al recalcular.
+  const statusTrasPagos = (o, payments) => {
+    if (o.paymentStatus === "anulado") return "anulado";
+    const total = Number(o.total) || 0;
+    const paid = payments.reduce((s, p) => s + (Number(p.monto) || 0), 0);
+    if (paid <= 0) return o.paymentStatus === "cuenta-corriente" ? "cuenta-corriente" : "pendiente";
+    return paid >= total ? "pagado" : "parcial";
+  };
+
+  const borrarEvento = (it) => {
+    if (!esAccesoTotal || !it) return;
+    const order = store.orders.find(o => o.id === it.orderId);
+    if (!order) { alert("El pedido de este movimiento ya no está en el panel. Recargá la página."); return; }
+
+    if (it.type === "pedido") {
+      const eraElUltimo = (customer.orders || []).length <= 1;
+      store.deleteOrder(order.id);
+      if (eraElUltimo) onClose();
+      return;
+    }
+
+    if (it.type === "nota-interna") {
+      store.updateOrderPayments(order.id, {
+        payments: order.payments || [],
+        paymentStatus: order.paymentStatus,
+        adminNotes: "",
+      });
+      return;
+    }
+
+    if (it.type === "pago" || it.type === "credito-aplicado") {
+      const pagos = order.payments || [];
+      const target = pagos[it.payIdx];
+      // El índice viene del render: si el pedido cambió en el medio (otro pago,
+      // otra pestaña), mejor abortar que borrar el movimiento equivocado.
+      const coincide = target
+        && (Number(target.monto) || 0) === (Number(it.amount) || 0)
+        && (target.ts || order.ts) === it.ts;
+      if (!coincide) { alert("El pedido cambió desde que se abrió la ficha. Cerrá y volvé a entrar para eliminar este movimiento."); return; }
+      const payments = pagos.filter((_, i) => i !== it.payIdx);
+      store.updateOrderPayments(order.id, {
+        payments,
+        paymentStatus: statusTrasPagos(order, payments),
+        adminNotes: order.adminNotes || "",
+      });
+      return;
+    }
+
+    if (it.type === "nota-credito") {
+      // Los pagos que generó la nota llevan su ncId. Las notas viejas (anteriores
+      // a ese campo) se reconocen por el número escrito en las notas del pago.
+      const esPagoDeLaNota = (p) => !!p && p.esCredito && (
+        (it.ncId && p.ncId === it.ncId) ||
+        (!p.ncId && !!it.ncNumero && typeof p.notas === "string" && p.notas.includes(it.ncNumero))
+      );
+      const mismaNota = (n) => (it.ncId ? n.id === it.ncId : n.numero === it.ncNumero);
+
+      (customer.orders || []).forEach((o) => {
+        if (o.id === order.id) return; // el pedido host se guarda aparte, con la nota
+        if (!(o.payments || []).some(esPagoDeLaNota)) return;
+        const payments = (o.payments || []).filter(p => !esPagoDeLaNota(p));
+        store.updateOrderPayments(o.id, {
+          payments,
+          paymentStatus: statusTrasPagos(o, payments),
+          adminNotes: o.adminNotes || "",
+        });
+      });
+
+      const notas = (order.creditNotes || []).filter(n => !mismaNota(n));
+      const hostPayments = (order.payments || []).filter(p => !esPagoDeLaNota(p));
+      store.updateOrderCreditNotes(order.id, notas, {
+        payments: hostPayments,
+        paymentStatus: statusTrasPagos(order, hostPayments),
+      });
+      return;
+    }
+  };
+
+  // Qué se lleva puesto cada borrado, en castellano, para el modal de aviso.
+  const avisoBorrado = (it) => {
+    if (!it) return { titulo: "", detalle: "" };
+    const remito = store.orders.find(o => o.id === it.orderId);
+    const num = remito?.remito?.numero || it.orderId;
+    if (it.type === "pedido") return {
+      titulo: "Eliminar el pedido",
+      detalle: `Se borra el pedido del remito ${num} de la base de datos, junto con sus pagos y notas de crédito. Los totales del cliente se recalculan sin él.`,
+    };
+    if (it.type === "pago") return {
+      titulo: "Eliminar el pago",
+      detalle: `Se borra el pago de ${fmtPrice(it.amount || 0)} del remito ${num}. El saldo pendiente vuelve a subir por ese importe.`,
+    };
+    if (it.type === "credito-aplicado") return {
+      titulo: "Deshacer el crédito aplicado",
+      detalle: `Se borra la aplicación de ${fmtPrice(it.amount || 0)} sobre el remito ${num}: el saldo vuelve a subir y ese crédito queda otra vez disponible para el cliente.`,
+    };
+    if (it.type === "nota-credito") return {
+      titulo: "Eliminar la nota de crédito",
+      detalle: `Se borra la nota ${it.ncNumero || ""} por ${fmtPrice(it.amount || 0)} y el crédito que generó. Los saldos que había descontado vuelven a quedar pendientes. El PDF ya descargado o entregado al cliente no se puede recuperar desde el panel.`,
+    };
+    if (it.type === "nota-interna") return {
+      titulo: "Eliminar la nota interna",
+      detalle: `Se borra la nota interna cargada en el remito ${num}. No afecta saldos ni pagos.`,
+    };
+    return { titulo: "Eliminar el movimiento", detalle: "" };
   };
 
   return (
@@ -4499,6 +4621,21 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
                         </button>
                       )}
                       {clickable && <span style={{ fontSize: 11, color: "var(--primary)", fontWeight: 600 }}>Ver →</span>}
+                      {esAccesoTotal && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); setBorrarItem(it); }}
+                          title="Eliminar este movimiento del historial"
+                          aria-label="Eliminar este movimiento del historial"
+                          style={{
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                            width: 26, height: 26, padding: 0, borderRadius: 4,
+                            border: "1px solid var(--line-2)", background: "white",
+                            color: "#c0392b", cursor: "pointer", flexShrink: 0,
+                          }}
+                        >
+                          <Icon.trash width="14" height="14"/>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -4544,6 +4681,42 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
           onDone={() => setGeneralOpen(false)}
         />
       )}
+      {borrarItem && (() => {
+        const aviso = avisoBorrado(borrarItem);
+        return (
+          <div className="modal-overlay" onClick={() => setBorrarItem(null)}>
+            <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-head">
+                <h3>{aviso.titulo}</h3>
+                <button className="icon-btn" onClick={() => setBorrarItem(null)}><Icon.close width="16" height="16"/></button>
+              </div>
+              <div className="modal-body">
+                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>{borrarItem.label}</div>
+                {borrarItem.text && (
+                  <div style={{ fontSize: 12, color: "var(--ink-2)", fontStyle: "italic", marginBottom: 10 }}>{borrarItem.text}</div>
+                )}
+                <p style={{ fontSize: 13, color: "var(--ink-2)", lineHeight: 1.6, margin: "10px 0 0" }}>{aviso.detalle}</p>
+                <p style={{ fontSize: 12, color: "#c0392b", fontWeight: 700, margin: "12px 0 0" }}>
+                  Esta acción no se puede deshacer.
+                </p>
+              </div>
+              <div className="modal-foot">
+                <button className="btn-ghost" onClick={() => setBorrarItem(null)}>Cancelar</button>
+                <button
+                  onClick={() => { borrarEvento(borrarItem); setBorrarItem(null); }}
+                  style={{
+                    fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase",
+                    padding: "10px 18px", borderRadius: 6, border: "1.5px solid #c0392b",
+                    background: "#c0392b", color: "white", cursor: "pointer",
+                  }}
+                >
+                  Eliminar
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {generalNCOpen && (
         <GeneralCreditNoteModal
           customer={customer}
