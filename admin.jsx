@@ -5505,6 +5505,16 @@ async function downloadDocPDF({ titulo, body }, alFallar) {
     )));
 
     const canvas = await window.html2canvas(cont, { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false });
+    // Dónde arranca y termina cada bloque que no se puede partir al medio, en
+    // píxeles del canvas: las filas de las tablas y todo lo marcado con
+    // data-nocut. Se mide con el contenedor todavía en el DOM.
+    const ratio = canvas.height / cont.getBoundingClientRect().height;
+    const base = cont.getBoundingClientRect().top;
+    const bloques = Array.from(cont.querySelectorAll("tr, [data-nocut]")).map((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: (r.top - base) * ratio, bottom: (r.bottom - base) * ratio };
+    });
+
     const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
     const imgW = A4_W - MARGIN * 2;
     const imgH = (canvas.height * imgW) / canvas.width;
@@ -5513,19 +5523,36 @@ async function downloadDocPDF({ titulo, body }, alFallar) {
     if (imgH <= pageH) {
       pdf.addImage(canvas.toDataURL("image/jpeg", 0.95), "JPEG", MARGIN, MARGIN, imgW, imgH);
     } else {
-      // Más alto que una hoja: se corta el canvas en franjas del alto de página.
+      // Más alto que una hoja: se corta el canvas en franjas. Antes se cortaba
+      // siempre al alto exacto de la página y las filas quedaban partidas por la
+      // mitad —media línea abajo de una hoja y la otra media arriba de la
+      // siguiente—, así que ahora, si la línea de corte cae adentro de un
+      // bloque, la hoja se cierra antes y ese bloque arranca la hoja que sigue.
       const sliceH = Math.floor((canvas.width * pageH) / imgW);
+      const minH = Math.floor(sliceH * 0.2); // una hoja más corta que esto no vale la pena
+      const borde = Math.ceil(ratio);        // 1px de pantalla, en píxeles del canvas
       const slice = document.createElement("canvas");
       slice.width = canvas.width;
       const ctx = slice.getContext("2d");
-      for (let y = 0, page = 0; y < canvas.height; y += sliceH, page++) {
-        const h = Math.min(sliceH, canvas.height - y);
+      for (let y = 0, page = 0; y < canvas.height; page++) {
+        let h = Math.min(sliceH, canvas.height - y);
+        if (y + h < canvas.height) {
+          // El bloque partido que arranque más arriba manda: ahí se corta.
+          let corte = y + h;
+          bloques.forEach((b) => {
+            // El +borde se lleva la línea que comparten las dos filas: cortando
+            // justo en b.top, el último renglón de la hoja se queda sin su raya.
+            if (b.top > y + minH && b.top < corte && b.bottom > corte) corte = b.top + borde;
+          });
+          h = Math.round(corte - y);
+        }
         slice.height = h;
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, slice.width, h);
         ctx.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
         if (page > 0) pdf.addPage();
         pdf.addImage(slice.toDataURL("image/jpeg", 0.95), "JPEG", MARGIN, MARGIN, imgW, (h * imgW) / canvas.width);
+        y += h;
       }
     }
     pdf.save(titulo.replace(/[\\/:*?"<>|]/g, "-") + ".pdf");
@@ -5724,16 +5751,17 @@ function facturacionDoc({ periodo, data }) {
   const filas = remitos.length
     ? remitos.map(r => `
       <tr>
-        ${td(r.numero, "font-family:monospace;font-size:11px")}
-        ${td(fechaCorta(r.ts), "width:82px")}
-        ${td(r.estado, `text-transform:uppercase;font-size:10px;font-weight:700;color:${r.anulado ? "#c0392b" : "#555"}`)}
-        ${td(PAGO_ESTADO_LABEL[r.pago] || r.pago || "—", `text-transform:uppercase;font-size:10px;font-weight:700;color:${PAGO_ESTADO_COLOR[r.pago] || "#555"}`)}
+        ${td(r.numero, "font-family:monospace;font-size:11px;width:84px")}
+        ${td(r.cliente || "—")}
+        ${td(fechaCorta(r.ts), "width:76px")}
+        ${td(r.estado, `text-transform:uppercase;font-size:9.5px;font-weight:700;color:${r.anulado ? "#c0392b" : "#555"}`)}
+        ${td(PAGO_ESTADO_LABEL[r.pago] || r.pago || "—", `text-transform:uppercase;font-size:9.5px;font-weight:700;color:${PAGO_ESTADO_COLOR[r.pago] || "#555"}`)}
         ${td(money(r.total), `text-align:right;font-family:monospace;${r.anulado ? "color:#999;text-decoration:line-through" : ""}`)}
       </tr>`).join("")
-    : `<tr>${td("Sin remitos en el período.", "color:#888")}${td("")}${td("")}${td("")}${td("")}</tr>`;
+    : `<tr>${td("Sin remitos en el período.", "color:#888")}${td("")}${td("")}${td("")}${td("")}${td("")}</tr>`;
 
   const body = `
-  <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #333;padding-bottom:14px;margin-bottom:16px">
+  <div data-nocut style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #333;padding-bottom:14px;margin-bottom:16px">
     <div>
       <div style="font-size:22px;font-weight:800;letter-spacing:0.02em">RESUMEN DE FACTURACIÓN</div>
       <div style="font-size:13px;font-weight:700;color:#1c6cae;margin-top:4px">${periodo}</div>
@@ -5742,14 +5770,14 @@ function facturacionDoc({ periodo, data }) {
     <img src="${logoUrl}" alt="Somos Setas" style="max-height:60px" onerror="this.style.display='none'"/>
   </div>
 
-  <div style="display:flex;gap:9px;margin-bottom:18px">
+  <div data-nocut style="display:flex;gap:9px;margin-bottom:18px">
     ${card("Facturado", money(data.facturado), "#222", `${data.vigentesCount} pedidos`)}
     ${card("Cobrado", money(data.cobrado), "#2a9d5c", `${data.pagadosCount} pagados · ${data.parcialCount} parciales`)}
     ${card("Por cobrar", money(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar`)}
     ${card("Anulado", money(data.anuladoMonto), "#8a8a8a", `${data.anuladosCount} pedidos anulados`)}
   </div>
 
-  <div style="display:flex;gap:14px;margin-bottom:20px">
+  <div data-nocut style="display:flex;gap:14px;margin-bottom:20px">
     <div style="flex:1">
       <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;margin-bottom:5px">Cobrado por método de pago</div>
       ${tablaMetodos}
@@ -5760,19 +5788,19 @@ function facturacionDoc({ periodo, data }) {
     </div>
   </div>
 
-  <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;margin-bottom:5px">Remitos del período</div>
+  <div data-nocut style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;padding-bottom:35px;margin-bottom:-30px">Remitos del período</div>
   <table style="width:100%;border-collapse:collapse">
     <tr style="background:#eee">
-      ${th("Remito")}${th("Fecha")}${th("Estado del remito")}${th("Estado del pago")}${th("Monto", "text-align:right;width:110px")}
+      ${th("Remito")}${th("Cliente")}${th("Fecha")}${th("Estado del remito")}${th("Estado del pago")}${th("Monto", "text-align:right;width:100px")}
     </tr>
     ${filas}
     <tr>
-      <td colspan="4" style="border:1px solid #ddd;padding:8px 9px;font-size:12px;text-align:right;font-weight:700;background:#fafafa">TOTAL FACTURADO (sin anulados)</td>
+      <td colspan="5" style="border:1px solid #ddd;padding:8px 9px;font-size:12px;text-align:right;font-weight:700;background:#fafafa">TOTAL FACTURADO (sin anulados)</td>
       <td style="border:1px solid #ddd;padding:8px 9px;font-size:14px;text-align:right;font-weight:800;font-family:monospace;background:#fafafa">${money(data.facturado)}</td>
     </tr>
   </table>
 
-  <div style="margin-top:24px;font-size:10px;color:#999;text-align:center">Generado desde el panel de Somos Setas · ${new Date().toLocaleString("es-AR")}</div>`;
+  <div data-nocut style="margin-top:24px;font-size:10px;color:#999;text-align:center">Generado desde el panel de Somos Setas · ${new Date().toLocaleString("es-AR")}</div>`;
 
   return { titulo: `Facturacion - ${periodo}`, body };
 }
@@ -6025,7 +6053,7 @@ function AdminFacturacion({ store }) {
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>Remito</th><th>Fecha</th><th>Estado del remito</th><th>Estado del pago</th>
+                    <th>Remito</th><th>Cliente</th><th>Fecha</th><th>Estado del remito</th><th>Estado del pago</th>
                     <th style={{ textAlign: "right" }}>Monto</th>
                   </tr>
                 </thead>
@@ -6033,6 +6061,7 @@ function AdminFacturacion({ store }) {
                   {data.remitos.map(r => (
                     <tr key={r.id}>
                       <td className="mono" style={{ fontSize: 11 }}>{r.numero}</td>
+                      <td style={{ fontSize: 12 }}>{r.cliente || "—"}</td>
                       <td style={{ fontSize: 12 }}>{new Date(r.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" })}</td>
                       <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: r.anulado ? "#c0392b" : "var(--ink-2)" }}>{r.estado}</span></td>
                       <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: PAGO_ESTADO_COLOR[r.pago] || "var(--ink-3)" }}>{pagoEstadoLabel(r.pago)}</span></td>
@@ -6042,7 +6071,7 @@ function AdminFacturacion({ store }) {
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={4} style={{ textAlign: "right", fontWeight: 700 }}>Total facturado (sin anulados)</td>
+                    <td colSpan={5} style={{ textAlign: "right", fontWeight: 700 }}>Total facturado (sin anulados)</td>
                     <td className="mono" style={{ textAlign: "right", fontWeight: 800 }}>{fmtPrice(data.facturado)}</td>
                   </tr>
                 </tfoot>
