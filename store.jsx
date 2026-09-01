@@ -608,6 +608,18 @@ function useStore() {
     } }));
   }, []);
 
+  // patchOrder: escribe cualquier campo de nivel superior del pedido (ts, remito,
+  // total…). Lo usa la edición de movimientos del historial de cuenta, que puede
+  // corregir la FECHA de un pedido — el único dato del pedido que no se toca ni
+  // desde el remito ni desde los pagos.
+  const patchOrder = useCallback((id, patch) => {
+    const base = ordersRef.current.find((o) => o.id === id);
+    if (!base) { console.error("❌ patchOrder: pedido no encontrado en estado local:", id); return; }
+    const updated = { ...base, ...patch };
+    commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
+    persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar el cambio en el servidor. Revisá tu conexión.") });
+  }, []);
+
   // updateOrderPayments: guarda los datos de pagos (cuenta corriente) dentro del pedido
   const updateOrderPayments = useCallback((id, paymentData) => {
     // paymentData: { paymentStatus, payments: [{ ts, monto, metodo, notas }], adminNotes }
@@ -695,7 +707,7 @@ function useStore() {
     ctModal, openClientType, closeClientType,
     stock, stockDe,
     shipTo, setShipping,
-    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes,
+    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes, patchOrder,
     updateCustomerInfo,
     discountCodes, setDiscountCodes,
     auth, userEmail,

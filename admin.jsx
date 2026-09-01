@@ -4164,6 +4164,353 @@ function CCStat({ label, value, color, sub }) {
   );
 }
 
+// Estado de cobro que queda un pedido después de tocarle los pagos. "anulado" y
+// "cuenta-corriente" son marcas manuales: no se pisan al recalcular.
+function statusTrasPagos(o, payments) {
+  if (o.paymentStatus === "anulado") return "anulado";
+  const total = Number(o.total) || 0;
+  const paid = payments.reduce((s, p) => s + (Number(p.monto) || 0), 0);
+  if (paid <= 0) return o.paymentStatus === "cuenta-corriente" ? "cuenta-corriente" : "pendiente";
+  return paid >= total ? "pagado" : "parcial";
+}
+
+// Los movimientos guardan la fecha dos veces: `ts` (ordena el historial) y
+// `fecha`, el string dd/mm/aaaa que sale impreso en los comprobantes. Al
+// corregir un día hay que mover los dos, conservando la hora original para que
+// no se reordenen los movimientos del mismo día.
+const tsAYmd = (ts) => {
+  const d = new Date(ts || Date.now());
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const ymdATs = (ymd, tsOriginal) => {
+  const [a, m, d] = String(ymd).split("-").map(Number);
+  const base = new Date(tsOriginal || Date.now());
+  return new Date(a, m - 1, d, base.getHours(), base.getMinutes(), base.getSeconds(), base.getMilliseconds()).getTime();
+};
+const ymdAFechaAR = (ymd) => { const [a, m, d] = String(ymd).split("-"); return `${d}/${m}/${a}`; };
+
+// Reconoce los pagos "esCredito" que generó una nota de crédito. Los nuevos
+// llevan el ncId; las notas viejas, anteriores a ese campo, se reconocen por el
+// número escrito en las notas del pago.
+const pagoDeLaNota = (p, ncId, ncNumero) => !!p && p.esCredito && (
+  (!!ncId && p.ncId === ncId) ||
+  (!p.ncId && !!ncNumero && typeof p.notas === "string" && p.notas.includes(ncNumero))
+);
+
+/**
+ * Editor de un movimiento del historial de cuenta (solo acceso total).
+ *
+ * Es el hermano del borrado y sale de la misma idea: el historial no es una
+ * tabla propia, se arma leyendo los pedidos, así que editar un evento reescribe
+ * el pedido del que salió. Cada tipo tiene sus campos:
+ *
+ *   pago / crédito aplicado → fecha, importe, método y notas
+ *   nota de crédito         → fecha, motivo y el detalle de ítems, que es de
+ *                             donde sale el importe (y con él lo aplicado al
+ *                             saldo y el remanente a favor)
+ *   nota interna            → el texto
+ *   pedido                  → la fecha, que no se corrige en ningún otro lado;
+ *                             los ítems y los precios siguen siendo del remito
+ */
+function EditarMovimientoModal({ item, customer, store, onClose, onEditarRemito }) {
+  const order = store.orders.find(o => o.id === item.orderId);
+  const esPago = item.type === "pago" || item.type === "credito-aplicado";
+  const pago = esPago && order ? (order.payments || [])[item.payIdx] : null;
+  const nota = item.type === "nota-credito" && order
+    ? (order.creditNotes || []).find(n => (item.ncId ? n.id === item.ncId : n.numero === item.ncNumero))
+    : null;
+  // Una nota general repartió su descuento entre varios pedidos del cliente: ese
+  // reparto no se puede recalcular mirando un solo pedido.
+  const esNotaGeneral = !!nota && (nota.alcance === "general" || (nota.reparto || []).length > 0);
+
+  const fechaBase = esPago ? (pago?.ts || order?.ts) : item.type === "nota-credito" ? nota?.ts : order?.ts;
+  const [fechaYmd, setFechaYmd] = useStateA(() => tsAYmd(fechaBase));
+  const [monto, setMonto] = useStateA(() => String(Number(pago?.monto) || 0));
+  const [metodo, setMetodo] = useStateA(() => pago?.metodo || "Transferencia");
+  const [notasPago, setNotasPago] = useStateA(() => pago?.notas || "");
+  const [motivo, setMotivo] = useStateA(() => nota?.motivo || "");
+  const [lineas, setLineas] = useStateA(() => (nota?.lineas || []).map((l, i) => ({
+    key: "l" + i, productName: l.productName || "", presLabel: l.presLabel || "",
+    qty: String(Number(l.qty) || 0), unit: String(Number(l.unit) || 0),
+  })));
+  const [texto, setTexto] = useStateA(() => order?.adminNotes || "");
+
+  // El movimiento pudo haber cambiado desde otra pestaña mientras la ficha estaba abierta.
+  const yaNoEsta = !order || (esPago && !pago) || (item.type === "nota-credito" && !nota);
+
+  const totalLineas = lineas.reduce((s, l) => s + Math.max(0, (Number(l.qty) || 0) * (Number(l.unit) || 0)), 0);
+  const setLinea = (key, patch) => setLineas(prev => prev.map(l => l.key === key ? { ...l, ...patch } : l));
+  const addLinea = () => setLineas(prev => [...prev, { key: "l" + Date.now(), productName: "", presLabel: "", qty: "1", unit: "0" }]);
+  const delLinea = (key) => setLineas(prev => prev.length > 1 ? prev.filter(l => l.key !== key) : prev);
+
+  // Techo de crédito de este movimiento: lo que al cliente le queda a favor más
+  // lo que ya consume este mismo pago. Pasarse no rompe nada (el crédito queda
+  // en cero), pero conviene avisarlo antes de guardar.
+  const techoCredito = (customer.creditAvailable || 0) + (Number(pago?.monto) || 0);
+  const excedeCredito = item.type === "credito-aplicado" && (Number(monto) || 0) > techoCredito + 0.001;
+
+  const guardar = () => {
+    if (yaNoEsta) return;
+
+    if (item.type === "nota-interna") {
+      store.updateOrderPayments(order.id, {
+        payments: order.payments || [],
+        paymentStatus: order.paymentStatus,
+        adminNotes: texto,
+      });
+      onClose();
+      return;
+    }
+
+    if (item.type === "pedido") {
+      const patch = { ts: ymdATs(fechaYmd, order.ts) };
+      // El remito imprime su propia fecha: si el pedido se mueve de día, el
+      // comprobante tiene que decir lo mismo.
+      if (order.remito) patch.remito = { ...order.remito, fecha: ymdAFechaAR(fechaYmd) };
+      store.patchOrder(order.id, patch);
+      onClose();
+      return;
+    }
+
+    if (esPago) {
+      const importe = Number(monto) || 0;
+      if (importe <= 0) { alert("El importe tiene que ser mayor que cero. Si el movimiento no va, eliminalo."); return; }
+      const nuevos = (order.payments || []).map((p, i) => i !== item.payIdx ? p : {
+        ...p,
+        ts: ymdATs(fechaYmd, p.ts || order.ts),
+        fecha: ymdAFechaAR(fechaYmd),
+        monto: importe,
+        // El método de un crédito aplicado no se elige: lo define la nota.
+        metodo: item.type === "credito-aplicado" ? (p.metodo || "Nota de crédito") : metodo,
+        notas: notasPago,
+      });
+      store.updateOrderPayments(order.id, {
+        payments: nuevos,
+        paymentStatus: statusTrasPagos(order, nuevos),
+        adminNotes: order.adminNotes || "",
+      });
+      onClose();
+      return;
+    }
+
+    if (item.type === "nota-credito") {
+      const ts = ymdATs(fechaYmd, nota.ts);
+      const fecha = ymdAFechaAR(fechaYmd);
+      const esDeEstaNota = (p) => pagoDeLaNota(p, nota.id, nota.numero);
+
+      if (esNotaGeneral) {
+        // Solo se corrige la cabecera. Los pagos del reparto llevan la fecha de
+        // la nota, así que se mueven con ella en todos los pedidos que tocó.
+        (customer.orders || []).forEach((o) => {
+          if (o.id === order.id) return;
+          if (!(o.payments || []).some(esDeEstaNota)) return;
+          const payments = (o.payments || []).map(p => esDeEstaNota(p) ? { ...p, ts, fecha } : p);
+          store.updateOrderPayments(o.id, { payments, paymentStatus: o.paymentStatus, adminNotes: o.adminNotes || "" });
+        });
+        const notas = (order.creditNotes || []).map(n => n === nota ? { ...n, ts, fecha, motivo: motivo.trim() } : n);
+        const hostPayments = (order.payments || []).map(p => esDeEstaNota(p) ? { ...p, ts, fecha } : p);
+        store.updateOrderCreditNotes(order.id, notas, { payments: hostPayments, paymentStatus: order.paymentStatus });
+        onClose();
+        return;
+      }
+
+      const validas = lineas
+        .map(l => ({
+          productName: (l.productName || "").trim() || "Crédito",
+          presLabel: (l.presLabel || "").trim(),
+          qty: Number(l.qty) || 0,
+          unit: Number(l.unit) || 0,
+          monto: Math.max(0, (Number(l.qty) || 0) * (Number(l.unit) || 0)),
+        }))
+        .filter(l => l.monto > 0);
+      if (!validas.length) { alert("Cargá al menos un ítem con cantidad e importe mayores a cero."); return; }
+      const total = validas.reduce((s, l) => s + l.monto, 0);
+
+      // El descuento se rehace desde cero: se saca el pago viejo de la nota, se
+      // mira el saldo que queda sin ella y recién ahí se aplica el importe nuevo.
+      const pagosSinNota = (order.payments || []).filter(p => !esDeEstaNota(p));
+      const pagado = pagosSinNota.reduce((s, p) => s + (Number(p.monto) || 0), 0);
+      const saldoSinNota = (Number(order.total) || 0) - pagado;
+      const aplicado = Math.min(total, Math.max(saldoSinNota, 0));
+      const remanente = total - aplicado;
+      const payments = aplicado > 0
+        ? [...pagosSinNota, {
+            ts, fecha, monto: aplicado, metodo: "Nota de crédito", esCredito: true,
+            ncId: nota.id, notas: ("Nota de crédito " + (nota.numero || "")).trim(),
+          }]
+        : pagosSinNota;
+
+      const notas = (order.creditNotes || []).map(n => n === nota ? {
+        ...n, ts, fecha, motivo: motivo.trim(), lineas: validas,
+        monto: total, aplicado, remanente,
+        saldoAnterior: saldoSinNota, saldoPosterior: saldoSinNota - aplicado,
+      } : n);
+      store.updateOrderCreditNotes(order.id, notas, { payments, paymentStatus: statusTrasPagos(order, payments) });
+      onClose();
+      return;
+    }
+  };
+
+  const titulo = {
+    pedido: "Editar el pedido",
+    pago: "Editar el pago",
+    "credito-aplicado": "Editar el crédito aplicado",
+    "nota-credito": "Editar la nota de crédito",
+    "nota-interna": "Editar la nota interna",
+  }[item.type] || "Editar el movimiento";
+
+  const detalleAncho = item.type === "nota-credito" && !esNotaGeneral;
+  const colsLinea = "minmax(0, 1fr) 70px 110px 110px 28px";
+  const headStyle = { fontSize: 10, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700 };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: detalleAncho ? 720 : 480 }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3 style={{ fontSize: 20 }}>{titulo}</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          {yaNoEsta ? (
+            <p style={{ fontSize: 13, color: "var(--ink-2)", margin: 0, lineHeight: 1.6 }}>
+              Este movimiento ya no está en el pedido: puede haberlo cambiado otra persona mientras la ficha estaba abierta.
+              Cerrá la ficha del cliente y volvé a entrar.
+            </p>
+          ) : (
+            <>
+              <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 16 }}>{item.label}</div>
+
+              {item.type === "nota-interna" ? (
+                <div className="field">
+                  <label>Nota interna del remito</label>
+                  <textarea rows="4" value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Observaciones internas…"/>
+                </div>
+              ) : (
+                <>
+                  <div className="field">
+                    <label>Fecha</label>
+                    <div><CalendarioDia value={fechaYmd} onChange={(v) => v && setFechaYmd(v)}/></div>
+                  </div>
+
+                  {esPago && (
+                    <>
+                      <div className="field">
+                        <label>Importe</label>
+                        <input type="number" value={monto} onChange={(e) => setMonto(e.target.value)} style={{ textAlign: "right" }} placeholder="0"/>
+                      </div>
+                      {excedeCredito && (
+                        <p style={{ fontSize: 12, color: "#c07a17", margin: "-6px 0 14px", lineHeight: 1.5 }}>
+                          Contando este movimiento, el cliente tiene {fmtPrice(techoCredito)} de crédito emitido. Con un importe mayor
+                          el crédito a favor queda en cero y la diferencia se pierde.
+                        </p>
+                      )}
+                      {item.type === "pago" ? (
+                        <div className="field">
+                          <label>Método</label>
+                          <select value={metodo} onChange={(e) => setMetodo(e.target.value)}>
+                            <option value="Transferencia">Transferencia</option>
+                            <option value="Efectivo">Efectivo</option>
+                            <option value="MercadoPago">MercadoPago</option>
+                            <option value="Otro">Otro</option>
+                          </select>
+                        </div>
+                      ) : (
+                        <div className="field">
+                          <label>Método</label>
+                          <input type="text" value={pago?.metodo || "Nota de crédito"} disabled/>
+                        </div>
+                      )}
+                      <div className="field">
+                        <label>Notas</label>
+                        <input type="text" value={notasPago} onChange={(e) => setNotasPago(e.target.value)} placeholder="Referencia, comprobante…"/>
+                      </div>
+                    </>
+                  )}
+
+                  {item.type === "nota-credito" && (
+                    <>
+                      <div className="field">
+                        <label>Motivo</label>
+                        <input type="text" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Producto fallado, devolución…"/>
+                      </div>
+                      {esNotaGeneral ? (
+                        <div style={{ padding: 12, background: "var(--bg-2)", borderRadius: 8, fontSize: 12, color: "var(--ink-2)", lineHeight: 1.6 }}>
+                          Es una nota <strong>general</strong>: su importe se repartió entre {(nota.reparto || []).length || "varios"} pedidos
+                          del cliente. Acá se corrigen la fecha y el motivo; para cambiar los importes conviene eliminarla y volver a emitirla,
+                          así el reparto entre los saldos se rehace completo.
+                        </div>
+                      ) : (
+                        <div style={{ marginTop: 4 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                            <strong style={{ fontSize: 13 }}>Detalle a descontar</strong>
+                            <button className="btn-ghost" onClick={addLinea} style={{ fontSize: 12 }}>+ Agregar ítem</button>
+                          </div>
+                          <div style={{ display: "grid", gridTemplateColumns: colsLinea, gap: 6, padding: "0 2px 6px" }}>
+                            <span style={headStyle}>Producto</span>
+                            <span style={{ ...headStyle, textAlign: "right" }}>Cant.</span>
+                            <span style={{ ...headStyle, textAlign: "right" }}>Unitario</span>
+                            <span style={{ ...headStyle, textAlign: "right" }}>Importe</span>
+                            <span/>
+                          </div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                            {lineas.map((l) => (
+                              <div key={l.key} style={{ display: "grid", gridTemplateColumns: colsLinea, gap: 6, alignItems: "center" }}>
+                                <input
+                                  type="text" value={l.productName} placeholder="Producto"
+                                  onChange={(e) => setLinea(l.key, { productName: e.target.value })}
+                                  style={{ fontSize: 12, minWidth: 0 }}
+                                />
+                                <input type="number" value={l.qty} onChange={(e) => setLinea(l.key, { qty: e.target.value })} style={{ fontSize: 12, textAlign: "right" }}/>
+                                <input type="number" value={l.unit} onChange={(e) => setLinea(l.key, { unit: e.target.value })} style={{ fontSize: 12, textAlign: "right" }}/>
+                                <div className="mono" style={{ fontSize: 13, textAlign: "right", fontWeight: 700 }}>
+                                  {fmtPrice(Math.max(0, (Number(l.qty) || 0) * (Number(l.unit) || 0)))}
+                                </div>
+                                <button
+                                  onClick={() => delLinea(l.key)}
+                                  title="Quitar el ítem"
+                                  style={{ background: "none", border: "none", color: "var(--ink-3)", cursor: "pointer", fontSize: 18, padding: 0 }}
+                                >×</button>
+                              </div>
+                            ))}
+                          </div>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+                            <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)" }}>
+                              Total de la nota
+                            </span>
+                            <span className="mono" style={{ fontSize: 17, fontWeight: 700, color: "#1c6cae" }}>{fmtPrice(totalLineas)}</span>
+                          </div>
+                          <p style={{ fontSize: 12, color: "var(--ink-3)", margin: "10px 0 0", lineHeight: 1.5 }}>
+                            Al guardar se rehace el descuento sobre el saldo del remito: lo que entra se aplica y el resto queda como crédito
+                            a favor del cliente. El PDF ya entregado no cambia solo — si el importe se movió, conviene emitir uno nuevo.
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {item.type === "pedido" && (
+                    <p style={{ fontSize: 12, color: "var(--ink-3)", margin: "4px 0 0", lineHeight: 1.5 }}>
+                      Acá se corrige la fecha del pedido, que es también la del remito. Los ítems, los precios y los descuentos se
+                      editan desde el remito.
+                    </p>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          {item.type === "pedido" && onEditarRemito && !yaNoEsta && (
+            <button className="btn-ghost" onClick={() => { onClose(); onEditarRemito(); }}>Editar el remito</button>
+          )}
+          {!yaNoEsta && <button className="btn-primary" onClick={guardar}>Guardar cambios</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   const [paymentOrderId, setPaymentOrderId] = useStateA(null);
   const [selectedIds, setSelectedIds] = useStateA(() => new Set());
@@ -4304,16 +4651,7 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   // Es irreversible: no hay papelera, por eso pasa antes por el modal de aviso.
   const esAccesoTotal = store.me?.rol === "superadmin";
   const [borrarItem, setBorrarItem] = useStateA(null);
-
-  // Estado de cobro que queda un pedido después de sacarle pagos. "anulado" y
-  // "cuenta-corriente" son marcas manuales: no se pisan al recalcular.
-  const statusTrasPagos = (o, payments) => {
-    if (o.paymentStatus === "anulado") return "anulado";
-    const total = Number(o.total) || 0;
-    const paid = payments.reduce((s, p) => s + (Number(p.monto) || 0), 0);
-    if (paid <= 0) return o.paymentStatus === "cuenta-corriente" ? "cuenta-corriente" : "pendiente";
-    return paid >= total ? "pagado" : "parcial";
-  };
+  const [editarItem, setEditarItem] = useStateA(null);
 
   const borrarEvento = (it) => {
     if (!esAccesoTotal || !it) return;
@@ -4355,12 +4693,7 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
     }
 
     if (it.type === "nota-credito") {
-      // Los pagos que generó la nota llevan su ncId. Las notas viejas (anteriores
-      // a ese campo) se reconocen por el número escrito en las notas del pago.
-      const esPagoDeLaNota = (p) => !!p && p.esCredito && (
-        (it.ncId && p.ncId === it.ncId) ||
-        (!p.ncId && !!it.ncNumero && typeof p.notas === "string" && p.notas.includes(it.ncNumero))
-      );
+      const esPagoDeLaNota = (p) => pagoDeLaNota(p, it.ncId, it.ncNumero);
       const mismaNota = (n) => (it.ncId ? n.id === it.ncId : n.numero === it.ncNumero);
 
       (customer.orders || []).forEach((o) => {
@@ -4623,6 +4956,21 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
                       {clickable && <span style={{ fontSize: 11, color: "var(--primary)", fontWeight: 600 }}>Ver →</span>}
                       {esAccesoTotal && (
                         <button
+                          onClick={(e) => { e.stopPropagation(); setEditarItem(it); }}
+                          title="Editar este movimiento"
+                          aria-label="Editar este movimiento"
+                          style={{
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                            width: 26, height: 26, padding: 0, borderRadius: 4,
+                            border: "1px solid var(--line-2)", background: "white",
+                            color: "var(--ink-2)", cursor: "pointer", flexShrink: 0,
+                          }}
+                        >
+                          <Icon.edit width="13" height="13"/>
+                        </button>
+                      )}
+                      {esAccesoTotal && (
+                        <button
                           onClick={(e) => { e.stopPropagation(); setBorrarItem(it); }}
                           title="Eliminar este movimiento del historial"
                           aria-label="Eliminar este movimiento del historial"
@@ -4679,6 +5027,15 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
           store={store}
           onClose={() => setGeneralOpen(false)}
           onDone={() => setGeneralOpen(false)}
+        />
+      )}
+      {editarItem && (
+        <EditarMovimientoModal
+          item={editarItem}
+          customer={customer}
+          store={store}
+          onClose={() => setEditarItem(null)}
+          onEditarRemito={puedeEditarRemito ? () => setRemitoOrderId(editarItem.orderId) : undefined}
         />
       )}
       {borrarItem && (() => {
