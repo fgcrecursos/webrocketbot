@@ -1589,6 +1589,14 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .cal__dia.hoy { color: var(--primary-dark); font-weight: 800; }
 .cal__dia.sel { background: var(--primary); color: #fff; font-weight: 700; }
 .cal__dia.sel:hover { background: var(--primary-dark); }
+/* Días del medio de un período: se pintan suave para que los extremos sigan
+   siendo lo que se lee primero. Cuadrados, porque forman un tramo continuo. */
+.cal__dia.enrango { background: var(--primary-soft); color: var(--primary-dark); border-radius: 6px; }
+.cal__dia.enrango:hover { background: var(--primary-soft); }
+
+/* Qué tramo está elegido, o qué falta tocar, escrito con todas las letras:
+   el color solo no alcanza cuando el período cruza de mes. */
+.cal__ayuda { margin-top: 10px; text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-2); letter-spacing: .02em; }
 
 .cal__foot { display: flex; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .cal__link { background: none; border: none; padding: 4px 8px; border-radius: 999px; font-family: var(--sans); font-size: 12px; font-weight: 700; color: var(--ink-2); cursor: pointer; }

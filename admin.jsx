@@ -21,6 +21,18 @@ const ESTADOS_PEDIDO = ["nuevo", "confirmado", "preparacion", "enviado", "entreg
 const ESTADO_PEDIDO_LABEL = { preparacion: "en preparación" };
 const estadoLabel = (s) => ESTADO_PEDIDO_LABEL[s] || s || "nuevo";
 
+// Estado de cobro de un pedido. Vive en `paymentStatus`, pero los pedidos viejos
+// no lo traen: ahí se deduce comparando lo pagado contra el total.
+const PAGO_ESTADO_LABEL = { pendiente: "Pendiente", parcial: "Pago parcial", pagado: "Pagado", anulado: "Anulado", "cuenta-corriente": "Cuenta corriente" };
+const PAGO_ESTADO_COLOR = { pendiente: "#c0392b", parcial: "#e8a317", pagado: "#2a9d5c", anulado: "#8a8a8a", "cuenta-corriente": "#1c6cae" };
+const pagadoDe = (o) => (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+const pagoEstadoDe = (o) => {
+  if (o.paymentStatus) return o.paymentStatus;
+  const total = Number(o.total) || 0, paid = pagadoDe(o);
+  return (paid > 0 && paid >= total) ? "pagado" : paid > 0 ? "parcial" : "pendiente";
+};
+const pagoEstadoLabel = (p) => PAGO_ESTADO_LABEL[p] || p || "—";
+
 // Costos de envío por defecto para remitos (coinciden con la tienda / store.jsx).
 // Sucursal es un monto plano; domicilio ahora varía por zona, así que acá se
 // precarga con el costo de la zona "resto del país" (el más alto) y el admin
@@ -5450,10 +5462,10 @@ function notaCreditoDoc({ nota, cliente, dni, remito, totalPedido }) {
   return { titulo, body };
 }
 
-// Abre el remito de nota de crédito en una ventana y lanza el diálogo de impresión
-// (desde ahí también se puede "Guardar como PDF"). El <title> define el nombre sugerido.
-function printNotaCredito(params) {
-  const { titulo, body } = notaCreditoDoc(params);
+// Abre un documento (título + cuerpo HTML) en una ventana y lanza el diálogo de
+// impresión, desde donde también se puede "Guardar como PDF". El <title> define
+// el nombre de archivo sugerido. Es la salida de emergencia de downloadDocPDF.
+function printDoc({ titulo, body }) {
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
 <title>${titulo}</title>
 <style>
@@ -5468,12 +5480,15 @@ ${body}
   if (win) { win.document.write(html); win.document.close(); }
 }
 
-// Descarga la nota de crédito como archivo PDF (sin pasar por el diálogo de
-// impresión): renderiza el comprobante fuera de pantalla, lo captura con
-// html2canvas y lo pagina en A4 con jsPDF. Las librerías se cargan de la CDN
-// recién al primer uso. Si fallan, cae en la impresión de siempre.
-async function downloadNotaCreditoPDF(params) {
-  const { titulo, body } = notaCreditoDoc(params);
+function printNotaCredito(params) {
+  printDoc(notaCreditoDoc(params));
+}
+
+// Descarga un documento como archivo PDF (sin pasar por el diálogo de
+// impresión): lo renderiza fuera de pantalla, lo captura con html2canvas y lo
+// pagina en A4 con jsPDF. Las librerías se cargan de la CDN recién al primer
+// uso. Si fallan, cae en la impresión de siempre.
+async function downloadDocPDF({ titulo, body }, alFallar) {
   const A4_W = 210, A4_H = 297, MARGIN = 10;          // milímetros
   const cont = document.createElement("div");
   cont.setAttribute("style", "position:fixed;left:-10000px;top:0;width:794px;padding:24px;background:#fff;color:#222;font-family:Arial,Helvetica,sans-serif;box-sizing:border-box");
@@ -5517,10 +5532,15 @@ async function downloadNotaCreditoPDF(params) {
   } catch (err) {
     console.error("❌ No se pudo generar el PDF:", err);
     alert("No se pudo generar el PDF automáticamente. Se abre la versión imprimible: elegí “Guardar como PDF” en el diálogo de impresión.");
-    printNotaCredito(params);
+    if (alFallar) alFallar();
+    else printDoc({ titulo, body });
   } finally {
     cont.remove();
   }
+}
+
+async function downloadNotaCreditoPDF(params) {
+  return downloadDocPDF(notaCreditoDoc(params), () => printNotaCredito(params));
 }
 
 // =====================================================================
@@ -5664,8 +5684,111 @@ function GeneralPaymentModal({ customer, orders, store, onClose, onDone }) {
 // =====================================================================
 // FACTURACIÓN
 // =====================================================================
+// El resumen de facturación tal como se ve en pantalla, pasado a un documento
+// imprimible: las mismas cuatro tarjetas, los mismos dos cortes (método de pago
+// y tipo de cliente) y el listado de remitos del período. El listado va sin el
+// detalle de qué se pidió en cada remito —para eso está la ficha del pedido—:
+// número, estado del remito, estado del pago, fecha y monto.
+function facturacionDoc({ periodo, data }) {
+  const money = (n) => "$ " + Math.round(Number(n) || 0).toLocaleString("es-AR");
+  const logoUrl = window.location.origin + "/assets/logo-vertical.png";
+  const fechaCorta = (ts) => new Date(ts).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+  const card = (label, value, color, sub) => `
+    <div style="flex:1;border:1px solid #e2e2e2;border-radius:8px;padding:11px 13px;background:#fafafa">
+      <div style="font-size:9.5px;text-transform:uppercase;letter-spacing:0.08em;color:#888;font-weight:700">${label}</div>
+      <div style="font-size:17px;font-weight:800;font-family:monospace;color:${color || "#222"};margin-top:4px">${value}</div>
+      <div style="font-size:9.5px;color:#888;margin-top:3px">${sub || ""}</div>
+    </div>`;
+
+  const th = (txt, extra) => `<th style="border:1px solid #ddd;padding:6px 9px;font-size:10px;text-transform:uppercase;letter-spacing:0.05em;text-align:left;${extra || ""}">${txt}</th>`;
+  const td = (txt, extra) => `<td style="border:1px solid #ddd;padding:6px 9px;font-size:11.5px;${extra || ""}">${txt}</td>`;
+
+  const metodoRows = Object.entries(data.metodos || {}).sort((a, b) => b[1] - a[1]);
+  const tablaMetodos = `
+  <table style="width:100%;border-collapse:collapse">
+    <tr style="background:#eee">${th("Método de pago")}${th("Cobrado", "text-align:right;width:110px")}</tr>
+    ${metodoRows.length
+      ? metodoRows.map(([met, monto]) => `<tr>${td(met)}${td(money(monto), "text-align:right;font-family:monospace")}</tr>`).join("")
+      : `<tr>${td("Sin pagos registrados en el período.", "color:#888")}${td("—", "text-align:right")}</tr>`}
+  </table>`;
+
+  const tablaTipos = `
+  <table style="width:100%;border-collapse:collapse">
+    <tr style="background:#eee">${th("Tipo de cliente")}${th("Facturado", "text-align:right;width:110px")}</tr>
+    ${["minorista", "mayorista", "distribuidor"].map(t => `
+      <tr>${td(TIPO_CLIENTE_LABEL[t])}${td(money((data.tipos || {})[t]), "text-align:right;font-family:monospace")}</tr>`).join("")}
+  </table>`;
+
+  const remitos = data.remitos || [];
+  const filas = remitos.length
+    ? remitos.map(r => `
+      <tr>
+        ${td(r.numero, "font-family:monospace;font-size:11px")}
+        ${td(fechaCorta(r.ts), "width:82px")}
+        ${td(r.estado, `text-transform:uppercase;font-size:10px;font-weight:700;color:${r.anulado ? "#c0392b" : "#555"}`)}
+        ${td(PAGO_ESTADO_LABEL[r.pago] || r.pago || "—", `text-transform:uppercase;font-size:10px;font-weight:700;color:${PAGO_ESTADO_COLOR[r.pago] || "#555"}`)}
+        ${td(money(r.total), `text-align:right;font-family:monospace;${r.anulado ? "color:#999;text-decoration:line-through" : ""}`)}
+      </tr>`).join("")
+    : `<tr>${td("Sin remitos en el período.", "color:#888")}${td("")}${td("")}${td("")}${td("")}</tr>`;
+
+  const body = `
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #333;padding-bottom:14px;margin-bottom:16px">
+    <div>
+      <div style="font-size:22px;font-weight:800;letter-spacing:0.02em">RESUMEN DE FACTURACIÓN</div>
+      <div style="font-size:13px;font-weight:700;color:#1c6cae;margin-top:4px">${periodo}</div>
+      <div style="font-size:11px;color:#666;margin-top:6px">${data.vigentesCount} remito${data.vigentesCount !== 1 ? "s" : ""} facturado${data.vigentesCount !== 1 ? "s" : ""}${data.anuladosCount ? ` · ${data.anuladosCount} anulado${data.anuladosCount !== 1 ? "s" : ""}` : ""}</div>
+    </div>
+    <img src="${logoUrl}" alt="Somos Setas" style="max-height:60px" onerror="this.style.display='none'"/>
+  </div>
+
+  <div style="display:flex;gap:9px;margin-bottom:18px">
+    ${card("Facturado", money(data.facturado), "#222", `${data.vigentesCount} pedidos`)}
+    ${card("Cobrado", money(data.cobrado), "#2a9d5c", `${data.pagadosCount} pagados · ${data.parcialCount} parciales`)}
+    ${card("Por cobrar", money(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar`)}
+    ${card("Anulado", money(data.anuladoMonto), "#8a8a8a", `${data.anuladosCount} pedidos anulados`)}
+  </div>
+
+  <div style="display:flex;gap:14px;margin-bottom:20px">
+    <div style="flex:1">
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;margin-bottom:5px">Cobrado por método de pago</div>
+      ${tablaMetodos}
+    </div>
+    <div style="flex:1">
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;margin-bottom:5px">Facturado por tipo de cliente</div>
+      ${tablaTipos}
+    </div>
+  </div>
+
+  <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;margin-bottom:5px">Remitos del período</div>
+  <table style="width:100%;border-collapse:collapse">
+    <tr style="background:#eee">
+      ${th("Remito")}${th("Fecha")}${th("Estado del remito")}${th("Estado del pago")}${th("Monto", "text-align:right;width:110px")}
+    </tr>
+    ${filas}
+    <tr>
+      <td colspan="4" style="border:1px solid #ddd;padding:8px 9px;font-size:12px;text-align:right;font-weight:700;background:#fafafa">TOTAL FACTURADO (sin anulados)</td>
+      <td style="border:1px solid #ddd;padding:8px 9px;font-size:14px;text-align:right;font-weight:800;font-family:monospace;background:#fafafa">${money(data.facturado)}</td>
+    </tr>
+  </table>
+
+  <div style="margin-top:24px;font-size:10px;color:#999;text-align:center">Generado desde el panel de Somos Setas · ${new Date().toLocaleString("es-AR")}</div>`;
+
+  return { titulo: `Facturacion - ${periodo}`, body };
+}
+
+function printFacturacion(params) {
+  printDoc(facturacionDoc(params));
+}
+
+async function downloadFacturacionPDF(params) {
+  return downloadDocPDF(facturacionDoc(params), () => printFacturacion(params));
+}
+
 function AdminFacturacion({ store }) {
   const [periodo, setPeriodo] = useStateA("mes-actual");
+  const [bajando, setBajando] = useStateA(false);
+  const rango = rangoPartes(periodo);
 
   const monthsWithOrders = useMemoA(() => {
     const set = new Set();
@@ -5690,6 +5813,7 @@ function AdminFacturacion({ store }) {
     if (periodo === "mes-anterior") return { from: new Date(y, m-1, 1).getTime(), to: new Date(y, m, 1).getTime() - 1 };
     if (periodo === "ult-30")       return { from: Date.now() - 30*24*3600*1000, to: Date.now() };
     if (periodo === "anio")         return { from: new Date(y, 0, 1).getTime(), to: new Date(y+1, 0, 1).getTime() - 1 };
+    if (esRango(periodo))           return rangoBounds(periodo);
     if (/^\d{4}-\d{2}$/.test(periodo)) { const [yy, mm] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 }; }
     if (esDiaSuelto(periodo)) { const [yy, mm, dd] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, dd).getTime(), to: new Date(yy, mm-1, dd+1).getTime() - 1 }; }
     return null;
@@ -5703,6 +5827,7 @@ function AdminFacturacion({ store }) {
     if (periodo === "anio") return "Año en curso";
     if (/^\d{4}-\d{2}$/.test(periodo)) return monthLabel(periodo);
     if (esDiaSuelto(periodo)) return dayLabel(periodo);
+    if (esRango(periodo)) return rangoLabel(periodo);
     return "";
   };
 
@@ -5741,10 +5866,32 @@ function AdminFacturacion({ store }) {
     });
 
     const anuladoMonto = anulados.reduce((s, o) => s + (Number(o.total) || 0), 0);
+
+    // El listado del período: un renglón por remito, sin abrir qué se pidió en
+    // cada uno. Para eso está la ficha del pedido; acá se mira plata y estado.
+    const remitos = inPeriod
+      .slice()
+      .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0))
+      .map(o => {
+        const anulado = o.status === "anulado";
+        return {
+          id: o.id,
+          numero: o.remito?.numero || o.id,
+          ts: Number(o.ts) || 0,
+          cliente: o.name || "",
+          estado: estadoLabel(o.status),
+          anulado,
+          // Un remito anulado no debe nada: su estado de pago es "anulado",
+          // aunque en su momento hubiera quedado marcado como pendiente.
+          pago: anulado ? "anulado" : pagoEstadoDe(o),
+          total: Number(o.total) || 0,
+        };
+      });
+
     return {
       facturado, cobrado, porCobrar: Math.max(facturado - cobrado, 0),
       anuladoMonto, anuladosCount: anulados.length, vigentesCount: vigentes.length,
-      metodos, tipos, sinCobrarCount, pagadosCount, parcialCount,
+      metodos, tipos, sinCobrarCount, pagadosCount, parcialCount, remitos,
     };
   }, [store.orders, bounds]);
 
@@ -5758,6 +5905,13 @@ function AdminFacturacion({ store }) {
 
   const metodoRows = Object.entries(data.metodos).sort((a, b) => b[1] - a[1]);
 
+  const descargar = async () => {
+    if (bajando) return;
+    setBajando(true);
+    try { await downloadFacturacionPDF({ periodo: periodoLabel(), data }); }
+    finally { setBajando(false); }
+  };
+
   return (
     <div>
       <div className="admin-head">
@@ -5765,6 +5919,9 @@ function AdminFacturacion({ store }) {
           <h1>Facturación</h1>
           <div className="sub">Cobrado, pendiente y anulado por período.</div>
         </div>
+        <button className="btn-ghost" onClick={descargar} disabled={bajando || !data.remitos.length}>
+          {bajando ? "Generando PDF…" : "↓ Descargar período"}
+        </button>
       </div>
 
       {/* Filtro de período */}
@@ -5780,6 +5937,14 @@ function AdminFacturacion({ store }) {
               <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
               <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
               <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
+            </GrupoFiltro>
+
+            <GrupoFiltro titulo="Un período exacto" ayuda="Del día que arranca al día que termina, los dos incluidos.">
+              <CalendarioRango
+                desde={rango.desde}
+                hasta={rango.hasta}
+                onChange={(desde, hasta) => setPeriodo(desde && hasta ? rangoValor(desde, hasta) : "mes-actual")}
+              />
             </GrupoFiltro>
 
             <GrupoFiltro titulo="Un día concreto">
@@ -5844,6 +6009,48 @@ function AdminFacturacion({ store }) {
           </div>
         </div>
       </div>
+
+      {/* Los remitos del período, sin abrir qué se pidió en cada uno: es el
+          mismo listado que sale en el PDF de la descarga. */}
+      <div className="panel" style={{ marginTop: 24 }}>
+        <div className="panel-head">
+          <h3>Remitos del período</h3>
+          <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{data.remitos.length} remito{data.remitos.length !== 1 ? "s" : ""}</span>
+        </div>
+        <div className="panel-body">
+          {data.remitos.length === 0 ? (
+            <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Sin remitos en el período.</div>
+          ) : (
+            <div className="tbl-wrap">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>Remito</th><th>Fecha</th><th>Estado del remito</th><th>Estado del pago</th>
+                    <th style={{ textAlign: "right" }}>Monto</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.remitos.map(r => (
+                    <tr key={r.id}>
+                      <td className="mono" style={{ fontSize: 11 }}>{r.numero}</td>
+                      <td style={{ fontSize: 12 }}>{new Date(r.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" })}</td>
+                      <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: r.anulado ? "#c0392b" : "var(--ink-2)" }}>{r.estado}</span></td>
+                      <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: PAGO_ESTADO_COLOR[r.pago] || "var(--ink-3)" }}>{pagoEstadoLabel(r.pago)}</span></td>
+                      <td className="mono" style={{ textAlign: "right", color: r.anulado ? "var(--ink-3)" : "var(--ink)", textDecoration: r.anulado ? "line-through" : "none" }}>{fmtPrice(r.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={4} style={{ textAlign: "right", fontWeight: 700 }}>Total facturado (sin anulados)</td>
+                    <td className="mono" style={{ textAlign: "right", fontWeight: 800 }}>{fmtPrice(data.facturado)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -5862,6 +6069,29 @@ function AdminFacturacion({ store }) {
 // El filtro de período de "Productos vendidos" acepta, además de los atajos y
 // los meses, un día concreto elegido en el mini calendario: AAAA-MM-DD.
 const esDiaSuelto = (periodo) => /^\d{4}-\d{2}-\d{2}$/.test(periodo);
+
+// Y en Facturación, además, un tramo elegido en el calendario de período:
+// "rango:AAAA-MM-DD:AAAA-MM-DD" (los dos días incluidos). Los meses redondos
+// siguen teniendo su chip; esto es para las quincenas y los cortes a mano.
+const esRango = (periodo) => /^rango:\d{4}-\d{2}-\d{2}:\d{4}-\d{2}-\d{2}$/.test(periodo);
+const rangoValor = (desde, hasta) => `rango:${desde}:${hasta}`;
+const rangoPartes = (periodo) => {
+  if (!esRango(periodo)) return { desde: null, hasta: null };
+  const [, desde, hasta] = periodo.split(":");
+  return { desde, hasta };
+};
+const rangoBounds = (periodo) => {
+  const { desde, hasta } = rangoPartes(periodo);
+  const [y1, m1, d1] = desde.split("-").map(Number);
+  const [y2, m2, d2] = hasta.split("-").map(Number);
+  // El "hasta" entra entero: se corta recién al arrancar el día siguiente.
+  return { from: new Date(y1, m1 - 1, d1).getTime(), to: new Date(y2, m2 - 1, d2 + 1).getTime() - 1 };
+};
+const rangoLabel = (periodo) => {
+  const { desde, hasta } = rangoPartes(periodo);
+  if (desde === hasta) return dayLabel(desde);
+  return `Del ${dayLabel(desde)} al ${dayLabel(hasta)}`;
+};
 
 const MESES_DIA = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const MESES_CORTOS = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
@@ -5977,8 +6207,68 @@ function GrupoFiltro({ titulo, ayuda, children }) {
   );
 }
 
-/* Medidas del desplegable, fijas porque el contenido siempre es el mismo */
-const CAL_ANCHO = 264, CAL_ALTO = 345, CAL_MARGEN = 10;
+/* Medidas del desplegable, fijas porque el contenido siempre es el mismo.
+   El de período es un poco más alto: suma la línea del tramo elegido. */
+const CAL_ANCHO = 264, CAL_ALTO = 345, CAL_ALTO_RANGO = 392, CAL_MARGEN = 10;
+
+/**
+ * Ubica el desplegable de un calendario debajo de su botón y lo cierra al tocar
+ * afuera o con Escape. Lo comparten CalendarioDia y CalendarioRango: son el
+ * mismo popover con distinto contenido adentro.
+ *
+ * Devuelve la posición en coordenadas de la PÁGINA, porque el desplegable se
+ * monta en <body> (portal): los paneles del admin tienen `overflow: hidden` y
+ * ahí adentro el calendario aparecía cortado.
+ */
+function useCalendarioPop(abierto, setAbierto, btn, pop, alto) {
+  const [pos, setPos] = useStateA({ top: 0, left: 0 });
+
+  /* Si abajo no entra lo pasa arriba, y si se pasa de un borde lo corre hacia adentro. */
+  useEffectA(() => {
+    if (!abierto) return;
+    const ubicar = () => {
+      const r = btn.current && btn.current.getBoundingClientRect();
+      if (!r) return;
+      const anchoVista = document.documentElement.clientWidth;
+      const altoVista = document.documentElement.clientHeight;
+      const abajoEntra = r.bottom + 8 + alto <= altoVista - CAL_MARGEN;
+      const arribaEntra = r.top - 8 - alto >= CAL_MARGEN;
+      const preferido = (abajoEntra || !arribaEntra) ? r.bottom + 8 : r.top - 8 - alto;
+      // En una ventana muy baja no entra de ningún lado: ahí se pega al borde
+      const top = Math.max(CAL_MARGEN, Math.min(preferido, altoVista - alto - CAL_MARGEN));
+      const left = Math.max(CAL_MARGEN, Math.min(r.left, anchoVista - CAL_ANCHO - CAL_MARGEN));
+      setPos({ top: top + window.scrollY, left: left + window.scrollX });
+    };
+    ubicar();
+    // El scroll puede venir de la página o de un contenedor con scroll propio
+    window.addEventListener("scroll", ubicar, true);
+    window.addEventListener("resize", ubicar);
+    return () => { window.removeEventListener("scroll", ubicar, true); window.removeEventListener("resize", ubicar); };
+  }, [abierto, alto]);
+
+  // Se cierra al tocar afuera o con Escape, como cualquier menú del panel
+  useEffectA(() => {
+    if (!abierto) return;
+    const fuera = (e) => {
+      if (btn.current && btn.current.contains(e.target)) return;
+      if (pop.current && pop.current.contains(e.target)) return;
+      setAbierto(false);
+    };
+    const escape = (e) => { if (e.key === "Escape") setAbierto(false); };
+    document.addEventListener("mousedown", fuera);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", fuera); document.removeEventListener("keydown", escape); };
+  }, [abierto]);
+
+  return pos;
+}
+
+/** Huecos del arranque + días del mes. Sin días del mes vecino: ensucian. */
+function celdasDelMes(a, m) {
+  const arranque = (new Date(a, m, 1).getDay() + 6) % 7;
+  const largo = new Date(a, m + 1, 0).getDate();
+  return [...Array(arranque).fill(null), ...Array.from({ length: largo }, (_, i) => i + 1)];
+}
 
 /**
  * Mini calendario propio. No es un <input type="date"> porque el calendario
@@ -5997,7 +6287,7 @@ function CalendarioDia({ value, onChange }) {
   const hoy = new Date();
   const hoyYmd = hoyISO();
   const [cursor, setCursor] = useStateA({ a: hoy.getFullYear(), m: hoy.getMonth() });
-  const [pos, setPos] = useStateA({ top: 0, left: 0 });
+  const pos = useCalendarioPop(abierto, setAbierto, btn, pop, CAL_ALTO);
 
   // Al abrir, el calendario se para en el día elegido (o en el mes en curso)
   useEffectA(() => {
@@ -6006,50 +6296,7 @@ function CalendarioDia({ value, onChange }) {
     else setCursor({ a: hoy.getFullYear(), m: hoy.getMonth() });
   }, [abierto, value]);
 
-  /* Lo pega debajo del botón, en coordenadas de la página. Si abajo no entra
-     lo pasa arriba, y si se pasa de un borde lo corre hacia adentro. */
-  useEffectA(() => {
-    if (!abierto) return;
-    const ubicar = () => {
-      const r = btn.current && btn.current.getBoundingClientRect();
-      if (!r) return;
-      const anchoVista = document.documentElement.clientWidth;
-      const altoVista = document.documentElement.clientHeight;
-      const abajoEntra = r.bottom + 8 + CAL_ALTO <= altoVista - CAL_MARGEN;
-      const arribaEntra = r.top - 8 - CAL_ALTO >= CAL_MARGEN;
-      const preferido = (abajoEntra || !arribaEntra) ? r.bottom + 8 : r.top - 8 - CAL_ALTO;
-      // En una ventana muy baja no entra de ningún lado: ahí se pega al borde
-      const top = Math.max(CAL_MARGEN, Math.min(preferido, altoVista - CAL_ALTO - CAL_MARGEN));
-      const left = Math.max(CAL_MARGEN, Math.min(r.left, anchoVista - CAL_ANCHO - CAL_MARGEN));
-      setPos({ top: top + window.scrollY, left: left + window.scrollX });
-    };
-    ubicar();
-    // El scroll puede venir de la página o de un contenedor con scroll propio
-    window.addEventListener("scroll", ubicar, true);
-    window.addEventListener("resize", ubicar);
-    return () => { window.removeEventListener("scroll", ubicar, true); window.removeEventListener("resize", ubicar); };
-  }, [abierto]);
-
-  // Se cierra al tocar afuera o con Escape, como cualquier menú del panel
-  useEffectA(() => {
-    if (!abierto) return;
-    const fuera = (e) => {
-      if (btn.current && btn.current.contains(e.target)) return;
-      if (pop.current && pop.current.contains(e.target)) return;
-      setAbierto(false);
-    };
-    const escape = (e) => { if (e.key === "Escape") setAbierto(false); };
-    document.addEventListener("mousedown", fuera);
-    document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("mousedown", fuera); document.removeEventListener("keydown", escape); };
-  }, [abierto]);
-
-  // Huecos del arranque + días del mes. Sin días del mes vecino: ensucian.
-  const celdas = useMemoA(() => {
-    const arranque = (new Date(cursor.a, cursor.m, 1).getDay() + 6) % 7;
-    const largo = new Date(cursor.a, cursor.m + 1, 0).getDate();
-    return [...Array(arranque).fill(null), ...Array.from({ length: largo }, (_, i) => i + 1)];
-  }, [cursor]);
+  const celdas = useMemoA(() => celdasDelMes(cursor.a, cursor.m), [cursor]);
 
   const sinFuturo = cursor.a > hoy.getFullYear() || (cursor.a === hoy.getFullYear() && cursor.m >= hoy.getMonth());
   const mover = (paso) => { const d = new Date(cursor.a, cursor.m + paso, 1); setCursor({ a: d.getFullYear(), m: d.getMonth() }); };
@@ -6102,6 +6349,132 @@ function CalendarioDia({ value, onChange }) {
       )}
     </>
   );
+}
+
+/**
+ * Calendario de período: primero se toca el día en que arranca y después el día
+ * en que termina. Es el mismo desplegable que CalendarioDia —misma navegación,
+ * misma regla de no ofrecer días futuros— pero pinta el tramo entero, así se ve
+ * de un vistazo qué se está por facturar.
+ *
+ * `desde`/`hasta` llegan como AAAA-MM-DD (o null) en vez de un objeto: son
+ * strings, así el efecto que reposiciona el calendario al abrirlo no se
+ * re-dispara solo cada vez que la sección de arriba vuelve a renderizar.
+ */
+function CalendarioRango({ desde, hasta, onChange }) {
+  const [abierto, setAbierto] = useStateA(false);
+  const btn = useRefA(null);
+  const pop = useRefA(null);
+
+  const hoy = new Date();
+  const hoyYmd = hoyISO();
+  const [cursor, setCursor] = useStateA({ a: hoy.getFullYear(), m: hoy.getMonth() });
+  // Primer día ya tocado en esta pasada: mientras esté puesto, falta el "hasta".
+  const [inicio, setInicio] = useStateA(null);
+  const [sobre, setSobre] = useStateA(null);   // día bajo el mouse, para previsualizar el tramo
+  const pos = useCalendarioPop(abierto, setAbierto, btn, pop, CAL_ALTO_RANGO);
+
+  // Al abrir arranca de cero (se está eligiendo un período nuevo) y se para en
+  // el mes del período vigente, o en el mes en curso si todavía no hay ninguno.
+  useEffectA(() => {
+    if (!abierto) return;
+    setInicio(null);
+    setSobre(null);
+    if (desde) { const [a, m] = desde.split("-").map(Number); setCursor({ a, m: m - 1 }); }
+    else setCursor({ a: hoy.getFullYear(), m: hoy.getMonth() });
+  }, [abierto, desde, hasta]);
+
+  const celdas = useMemoA(() => celdasDelMes(cursor.a, cursor.m), [cursor]);
+
+  const sinFuturo = cursor.a > hoy.getFullYear() || (cursor.a === hoy.getFullYear() && cursor.m >= hoy.getMonth());
+  const mover = (paso) => { const d = new Date(cursor.a, cursor.m + paso, 1); setCursor({ a: d.getFullYear(), m: d.getMonth() }); };
+
+  // Extremos del tramo a pintar: el guardado, o el que se está armando ahora
+  // (primer día tocado + día bajo el mouse, en el orden que sea).
+  const tramo = inicio
+    ? (sobre && sobre < inicio ? { a: sobre, b: inicio } : { a: inicio, b: sobre || inicio })
+    : (desde && hasta ? { a: desde, b: hasta } : null);
+
+  const tocar = (ymd) => {
+    if (!inicio) { setInicio(ymd); setSobre(ymd); return; }
+    // El segundo click cierra el período. Si se eligió al revés, se da vuelta.
+    const a = ymd < inicio ? ymd : inicio;
+    const b = ymd < inicio ? inicio : ymd;
+    setInicio(null);
+    setSobre(null);
+    onChange(a, b);
+    setAbierto(false);
+  };
+
+  const resumen = desde && hasta
+    ? (desde === hasta ? dayLabelShort(desde) : `${dayLabelShort(desde)} → ${dayLabelShort(hasta)}`)
+    : null;
+
+  return (
+    <>
+      <button ref={btn} type="button" className={"chip cal__btn" + (resumen ? " is-active" : "")} onClick={() => setAbierto(!abierto)} title="Elegir un período">
+        <IcoCal />
+        {resumen || "Un período"}
+      </button>
+
+      {abierto && ReactDOM.createPortal(
+        <div
+          className="cal__pop"
+          ref={pop}
+          style={{ top: pos.top, left: pos.left }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="cal__head">
+            <button type="button" className="cal__nav" onClick={() => mover(-1)} title="Mes anterior"><IcoChevron dir="izq"/></button>
+            <div className="cal__mes">{MESES_DIA[cursor.m]} {cursor.a}</div>
+            <button type="button" className="cal__nav" onClick={() => mover(1)} disabled={sinFuturo} title="Mes siguiente"><IcoChevron dir="der"/></button>
+          </div>
+
+          <div className="cal__grid" onMouseLeave={() => { if (inicio) setSobre(inicio); }}>
+            {DIAS_SEMANA.map((d) => <span key={d} className="cal__dow">{d}</span>)}
+            {celdas.map((dia, i) => {
+              if (dia === null) return <span key={"h" + i} />;
+              const ymd = ymdDe(cursor.a, cursor.m, dia);
+              const extremo = !!tramo && (ymd === tramo.a || ymd === tramo.b);
+              const adentro = !!tramo && ymd > tramo.a && ymd < tramo.b;
+              return (
+                <button
+                  key={ymd}
+                  type="button"
+                  className={"cal__dia"
+                    + (extremo ? " sel" : "")
+                    + (adentro ? " enrango" : "")
+                    + (ymd === hoyYmd && !extremo && !adentro ? " hoy" : "")}
+                  disabled={ymd > hoyYmd}
+                  onMouseEnter={() => { if (inicio) setSobre(ymd); }}
+                  onClick={() => tocar(ymd)}
+                >{dia}</button>
+              );
+            })}
+          </div>
+
+          <div className="cal__ayuda">
+            {inicio
+              ? `Desde el ${dayLabelShort(inicio)} · elegí el último día`
+              : (resumen || "Elegí el primer día del período")}
+          </div>
+
+          <div className="cal__foot">
+            <button type="button" className="cal__link" onClick={() => { setInicio(null); setSobre(null); onChange(mesActualDesde(), hoyISO()); setAbierto(false); }}>Este mes</button>
+            {resumen && <button type="button" className="cal__link cal__link--der" onClick={() => { setInicio(null); setSobre(null); onChange(null, null); setAbierto(false); }}>Quitar</button>}
+          </div>
+        </div>,
+        document.body
+      )}
+    </>
+  );
+}
+
+/** Primer día del mes en curso, en AAAA-MM-DD */
+function mesActualDesde() {
+  const d = new Date();
+  return ymdDe(d.getFullYear(), d.getMonth(), 1);
 }
 
 function AdminVentas({ store }) {
