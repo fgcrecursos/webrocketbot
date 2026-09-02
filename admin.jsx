@@ -437,33 +437,31 @@ function AdminProducts({ store }) {
 
   const handleDelete = (id) => {
     if (confirm("¿Eliminar este producto del catálogo?")) {
-      store.setProducts(store.products.filter((p) => p.id !== id));
+      store.setProducts((prev) => prev.filter((p) => p.id !== id));
     }
   };
 
   const handleToggleFeatured = (id) => {
-    store.setProducts(store.products.map((p) => p.id === id ? { ...p, featured: !p.featured } : p));
+    store.setProducts((prev) => prev.map((p) => p.id === id ? { ...p, featured: !p.featured } : p));
   };
 
   const handleToggleVisible = (id) => {
-    store.setProducts(store.products.map((p) => p.id === id ? { ...p, visible: p.visible === false ? true : false } : p));
+    store.setProducts((prev) => prev.map((p) => p.id === id ? { ...p, visible: p.visible === false ? true : false } : p));
   };
 
   const handleDuplicate = (id) => {
     const original = store.products.find((p) => p.id === id);
     if (!original) return;
     const newId = id + "-copia-" + Date.now().toString(36);
-    const copy = {
-      ...original,
-      id: newId,
-      name: original.name + " (copia)",
-      featured: false,
-      visible: false,
-    };
-    const idx = store.products.findIndex((p) => p.id === id);
-    const updated = [...store.products];
-    updated.splice(idx + 1, 0, copy);
-    store.setProducts(updated);
+    store.setProducts((prev) => {
+      const src = prev.find((p) => p.id === id);
+      if (!src) return prev;
+      const copy = { ...src, id: newId, name: src.name + " (copia)", featured: false, visible: false };
+      const idx = prev.findIndex((p) => p.id === id);
+      const updated = [...prev];
+      updated.splice(idx + 1, 0, copy);
+      return updated;
+    });
     setEditingId(newId); // abre el editor para renombrar de inmediato
   };
 
@@ -657,9 +655,9 @@ function ProductEditor({ store, productId, onClose }) {
     cleaned.image = cleaned.gallery[0] || "";
     if (!cleaned.id) cleaned.id = window.slug(cleaned.name) || "producto-" + Date.now().toString(36);
     if (existing) {
-      store.setProducts(store.products.map((p) => p.id === productId ? cleaned : p));
+      store.setProducts((prev) => prev.map((p) => p.id === productId ? cleaned : p));
     } else {
-      store.setProducts([cleaned, ...store.products]);
+      store.setProducts((prev) => [cleaned, ...prev]);
     }
     onClose();
   };
@@ -792,11 +790,11 @@ function AdminBanners({ store }) {
   const puedeEditar = store.can("banners.editar"); // sin esto, solo consulta
 
   const toggleBanner = (id) => {
-    store.setBanners(store.banners.map((b) => b.id === id ? { ...b, active: !b.active } : b));
+    store.setBanners((prev) => prev.map((b) => b.id === id ? { ...b, active: !b.active } : b));
   };
   const removeBanner = (id) => {
     if (confirm("¿Eliminar este banner?")) {
-      store.setBanners(store.banners.filter((b) => b.id !== id));
+      store.setBanners((prev) => prev.filter((b) => b.id !== id));
     }
   };
 
@@ -891,9 +889,9 @@ function BannerEditor({ store, bannerId, onClose }) {
     if (!saved.gallery) saved.gallery = saved.image ? [saved.image] : [];
     saved.image = saved.gallery[0] || "";
     if (existing) {
-      store.setBanners(store.banners.map((b) => b.id === bannerId ? saved : b));
+      store.setBanners((prev) => prev.map((b) => b.id === bannerId ? saved : b));
     } else {
-      store.setBanners([...store.banners, saved]);
+      store.setBanners((prev) => [...prev, saved]);
     }
     onClose();
   };
@@ -2643,7 +2641,7 @@ function AdminConfig({ store }) {
   const [form, setForm] = useStateA(store.config);
   const [saved, setSaved] = useStateA(false);
   const save = () => {
-    store.setConfig(form);
+    store.setConfig((prev) => ({ ...prev, ...form }));
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
@@ -2703,7 +2701,7 @@ function AdminConfig({ store }) {
             <input
               type="checkbox"
               checked={!!form.mostrarStockWeb}
-              onChange={(e) => { const v = e.target.checked; update("mostrarStockWeb", v); store.setConfig({ ...form, mostrarStockWeb: v }); }}
+              onChange={(e) => { const v = e.target.checked; update("mostrarStockWeb", v); store.setConfig((prev) => ({ ...prev, mostrarStockWeb: v })); }}
               style={{cursor: "pointer"}}
             />
             {form.mostrarStockWeb ? "Encendido: la web muestra la disponibilidad" : "Apagado: la web no muestra disponibilidad"}
@@ -2716,13 +2714,16 @@ function AdminConfig({ store }) {
       <div className="panel">
         <div className="panel-head"><h3>Restablecer datos</h3></div>
         <div className="panel-body">
-          <p style={{fontSize: 13, color: "var(--ink-3)", margin: "0 0 14px"}}>Volver a los datos originales del catálogo y banners (no afecta pedidos).</p>
+          <p style={{fontSize: 13, color: "var(--ink-3)", margin: "0 0 14px"}}>Volver a los datos originales del catálogo y banners (no afecta pedidos). <strong>Descarta TODOS los precios, textos y productos cargados desde entonces</strong>, en la tienda y en todas las sesiones abiertas.</p>
           <button className="btn-ghost btn-danger" onClick={() => {
-            if (confirm("¿Restablecer productos y banners a los valores por defecto del catálogo? Tus modificaciones se perderán.")) {
-              store.setProducts(window.SS_PRODUCTS);
-              store.setBanners(window.SS_DEFAULT_BANNERS);
-              store.setConfig(window.SS_DEFAULT_CONFIG);
+            const r = prompt("Esto reemplaza el catálogo entero por el de fábrica y no se puede deshacer.\nEscribí RESTABLECER para confirmar:");
+            if ((r || "").trim().toUpperCase() === "RESTABLECER") {
+              store.setProducts(() => window.SS_PRODUCTS);
+              store.setBanners(() => window.SS_DEFAULT_BANNERS);
+              store.setConfig(() => window.SS_DEFAULT_CONFIG);
               alert("Datos restablecidos.");
+            } else if (r !== null) {
+              alert("Cancelado: no se escribió RESTABLECER.");
             }
           }}>Restablecer catálogo y banners</button>
         </div>
@@ -2739,10 +2740,10 @@ function AdminDiscountCodes({ store }) {
   const puedeEditar = store.can("descuentos.editar"); // sin esto, solo consulta
 
   const toggleActive = (id) => {
-    store.setDiscountCodes(store.discountCodes.map((c) => c.id === id ? { ...c, active: !c.active } : c));
+    store.setDiscountCodes((prev) => prev.map((c) => c.id === id ? { ...c, active: !c.active } : c));
   };
   const remove = (id) => {
-    if (confirm("¿Eliminar este código?")) store.setDiscountCodes(store.discountCodes.filter((c) => c.id !== id));
+    if (confirm("¿Eliminar este código?")) store.setDiscountCodes((prev) => prev.filter((c) => c.id !== id));
   };
 
   const fmtDate = (d) => d ? new Date(d).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" }) : "—";
@@ -2864,9 +2865,9 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
       maxUses: form.maxUses === "" || form.maxUses == null ? null : Number(form.maxUses),
     };
     if (existing) {
-      store.setDiscountCodes(store.discountCodes.map((c) => c.id === codeId ? cleaned : c));
+      store.setDiscountCodes((prev) => prev.map((c) => c.id === codeId ? cleaned : c));
     } else {
-      store.setDiscountCodes([...store.discountCodes, cleaned]);
+      store.setDiscountCodes((prev) => [...prev, cleaned]);
     }
     onClose();
   };

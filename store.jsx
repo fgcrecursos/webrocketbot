@@ -212,6 +212,105 @@ function useStore() {
   const ordersRef = useRef([]);
   useEffect(() => { ordersRef.current = orders; }, [orders]);
 
+  // ---------- Catálogo (ss_store): guardado con concurrencia optimista ----------
+  // Todo el catálogo (products / banners / config / discount_codes) vive en la
+  // fila id=1 de ss_store. Para que un guardado hecho con datos viejos NO pise
+  // cambios recientes de otra pestaña / dispositivo / usuario, cada escritura:
+  //   1. relee la fila real del servidor y re-basa el cambio sobre ella,
+  //   2. escribe con compare-and-swap sobre la columna `rev`
+  //      (UPDATE ... WHERE id=1 AND rev=<rev leído>), y
+  //   3. si otro guardado avanzó `rev` en el medio (0 filas afectadas), relee,
+  //      re-aplica y reintenta.
+  // El updater se ejecuta UNA sola vez por escritura y siempre sobre el estado
+  // fresco del servidor, así "map por id", "filter" y "agregar al final" quedan
+  // todos bien. Ver fix_concurrencia_ss_store_2026-09-02.sql.
+  const revRef           = useRef(0);
+  const productsRef      = useRef(products);
+  const bannersRef       = useRef(banners);
+  const configRef        = useRef(config);
+  const discountCodesRef = useRef(discountCodes);
+  useEffect(() => { productsRef.current      = products;      }, [products]);
+  useEffect(() => { bannersRef.current       = banners;       }, [banners]);
+  useEffect(() => { configRef.current        = config;        }, [config]);
+  useEffect(() => { discountCodesRef.current = discountCodes; }, [discountCodes]);
+  const storeWriteChain = useRef(Promise.resolve());
+
+  // Vuelca una fila de ss_store al estado local. `skipField` evita repisar el
+  // campo que el usuario está editando en este momento (para no hacerle
+  // "parpadear" su propio cambio a medio guardar).
+  const applyStoreRow = useCallback((row, { skipField } = {}) => {
+    if (!row) return;
+    if (skipField !== "products" && row.products?.length)
+      setProductsState(normalizeProducts(row.products));
+    if (skipField !== "banners" && row.banners?.length)
+      setBannersState(row.banners);
+    if (skipField !== "config" && row.config && Object.keys(row.config).length)
+      setConfigState({ ...window.SS_DEFAULT_CONFIG, ...row.config });
+    if (skipField !== "discount_codes" && row.discount_codes?.length)
+      setDiscountCodesState(row.discount_codes);
+  }, []);
+
+  // Lee la fila del catálogo sin que un reject de red rompa el flujo (el builder
+  // de supabase-js es "thenable" pero no tiene .catch propio).
+  const readStoreRow = useCallback(
+    () => Promise.resolve(window.sb.from("ss_store").select("*").eq("id", 1).maybeSingle())
+      .then((r) => r, () => ({ data: null, error: true })),
+    []);
+
+  // Persiste UN campo del catálogo. `fn(valorActual) => nuevoValor` debe ser puro
+  // y re-ejecutable; `baseValue` es solo un respaldo si no se puede releer.
+  const persistStoreField = useCallback((field, fn, baseValue, { label } = {}) => {
+    const run = async () => {
+      // Re-basa: partimos SIEMPRE del estado real del servidor.
+      let base = baseValue, expected = revRef.current;
+      const srv = await readStoreRow();
+      if (srv && srv.data) {
+        expected = srv.data.rev ?? expected;
+        base = (field in srv.data && srv.data[field] != null) ? srv.data[field] : base;
+        revRef.current = expected;
+        applyStoreRow(srv.data, { skipField: field });
+      }
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const next = fn(base);
+        let res = await window.sb.from("ss_store")
+          .update({ [field]: next, rev: expected + 1, updated_at: new Date().toISOString() })
+          .eq("id", 1).eq("rev", expected)
+          .select("*").maybeSingle();
+        // La migración todavía no corrió: guardamos sin control de concurrencia.
+        if (res.error && (res.error.code === "42703" || /column .*\b(rev|updated_at)\b/i.test(res.error.message || ""))) {
+          console.warn("⚠️ ss_store sin columna rev/updated_at — corré fix_concurrencia_ss_store_2026-09-02.sql. Guardando sin control de concurrencia.");
+          res = await window.sb.from("ss_store").update({ [field]: next }).eq("id", 1).select("*").maybeSingle();
+          if (!res.error) { applyStoreRow(res.data || { [field]: next }); return; }
+        }
+        if (res.error) {
+          console.error(`❌ Error guardando ${field}:`, res.error.message);
+          alert(`⚠️ No se pudo guardar «${label || field}» en el servidor. Revisá tu conexión y volvé a aplicar el cambio: todavía no quedó guardado.`);
+          return;
+        }
+        if (res.data) {                       // ganamos el compare-and-swap
+          revRef.current = res.data.rev ?? (expected + 1);
+          applyStoreRow(res.data);
+          return;
+        }
+        // Conflicto (0 filas): otro guardado avanzó `rev`. Releemos y reintentamos.
+        const fresh = await readStoreRow();
+        if (fresh && fresh.data) {
+          expected = fresh.data.rev ?? expected;
+          base = (field in fresh.data && fresh.data[field] != null) ? fresh.data[field] : base;
+          revRef.current = expected;
+          applyStoreRow(fresh.data, { skipField: field });
+        }
+        await new Promise((r) => setTimeout(r, 140 + attempt * 160));
+      }
+      console.error(`❌ persistStoreField(${field}): agotados los reintentos por conflicto`);
+      alert(`⚠️ No se pudo guardar «${label || field}» por conflictos repetidos con otra sesión. Recargá la página y volvé a aplicar el cambio.`);
+    };
+    storeWriteChain.current = storeWriteChain.current
+      .then(run, run)
+      .catch((e) => console.error("storeWriteChain:", e?.message || e));
+    return storeWriteChain.current;
+  }, [applyStoreRow, readStoreRow]);
+
   // Cart se mantiene en localStorage (es por dispositivo)
   const [cart, setCart] = useLocalState("ss_cart_v1", []);
 
@@ -396,6 +495,7 @@ function useStore() {
     window.sb.from("ss_store").select("*").eq("id", 1).maybeSingle()
       .then(({ data }) => {
         if (data) {
+          revRef.current = data.rev ?? 0;
           const prods  = normalizeProducts(data.products?.length ? data.products : window.SS_PRODUCTS);
           const bans   = data.banners?.length  ? data.banners  : window.SS_DEFAULT_BANNERS;
           const cfg    = data.config && Object.keys(data.config).length
@@ -406,16 +506,45 @@ function useStore() {
           setConfigState(cfg);
           if (data.discount_codes?.length) setDiscountCodesState(data.discount_codes);
           if (!data.products?.length) {
-            window.sb.from("ss_store").update({
-              products: window.SS_PRODUCTS,
-              banners:  window.SS_DEFAULT_BANNERS,
-              config:   window.SS_DEFAULT_CONFIG,
-            }).eq("id", 1).then();
+            // Fila vacía / recién creada: sembramos los datos por defecto por el
+            // camino seguro (con control de `rev`), no con un update crudo.
+            persistStoreField("products", () => window.SS_PRODUCTS, window.SS_PRODUCTS, { label: "catálogo" });
+            persistStoreField("banners",  () => window.SS_DEFAULT_BANNERS, window.SS_DEFAULT_BANNERS, { label: "banners" });
+            persistStoreField("config",   () => window.SS_DEFAULT_CONFIG, window.SS_DEFAULT_CONFIG, { label: "configuración" });
           }
         }
       })
       .finally(() => setDbLoading(false));
-  }, []);
+  }, [persistStoreField]);
+
+  // Mantiene el catálogo al día en TODAS las pestañas / dispositivos abiertos, así
+  // nadie termina guardando encima de una copia vieja:
+  //   · Realtime de Postgres sobre la fila id=1 (si está habilitado en el proyecto), y
+  //   · como respaldo, una relectura al volver el foco / hacerse visible la pestaña.
+  useEffect(() => {
+    const pull = (row) => {
+      if (!row || (row.rev ?? 0) <= revRef.current) return;
+      revRef.current = row.rev ?? 0;
+      applyStoreRow(row);
+    };
+    const ch = window.sb
+      .channel("ss_store_live")
+      .on("postgres_changes",
+          { event: "UPDATE", schema: "public", table: "ss_store", filter: "id=eq.1" },
+          ({ new: row }) => pull(row))
+      .subscribe();
+    const refetch = () => {
+      if (document.visibilityState === "hidden") return;
+      readStoreRow().then(({ data }) => pull(data));
+    };
+    window.addEventListener("visibilitychange", refetch);
+    window.addEventListener("focus", refetch);
+    return () => {
+      window.sb.removeChannel(ch);
+      window.removeEventListener("visibilitychange", refetch);
+      window.removeEventListener("focus", refetch);
+    };
+  }, [applyStoreRow, readStoreRow]);
 
   // DISPONIBILIDAD: cuántas unidades quedan de cada presentación según el
   // sistema de stock. Lo devuelve la función ss_disponibilidad, que ya viene
@@ -471,30 +600,37 @@ function useStore() {
       });
   }, [auth]);
 
-  // Setters: actualizan el estado local al instante y persisten en Supabase en background
+  // Setters del catálogo: actualizan el estado local al instante y persisten en
+  // ss_store con concurrencia optimista (persistStoreField). Aceptan un updater
+  // funcional `fn(prev) => next`; un valor suelto se envuelve. El updater tiene
+  // que ser puro y re-ejecutable: se corre una vez sobre el estado fresco del
+  // servidor en cada guardado.
   const setProducts = useCallback((updater) => {
-    setProductsState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      window.sb.from("ss_store").update({ products: next }).eq("id", 1).then();
-      return next;
-    });
-  }, []);
+    const fn = typeof updater === "function" ? updater : () => updater;
+    const base = productsRef.current;
+    const next = fn(base);
+    productsRef.current = next;               // espejo síncrono para el próximo setter
+    setProductsState(next);
+    persistStoreField("products", fn, base, { label: "catálogo" });
+  }, [persistStoreField]);
 
   const setBanners = useCallback((updater) => {
-    setBannersState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      window.sb.from("ss_store").update({ banners: next }).eq("id", 1).then();
-      return next;
-    });
-  }, []);
+    const fn = typeof updater === "function" ? updater : () => updater;
+    const base = bannersRef.current;
+    const next = fn(base);
+    bannersRef.current = next;
+    setBannersState(next);
+    persistStoreField("banners", fn, base, { label: "banners" });
+  }, [persistStoreField]);
 
   const setConfig = useCallback((updater) => {
-    setConfigState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      window.sb.from("ss_store").update({ config: next }).eq("id", 1).then();
-      return next;
-    });
-  }, []);
+    const fn = typeof updater === "function" ? updater : () => updater;
+    const base = configRef.current;
+    const next = fn(base);
+    configRef.current = next;
+    setConfigState(next);
+    persistStoreField("config", fn, base, { label: "configuración" });
+  }, [persistStoreField]);
 
   // Persiste una fila COMPLETA de pedido en ss_orders (upsert = insert o update).
   // Escribir la fila entera desde el estado local evita releer de la DB y elimina
@@ -656,13 +792,13 @@ function useStore() {
   }, []);
 
   const setDiscountCodes = useCallback((updater) => {
-    setDiscountCodesState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      window.sb.from("ss_store").update({ discount_codes: next }).eq("id", 1)
-        .then(({ error }) => { if (error) console.error("Error guardando códigos:", error.message); });
-      return next;
-    });
-  }, []);
+    const fn = typeof updater === "function" ? updater : () => updater;
+    const base = discountCodesRef.current;
+    const next = fn(base);
+    discountCodesRef.current = next;
+    setDiscountCodesState(next);
+    persistStoreField("discount_codes", fn, base, { label: "códigos de descuento" });
+  }, [persistStoreField]);
 
   const addToCart = useCallback((product, presId, qty = 1) => {
     setCart((prev) => {
