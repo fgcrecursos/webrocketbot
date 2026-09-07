@@ -39,6 +39,9 @@ const tipoClienteLabel = (id) =>
 const ESTADOS_PEDIDO = ["nuevo", "confirmado", "preparacion", "enviado", "entregado"];
 const ESTADO_PEDIDO_LABEL = { preparacion: "en preparación" };
 const estadoLabel = (s) => ESTADO_PEDIDO_LABEL[s] || s || "nuevo";
+// Morado para "en preparación": pedido del cliente para distinguir de un vistazo los
+// pedidos que se están armando (antes se veían igual que cualquier estado sin color).
+const PREP_COLOR = { fg: "#6b3f96", line: "#8452b0", soft: "#f5eefb" };
 
 // Estado de cobro de un pedido. Vive en `paymentStatus`, pero los pedidos viejos
 // no lo traen: ahí se deduce comparando lo pagado contra el total.
@@ -398,7 +401,7 @@ function AdminDashboard({ store }) {
                     <td>{o.name || "—"}<div style={{fontSize: 11, color: "var(--ink-3)"}}>{o.city}</div></td>
                     <td>{o.items.reduce((s, i) => s + i.qty, 0)} prod.</td>
                     <td className="mono">{fmtPrice(o.total)}</td>
-                    <td><span className="tag amber">{estadoLabel(o.status)}</span></td>
+                    <td><span className={"tag " + (o.status === "preparacion" ? "violet" : "amber")}>{estadoLabel(o.status)}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -2522,6 +2525,7 @@ function AdminOrders({ store }) {
                 const esAnulado = o.status === "anulado";
                 const esConfirmado = o.status === "confirmado";
                 const esEntregado = o.status === "entregado";
+                const esPreparacion = o.status === "preparacion";
                 // Regla de edición del remito:
                 //   entregado → nunca editable (se ve completo, se imprime y se descarga)
                 //   anulado   → tampoco; primero hay que quitarle la anulación
@@ -2533,9 +2537,11 @@ function AdminOrders({ store }) {
                     ? { background: "#f6f6f6", opacity: 0.6 }
                     : esConfirmado
                       ? { background: "#f2fbf5", boxShadow: "inset 3px 0 0 #2a9d5c" }
-                      : esNuevo
-                        ? { background: "#fff8f0", boxShadow: "inset 3px 0 0 #ef7911" }
-                        : undefined;
+                      : esPreparacion
+                        ? { background: PREP_COLOR.soft, boxShadow: "inset 3px 0 0 " + PREP_COLOR.line }
+                        : esNuevo
+                          ? { background: "#fff8f0", boxShadow: "inset 3px 0 0 #ef7911" }
+                          : undefined;
                 return (
                 <tr key={o.id} style={rowStyle}>
                   <td>
@@ -2562,13 +2568,13 @@ function AdminOrders({ store }) {
                     {esAnulado ? (
                       <span style={{ fontSize: 11, fontWeight: 700, color: "#c0392b", textTransform: "uppercase" }}>anulado</span>
                     ) : !canEstado ? (
-                      <span style={{ fontSize: 11, fontWeight: 700, color: esConfirmado ? "#2a7a47" : "var(--ink-2)", textTransform: "uppercase" }}>{estadoLabel(o.status)}</span>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: esConfirmado ? "#2a7a47" : esPreparacion ? PREP_COLOR.fg : "var(--ink-2)", textTransform: "uppercase" }}>{estadoLabel(o.status)}</span>
                     ) : (
                       <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{
-                        padding: "4px 8px", fontSize: 11, borderRadius: 4, fontWeight: esConfirmado ? 700 : 400,
-                        border: "1.5px solid " + (esConfirmado ? "#2a9d5c" : "var(--line-2)"),
-                        background: esConfirmado ? "#e9f7ee" : "white",
-                        color: esConfirmado ? "#2a7a47" : "var(--ink-1)",
+                        padding: "4px 8px", fontSize: 11, borderRadius: 4, fontWeight: esConfirmado || esPreparacion ? 700 : 400,
+                        border: "1.5px solid " + (esConfirmado ? "#2a9d5c" : esPreparacion ? PREP_COLOR.line : "var(--line-2)"),
+                        background: esConfirmado ? "#e9f7ee" : esPreparacion ? PREP_COLOR.soft : "white",
+                        color: esConfirmado ? "#2a7a47" : esPreparacion ? PREP_COLOR.fg : "var(--ink-1)",
                       }}>
                         {ESTADOS_PEDIDO.map((s, idx) => (
                           <option
@@ -3686,7 +3692,7 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
                       <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(total)}</td>
                       <td className="mono" style={{ textAlign: "right", color: "#2a9d5c" }}>{fmtPrice(paid)}</td>
                       <td className="mono" style={{ textAlign: "right", fontWeight: saldo > 0 ? 700 : 400, color: saldo > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(saldo)}</td>
-                      <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: o.status === "anulado" ? "#c0392b" : o.status === "entregado" ? "#2a7a47" : "var(--ink-2)" }}>{estadoLabel(o.status)}</span></td>
+                      <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: o.status === "anulado" ? "#c0392b" : o.status === "entregado" ? "#2a7a47" : o.status === "preparacion" ? PREP_COLOR.fg : "var(--ink-2)" }}>{estadoLabel(o.status)}</span></td>
                       <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: statusColorMap[pago] || "var(--ink-3)" }}>{pago === "cuenta-corriente" ? "cta. corriente" : pago}</span></td>
                       <td>
                         {puedeVerRemito && (

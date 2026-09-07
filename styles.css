@@ -2365,6 +2365,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .tag.green { background: rgba(45, 90, 50, 0.1); color: #2D5A32; }
 .tag.amber { background: rgba(239, 121, 17, 0.12); color: var(--primary-dark); }
 .tag.red { background: rgba(179, 58, 44, 0.1); color: #B33A2C; }
+.tag.violet { background: rgba(132, 82, 176, 0.14); color: #6b3f96; }
 
 /* Inputs */
 .field { display: block; margin-bottom: 18px; }
