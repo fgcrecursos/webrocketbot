@@ -236,48 +236,10 @@ function AdminDashboard({ store }) {
   const totalProducts = store.products.length;
   const activeBanners = store.banners.filter((b) => b.active).length;
 
-  // Filtro de período para facturación / pedidos
-  // "todo" | "mes-actual" | "mes-anterior" | "ult-30" | "anio" | "YYYY-MM"
-  const [periodo, setPeriodo] = useStateA("mes-actual");
-
-  const monthsWithOrders = useMemoA(() => {
-    const set = new Set();
-    (store.orders || []).forEach(o => {
-      const d = new Date(o.ts);
-      set.add(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`);
-    });
-    return Array.from(set).sort().reverse();
-  }, [store.orders]);
-
-  const monthLabel = (ym) => {
-    const [y, m] = ym.split("-");
-    const meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
-    return `${meses[parseInt(m,10)-1]} ${y}`;
-  };
-
-  const periodBounds = useMemoA(() => {
-    const now = new Date();
-    const y = now.getFullYear(), m = now.getMonth();
-    if (periodo === "todo") return null;
-    if (periodo === "mes-actual") {
-      return { from: new Date(y, m, 1).getTime(), to: new Date(y, m + 1, 1).getTime() - 1 };
-    }
-    if (periodo === "mes-anterior") {
-      return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime() - 1 };
-    }
-    if (periodo === "ult-30") {
-      return { from: Date.now() - 30 * 24 * 3600 * 1000, to: Date.now() };
-    }
-    if (periodo === "anio") {
-      return { from: new Date(y, 0, 1).getTime(), to: new Date(y + 1, 0, 1).getTime() - 1 };
-    }
-    if (/^\d{4}-\d{2}$/.test(periodo)) {
-    if (esDiaSuelto(periodo)) { const [yy, mm, dd] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, dd).getTime(), to: new Date(yy, mm-1, dd+1).getTime() - 1 }; }
-      const [yy, mm] = periodo.split("-").map(Number);
-      return { from: new Date(yy, mm - 1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 };
-    }
-    return null;
-  }, [periodo]);
+  // Filtro de período. Las opciones, los límites y cómo se lee salen del único
+  // filtro de tiempo del panel (ver "PERÍODO" más abajo).
+  const { periodo, setPeriodo, bounds: periodBounds, activo: periodoActivo, limpiar: limpiarPeriodo } = usePeriodo("mes-actual");
+  const meses = useMemoA(() => mesesDePedidos(store.orders), [store.orders]);
 
   const filteredOrders = useMemoA(() => {
     const list = store.orders || [];
@@ -298,16 +260,7 @@ function AdminDashboard({ store }) {
   const webCount = filteredOrders.length - manualCount;
   const recentOrders = filteredOrders.slice(0, 5);
 
-  const periodoLabel = () => {
-    if (periodo === "todo") return "Histórico total";
-    if (periodo === "mes-actual") return "Mes en curso";
-    if (periodo === "mes-anterior") return "Mes anterior";
-    if (periodo === "ult-30") return "Últimos 30 días";
-    if (periodo === "anio") return "Año en curso";
-    if (/^\d{4}-\d{2}$/.test(periodo)) return monthLabel(periodo);
-    if (esDiaSuelto(periodo)) return dayLabel(periodo);
-    return "";
-  };
+  const periodoLabel = () => labelDePeriodo(periodo);
 
   return (
     <div>
@@ -326,31 +279,10 @@ function AdminDashboard({ store }) {
       <div className="panel" style={{ marginBottom: 16 }}>
         <div className="panel-head" style={{ gap: 10 }}>
           <BarraFiltros
-            activos={periodo !== "mes-actual" ? [periodoLabel()] : []}
-            onLimpiar={() => setPeriodo("mes-actual")}
+            activos={periodoActivo ? [periodoLabel()] : []}
+            onLimpiar={limpiarPeriodo}
           >
-            <GrupoFiltro titulo="Período">
-              <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
-              <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
-              <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
-              <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
-              <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
-            </GrupoFiltro>
-
-            <GrupoFiltro titulo="Un día concreto">
-              <CalendarioDia
-                value={esDiaSuelto(periodo) ? periodo : null}
-                onChange={(dia) => setPeriodo(dia || "mes-actual")}
-              />
-            </GrupoFiltro>
-
-            {monthsWithOrders.length > 0 && (
-              <GrupoFiltro titulo="Mes" ayuda="Los últimos meses con pedidos.">
-                {monthsWithOrders.slice(0, 12).map(ym => (
-                  <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => setPeriodo(ym)}>{monthLabel(ym)}</button>
-                ))}
-              </GrupoFiltro>
-            )}
+            <FiltroPeriodo periodo={periodo} onChange={setPeriodo} meses={meses} defecto="mes-actual" />
           </BarraFiltros>
         </div>
       </div>
@@ -2262,8 +2194,9 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
 // =====================================================================
 function AdminOrders({ store }) {
   const [filter, setFilter] = useStateA("todos");
-  const [dateFilter, setDateFilter] = useStateA("todos"); // todos | semana | mes | mes-especifico
-  const [selectedMonth, setSelectedMonth] = useStateA(""); // "2026-06"
+  // Filtro de tiempo: el mismo del resto del panel. Acá arranca en "todo"
+  // porque la lista de pedidos se usa para trabajar el día a día.
+  const { periodo, setPeriodo, bounds: periodoBounds, activo: periodoActivo, limpiar: limpiarPeriodo } = usePeriodo("todo");
   const [tipoCliente, setTipoCliente] = useStateA("todos"); // todos | minorista | mayorista | distribuidor
   const [search, setSearch] = useStateA(""); // búsqueda por nombre, dni, etc.
   const [remitoOrderId, setRemitoOrderId] = useStateA(null); // id de pedido con remito abierto
@@ -2282,25 +2215,8 @@ function AdminOrders({ store }) {
   const canDelete    = store.can("pedidos.eliminar");
   const canManual    = store.can("remitos.crear");
 
-  // Lista de meses únicos en los pedidos (ordenados de más reciente a más antiguo)
-  const availableMonths = useMemoA(() => {
-    const set = new Set();
-    store.orders.forEach((o) => {
-      const d = new Date(o.ts);
-      set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
-    });
-    return Array.from(set).sort().reverse();
-  }, [store.orders]);
-
-  const monthLabel = (ym) => {
-    const [y, m] = ym.split("-");
-    const meses = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
-    return `${meses[parseInt(m,10) - 1]} ${y}`;
-  };
-
-  const now = Date.now();
-  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-  const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+  // Los meses con pedidos, para los chips del filtro de período.
+  const meses = useMemoA(() => mesesDePedidos(store.orders), [store.orders]);
 
   // Pedidos sin gestionar (estado "nuevo"): los que requieren atención.
   const nuevosCount = store.orders.filter((o) => (o.status || "nuevo") === "nuevo").length;
@@ -2311,14 +2227,8 @@ function AdminOrders({ store }) {
     if (filter !== "todos" && o.status !== filter) return false;
     // Filtro por tipo de cliente
     if (tipoCliente !== "todos" && tipoClienteDe(o) !== tipoCliente) return false;
-    // Filtro por fecha
-    if (dateFilter === "semana" && (now - o.ts) > WEEK_MS) return false;
-    if (dateFilter === "mes" && (now - o.ts) > MONTH_MS) return false;
-    if (dateFilter === "mes-especifico" && selectedMonth) {
-      const d = new Date(o.ts);
-      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      if (ym !== selectedMonth) return false;
-    }
+    // Filtro por período
+    if (!enPeriodo(o.ts, periodoBounds)) return false;
     // Búsqueda por texto libre (nombre, dni, email, contacto, ciudad, domicilio, remito, id)
     if (searchNorm) {
       const hay = searchNormalize([o.name, o.dni, o.email, o.contact, o.city, o.domicilio, o.remito?.numero, o.id]
@@ -2457,12 +2367,10 @@ function AdminOrders({ store }) {
             placeholder="Buscar por nombre, DNI, email, teléfono, ciudad o N° de remito…"
             activos={[
               ...(filter !== "todos" ? [estadoLabel(filter)] : []),
-              ...(dateFilter === "semana" ? ["Última semana"] : []),
-              ...(dateFilter === "mes" ? ["Último mes"] : []),
-              ...(dateFilter === "mes-especifico" && selectedMonth ? [monthLabel(selectedMonth)] : []),
+              ...(periodoActivo ? [labelDePeriodo(periodo)] : []),
               ...(tipoCliente !== "todos" ? [TIPO_CLIENTE_LABEL[tipoCliente]] : []),
             ]}
-            onLimpiar={() => { setFilter("todos"); setDateFilter("todos"); setSelectedMonth(""); setTipoCliente("todos"); }}
+            onLimpiar={() => { setFilter("todos"); limpiarPeriodo(); setTipoCliente("todos"); }}
           >
             <GrupoFiltro titulo="Estado del pedido">
               {["todos", ...ESTADOS_PEDIDO].map((s) => (
@@ -2472,18 +2380,7 @@ function AdminOrders({ store }) {
               ))}
             </GrupoFiltro>
 
-            <GrupoFiltro titulo="Fecha">
-              <button className={"chip" + (dateFilter === "todos" ? " is-active" : "")} onClick={() => { setDateFilter("todos"); setSelectedMonth(""); }}>Todas</button>
-              <button className={"chip" + (dateFilter === "semana" ? " is-active" : "")} onClick={() => { setDateFilter("semana"); setSelectedMonth(""); }}>Última semana</button>
-              <button className={"chip" + (dateFilter === "mes" ? " is-active" : "")} onClick={() => { setDateFilter("mes"); setSelectedMonth(""); }}>Último mes</button>
-              {availableMonths.slice(0, 12).map((ym) => (
-                <button
-                  key={ym}
-                  className={"chip" + (dateFilter === "mes-especifico" && selectedMonth === ym ? " is-active" : "")}
-                  onClick={() => { setDateFilter("mes-especifico"); setSelectedMonth(ym); }}
-                >{monthLabel(ym)}</button>
-              ))}
-            </GrupoFiltro>
+            <FiltroPeriodo periodo={periodo} onChange={setPeriodo} meses={meses} defecto="todo" />
 
             <GrupoFiltro titulo="Tipo de cliente">
               {["todos", "minorista", "mayorista", "distribuidor"].map((t) => (
@@ -2745,6 +2642,24 @@ function AdminDiscountCodes({ store }) {
   const [editing, setEditing] = useStateA(null);
   const puedeEditar = store.can("descuentos.editar"); // sin esto, solo consulta
 
+  // Acá el tiempo no son eventos sino la vigencia de cada código: el período
+  // deja los que estuvieron (o van a estar) vigentes en ese tramo. Un código
+  // que arranca después, o que venció antes, no aparece. Los que no tienen
+  // fechas valen siempre, así que entran en cualquier período.
+  const { periodo, setPeriodo, bounds: periodoBounds, activo: periodoActivo, limpiar: limpiarPeriodo } = usePeriodo("todo");
+  const periodoLabel = () => labelDePeriodo(periodo);
+  const meses = useMemoA(() => mesesDePedidos(store.orders), [store.orders]);
+
+  const codigos = useMemoA(() => {
+    const list = store.discountCodes || [];
+    if (!periodoBounds) return list;
+    return list.filter((c) => {
+      const desde = c.startsAt ? new Date(c.startsAt).getTime() : -Infinity;
+      const hasta = c.expiresAt ? new Date(c.expiresAt).getTime() : Infinity;
+      return desde <= periodoBounds.to && hasta >= periodoBounds.from;
+    });
+  }, [store.discountCodes, periodoBounds]);
+
   const toggleActive = (id) => {
     store.setDiscountCodes((prev) => prev.map((c) => c.id === id ? { ...c, active: !c.active } : c));
   };
@@ -2759,16 +2674,37 @@ function AdminDiscountCodes({ store }) {
       <div className="admin-head">
         <div>
           <h1>Códigos de descuento</h1>
-          <div className="sub">{store.discountCodes.length} código{store.discountCodes.length !== 1 ? "s" : ""} creado{store.discountCodes.length !== 1 ? "s" : ""}.</div>
+          <div className="sub">
+            {store.discountCodes.length} código{store.discountCodes.length !== 1 ? "s" : ""} creado{store.discountCodes.length !== 1 ? "s" : ""}.
+            {periodoActivo && <> Vigentes en {periodoLabel().toLowerCase()}: <strong>{codigos.length}</strong>.</>}
+          </div>
         </div>
         {puedeEditar && (
           <button className="btn-primary" onClick={() => setEditing("__new")}><Icon.plus width="12" height="12"/> Nuevo código</button>
         )}
       </div>
 
-      {store.discountCodes.length === 0 ? (
+      {store.discountCodes.length > 0 && (
+        <div className="panel" style={{ marginBottom: 16 }}>
+          <div className="panel-head" style={{ gap: 10 }}>
+            <BarraFiltros
+              activos={periodoActivo ? [periodoLabel()] : []}
+              onLimpiar={limpiarPeriodo}
+            >
+              <FiltroPeriodo periodo={periodo} onChange={setPeriodo} meses={meses} defecto="todo" />
+            </BarraFiltros>
+            <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>
+              {periodoActivo ? `Vigentes en ${periodoLabel().toLowerCase()}` : "Todos los códigos"}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {codigos.length === 0 ? (
         <div className="panel" style={{padding: "60px 40px", textAlign: "center", color: "var(--ink-3)"}}>
-          <p style={{margin: 0}}>Todavía no hay códigos de descuento. Creá el primero.</p>
+          <p style={{margin: 0}}>{store.discountCodes.length === 0
+            ? "Todavía no hay códigos de descuento. Creá el primero."
+            : `Ningún código estuvo vigente en ${periodoLabel().toLowerCase()}.`}</p>
         </div>
       ) : (
         <div className="tbl-wrap">
@@ -2786,7 +2722,7 @@ function AdminDiscountCodes({ store }) {
               </tr>
             </thead>
             <tbody>
-              {store.discountCodes.map((c) => {
+              {codigos.map((c) => {
                 const now = new Date();
                 const expired = c.expiresAt && new Date(c.expiresAt) < now;
                 const notStarted = c.startsAt && new Date(c.startsAt) > now;
@@ -3133,6 +3069,45 @@ function groupCustomersFromOrders(orders) {
     });
   }
   return customers.sort((a, b) => b.lastOrder - a.lastOrder);
+}
+
+/**
+ * Los mismos clientes, recortados a un período: se quedan solo con los pedidos
+ * que caen adentro y los totales (pedidos, comprado, pagado, saldo, ticket) se
+ * recalculan con esos. Un cliente sin pedidos en el período no aparece.
+ *
+ * La ficha de un cliente NO usa esto: el saldo de una persona es su cuenta
+ * entera, no la del recorte. Esto es para las listas y sus totales.
+ */
+function clientesEnPeriodo(customers, bounds) {
+  if (!bounds) return customers || [];
+  const out = [];
+  (customers || []).forEach((c) => {
+    const enRango = (c.orders || []).filter((o) => enPeriodo(o.ts, bounds));
+    if (!enRango.length) return;
+    let totalSpent = 0, totalPaid = 0, totalPending = 0, totalSobrepago = 0;
+    let firstOrder = enRango[0].ts, lastOrder = enRango[0].ts;
+    enRango.forEach((o) => {
+      const total = Number(o.total) || 0;
+      const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+      totalSpent += total;
+      totalPaid += paid;
+      totalPending += Math.max(total - paid, 0);
+      totalSobrepago += Math.max(paid - total, 0);
+      if (o.ts < firstOrder) firstOrder = o.ts;
+      if (o.ts > lastOrder) lastOrder = o.ts;
+    });
+    // Mismo criterio que groupCustomersFromOrders: lo pagado de más descuenta
+    // la deuda total y se aclara aparte en totalSobrepago.
+    totalPending = Math.max(totalPending - totalSobrepago, 0);
+    out.push({
+      ...c, orders: enRango, orderCount: enRango.length,
+      totalSpent, totalPaid, totalPending, totalSobrepago,
+      ticketPromedio: totalSpent / enRango.length,
+      firstOrder, lastOrder, diasSinComprar: diasDesde(lastOrder),
+    });
+  });
+  return out.sort((a, b) => b.lastOrder - a.lastOrder);
 }
 
 function exportCustomersAsExcel(customers, filename = "clientes.xls") {
@@ -3736,7 +3711,18 @@ function AdminClientes({ store }) {
   const [fEstado, setFEstado] = useStateA("activos"); // activos | inactivos | todos
   const [orden, setOrden] = useStateA({ campo: "lastOrder", dir: "desc" });
 
+  // Filtro de tiempo, el mismo del resto del panel. Arranca en "todo" porque
+  // esta lista es el padrón entero, no el corte de un mes: al elegir un
+  // período, cada fila muestra lo que ese cliente compró, pagó y debe ADENTRO
+  // del período, y los que no compraron nada no aparecen.
+  const { periodo, setPeriodo, bounds: periodoBounds, activo: periodoActivo, limpiar: limpiarPeriodo } = usePeriodo("todo");
+  const periodoLabel = () => labelDePeriodo(periodo);
+
   const customers = useMemoA(() => groupCustomersFromOrders(store.orders), [store.orders]);
+  const meses = useMemoA(() => mesesDePedidos(store.orders), [store.orders]);
+  // Lo que se lista y se exporta sale del recorte. La ficha de un cliente, en
+  // cambio, se sigue leyendo de `customers`: su cuenta es entera.
+  const enRango = useMemoA(() => clientesEnPeriodo(customers, periodoBounds), [customers, periodoBounds]);
 
   // Todas las etiquetas en uso, para el desplegable de filtro.
   const tagsEnUso = useMemoA(() => {
@@ -3747,7 +3733,7 @@ function AdminClientes({ store }) {
 
   const filtered = useMemoA(() => {
     const q = search.trim().toLowerCase();
-    let list = customers.filter((c) => {
+    let list = enRango.filter((c) => {
       if (fEstado === "activos"   && !c.activo) return false;
       if (fEstado === "inactivos" &&  c.activo) return false;
       if (fCategoria !== "todas" && (c.categoria || "") !== fCategoria) return false;
@@ -3775,7 +3761,7 @@ function AdminClientes({ store }) {
       if (va > vb) return 1 * dir;
       return 0;
     });
-  }, [customers, search, fCategoria, fTag, fSaldo, fEstado, orden]);
+  }, [enRango, search, fCategoria, fTag, fSaldo, fEstado, orden]);
 
   // Clic en un encabezado: ordena por esa columna, y alterna la dirección si ya estaba.
   const ordenarPor = (campo) => setOrden((o) =>
@@ -3787,8 +3773,8 @@ function AdminClientes({ store }) {
     </th>
   );
 
-  const conSaldo = useMemoA(() => customers.filter((c) => c.totalPending > 0).length, [customers]);
-  const inactivos = useMemoA(() => customers.filter((c) => !c.activo).length, [customers]);
+  const conSaldo = useMemoA(() => enRango.filter((c) => c.totalPending > 0).length, [enRango]);
+  const inactivos = useMemoA(() => enRango.filter((c) => !c.activo).length, [enRango]);
 
   // Cliente cuya ficha está abierta. Se relee de `customers` en cada render para
   // que la ficha se actualice sola al editar los datos o registrar un pago.
@@ -3817,7 +3803,7 @@ function AdminClientes({ store }) {
   });
 
   const exportSelected = () => {
-    const selected = customers.filter(c => selectedKeys.has(c.key));
+    const selected = enRango.filter(c => selectedKeys.has(c.key));
     if (!selected.length) return;
     const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
     exportCustomersAsExcel(selected, `clientes_${stamp}.xls`);
@@ -3835,7 +3821,8 @@ function AdminClientes({ store }) {
         <div>
           <h1>Clientes</h1>
           <div className="sub">
-            {customers.length} clientes únicos derivados de los pedidos
+            {enRango.length} clientes únicos derivados de los pedidos
+            {periodoActivo && <> · {periodoLabel()}</>}
             {conSaldo > 0 && <> · <strong style={{ color: "#c0392b" }}>{conSaldo} con saldo pendiente</strong></>}
             {inactivos > 0 && <> · {inactivos} inactivos</>}
           </div>
@@ -3846,7 +3833,7 @@ function AdminClientes({ store }) {
               Exportar {selectedKeys.size} seleccionados
             </button>
           )}
-          <button className="btn-ghost" onClick={exportAll}>Exportar {filtered.length === customers.length ? "todos" : "los filtrados"}</button>
+          <button className="btn-ghost" onClick={exportAll}>Exportar {filtered.length === enRango.length ? "todos" : "los filtrados"}</button>
         </div>
       </div>
 
@@ -3857,13 +3844,16 @@ function AdminClientes({ store }) {
             setSearch={setSearch}
             placeholder="Buscar por nombre, DNI, email, contacto, etiqueta o nota…"
             activos={[
+              ...(periodoActivo ? [periodoLabel()] : []),
               ...(fCategoria !== "todas" ? [categoriaLabel(fCategoria)] : []),
               ...(fTag !== "todas" ? [fTag] : []),
               ...(fSaldo !== "todos" ? [SALDO_CLIENTE_LABEL[fSaldo]] : []),
               ...(fEstado !== "activos" ? [ESTADO_CLIENTE_LABEL[fEstado]] : []),
             ]}
-            onLimpiar={() => { setFCategoria("todas"); setFTag("todas"); setFSaldo("todos"); setFEstado("activos"); }}
+            onLimpiar={() => { limpiarPeriodo(); setFCategoria("todas"); setFTag("todas"); setFSaldo("todos"); setFEstado("activos"); }}
           >
+            <FiltroPeriodo periodo={periodo} onChange={setPeriodo} meses={meses} defecto="todo" />
+
             <GrupoFiltro titulo="Categoría">
               <button className={"chip" + (fCategoria === "todas" ? " is-active" : "")} onClick={() => setFCategoria("todas")}>Todas</button>
               {CATEGORIAS_CLIENTE.filter((c) => c.id).map((c) => (
@@ -3894,12 +3884,14 @@ function AdminClientes({ store }) {
             </GrupoFiltro>
           </BarraFiltros>
           <span style={{ fontSize: 11, color: "var(--ink-3)", fontFamily: "var(--mono)" }}>
-            {filtered.length} de {customers.length}
+            {filtered.length} de {enRango.length}
           </span>
         </div>
-        {customers.length === 0 ? (
+        {enRango.length === 0 ? (
           <div style={{ padding: 60, textAlign: "center", color: "var(--ink-3)" }}>
-            <p>No hay clientes todavía. Los pedidos generarán clientes automáticamente.</p>
+            <p>{customers.length === 0
+              ? "No hay clientes todavía. Los pedidos generarán clientes automáticamente."
+              : `Ningún cliente compró en ${periodoLabel().toLowerCase()}.`}</p>
           </div>
         ) : (
           <div className="tbl-wrap">
@@ -4033,57 +4025,22 @@ const SALDO_LABEL = { todos: "Todos", "con-saldo": "Con deuda", "sin-saldo": "Sa
 
 function AdminCuentaCorriente({ store }) {
   const [selectedCustomerKey, setSelectedCustomerKey] = useStateA(null);
-  const [monthFilter, setMonthFilter] = useStateA("todos"); // "todos" | "YYYY-MM"
+  // Filtro de tiempo, el mismo del resto del panel. Arranca en "todo": el
+  // control de pagos se mira entero y recién después se corta.
+  const { periodo, setPeriodo, bounds: periodoBounds, activo: periodoActivo, limpiar: limpiarPeriodo } = usePeriodo("todo");
+  const periodoLabel = () => labelDePeriodo(periodo);
   const [filterSaldo, setFilterSaldo] = useStateA("todos"); // "todos" | "con-saldo" | "sin-saldo"
   const [search, setSearch] = useStateA(""); // busca por nombre, DNI o N° de remito
 
   const customers = useMemoA(() => groupCustomersFromOrders(store.orders), [store.orders]);
 
-  // Meses con pedidos
-  const months = useMemoA(() => {
-    const set = new Set();
-    store.orders.forEach(o => {
-      const d = new Date(o.ts);
-      set.add(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`);
-    });
-    return Array.from(set).sort().reverse();
-  }, [store.orders]);
-
-  const monthLabel = (ym) => {
-    const [y, m] = ym.split("-");
-    const meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
-    return `${meses[parseInt(m,10)-1]} ${y}`;
-  };
+  // Los meses con pedidos, para los chips del filtro de período.
+  const meses = useMemoA(() => mesesDePedidos(store.orders), [store.orders]);
 
   const filteredCustomers = useMemoA(() => {
-    let list = customers;
-    // Si filtramos por mes, recalculamos los totales SOLO con pedidos de ese mes
-    // y excluimos clientes sin pedidos en el período.
-    if (monthFilter !== "todos") {
-      const recalc = [];
-      customers.forEach(c => {
-        const ordersInMonth = c.orders.filter(o => {
-          const d = new Date(o.ts);
-          return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}` === monthFilter;
-        });
-        if (ordersInMonth.length === 0) return;
-        let totalSpent = 0, totalPaid = 0, totalPending = 0, totalSobrepago = 0;
-        ordersInMonth.forEach(o => {
-          const total = Number(o.total) || 0;
-          const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
-          if (o.status === "anulado" || o.paymentStatus === "anulado") return;
-          totalSpent  += total;
-          totalPaid   += paid;
-          totalPending += Math.max(total - paid, 0);
-          totalSobrepago += Math.max(paid - total, 0);
-        });
-        // Mismo criterio que groupCustomersFromOrders: lo pagado de más
-        // descuenta la deuda total y se aclara aparte en totalSobrepago.
-        totalPending = Math.max(totalPending - totalSobrepago, 0);
-        recalc.push({ ...c, orderCount: ordersInMonth.length, totalSpent, totalPaid, totalPending, totalSobrepago });
-      });
-      list = recalc;
-    }
+    // Con un período elegido, cada cliente queda con sus pedidos de ese tramo y
+    // los totales recalculados; el que no compró nada adentro no aparece.
+    const list = clientesEnPeriodo(customers, periodoBounds);
     const q = searchNormalize(search.trim());
     return list.filter(c => {
       if (filterSaldo === "con-saldo" && c.totalPending <= 0) return false;
@@ -4097,20 +4054,18 @@ function AdminCuentaCorriente({ store }) {
       }
       return true;
     });
-  }, [customers, filterSaldo, monthFilter, search]);
+  }, [customers, filterSaldo, periodoBounds, search]);
 
   const selectedCustomer = customers.find(c => c.key === selectedCustomerKey);
 
-  // Totales del mes seleccionado
-  const monthTotals = useMemoA(() => {
-    if (monthFilter === "todos") return null;
-    const monthOrders = store.orders.filter(o => {
+  // Totales del período (con "todo", los de siempre).
+  const totales = useMemoA(() => {
+    const pedidos = store.orders.filter(o => {
       if (o.consumoInterno) return false;   // no se cobra: no entra al control de pagos
-      const d = new Date(o.ts);
-      return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}` === monthFilter;
+      return enPeriodo(o.ts, periodoBounds);
     });
     let ventas = 0, cobrado = 0, pendiente = 0, efectivo = 0, transferencia = 0, anulado = 0;
-    monthOrders.forEach(o => {
+    pedidos.forEach(o => {
       if (o.status === "anulado" || o.paymentStatus === "anulado") { anulado++; return; }
       const total = Number(o.total) || 0;
       ventas += total;
@@ -4122,15 +4077,15 @@ function AdminCuentaCorriente({ store }) {
         else if (p.metodo === "Transferencia") transferencia += Number(p.monto)||0;
       });
     });
-    return { ventas, cobrado, pendiente, efectivo, transferencia, anulado, count: monthOrders.length };
-  }, [store.orders, monthFilter]);
+    return { ventas, cobrado, pendiente, efectivo, transferencia, anulado, count: pedidos.length };
+  }, [store.orders, periodoBounds]);
 
   return (
     <div>
       <div className="admin-head">
         <div>
           <h1>Control de pagos</h1>
-          <div className="sub">Saldos pendientes por cliente — ventas y pagos por mes.</div>
+          <div className="sub">Saldos pendientes por cliente — ventas y pagos por período.</div>
         </div>
       </div>
 
@@ -4142,17 +4097,12 @@ function AdminCuentaCorriente({ store }) {
             setSearch={setSearch}
             placeholder="Buscar por nombre, DNI o N° de remito…"
             activos={[
-              ...(monthFilter !== "todos" ? [monthLabel(monthFilter)] : []),
+              ...(periodoActivo ? [periodoLabel()] : []),
               ...(filterSaldo !== "todos" ? [SALDO_LABEL[filterSaldo]] : []),
             ]}
-            onLimpiar={() => { setMonthFilter("todos"); setFilterSaldo("todos"); }}
+            onLimpiar={() => { limpiarPeriodo(); setFilterSaldo("todos"); }}
           >
-            <GrupoFiltro titulo="Mes">
-              <button className={"chip" + (monthFilter === "todos" ? " is-active" : "")} onClick={() => setMonthFilter("todos")}>Todos</button>
-              {months.slice(0, 12).map(ym => (
-                <button key={ym} className={"chip" + (monthFilter === ym ? " is-active" : "")} onClick={() => setMonthFilter(ym)}>{monthLabel(ym)}</button>
-              ))}
-            </GrupoFiltro>
+            <FiltroPeriodo periodo={periodo} onChange={setPeriodo} meses={meses} defecto="todo" />
 
             <GrupoFiltro titulo="Saldo">
               {["todos", "con-saldo", "sin-saldo", "cuenta-corriente"].map(v => (
@@ -4160,17 +4110,16 @@ function AdminCuentaCorriente({ store }) {
               ))}
             </GrupoFiltro>
           </BarraFiltros>
+          <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{periodoLabel()}</span>
         </div>
-        {monthTotals && (
-          <div style={{ padding: "16px 24px", borderBottom: "1px solid var(--line)", display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12, background: "var(--bg-2)" }}>
-            <CCStat label="Ventas mes" value={fmtPrice(monthTotals.ventas)}/>
-            <CCStat label="Cobrado"    value={fmtPrice(monthTotals.cobrado)} color="#2a9d5c"/>
-            <CCStat label="Pendiente"  value={fmtPrice(monthTotals.pendiente)} color="#c0392b"/>
-            <CCStat label="Efectivo"   value={fmtPrice(monthTotals.efectivo)}/>
-            <CCStat label="Transfer."  value={fmtPrice(monthTotals.transferencia)}/>
-            <CCStat label="Anulados"   value={String(monthTotals.anulado)}/>
-          </div>
-        )}
+        <div style={{ padding: "16px 24px", borderBottom: "1px solid var(--line)", display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12, background: "var(--bg-2)" }}>
+          <CCStat label="Ventas"     value={fmtPrice(totales.ventas)}/>
+          <CCStat label="Cobrado"    value={fmtPrice(totales.cobrado)} color="#2a9d5c"/>
+          <CCStat label="Pendiente"  value={fmtPrice(totales.pendiente)} color="#c0392b"/>
+          <CCStat label="Efectivo"   value={fmtPrice(totales.efectivo)}/>
+          <CCStat label="Transfer."  value={fmtPrice(totales.transferencia)}/>
+          <CCStat label="Anulados"   value={String(totales.anulado)}/>
+        </div>
 
         {/* Layout: lista de clientes + detalle */}
         <div style={{ display: "grid", gridTemplateColumns: selectedCustomer ? "320px 1fr" : "1fr", minHeight: 400 }}>
@@ -4209,7 +4158,7 @@ function AdminCuentaCorriente({ store }) {
           {selectedCustomer && (
             <CustomerAccountDetail
               customer={selectedCustomer}
-              monthFilter={monthFilter}
+              periodoBounds={periodoBounds}
               store={store}
               onClose={() => setSelectedCustomerKey(null)}
             />
@@ -4577,7 +4526,7 @@ function EditarMovimientoModal({ item, customer, store, onClose, onEditarRemito 
   );
 }
 
-function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
+function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
   const [paymentOrderId, setPaymentOrderId] = useStateA(null);
   const [selectedIds, setSelectedIds] = useStateA(() => new Set());
   const [bulkOpen, setBulkOpen] = useStateA(false);
@@ -4597,17 +4546,12 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
   const creditAvail = customer.creditAvailable || 0;
   const sobrepago = customer.totalSobrepago || 0;
 
-  // Filtrar pedidos del cliente por mes si aplica
+  // El historial de la ficha respeta el período elegido en la sección.
   const orders = useMemoA(() => {
-    let list = [...customer.orders].sort((a, b) => b.ts - a.ts);
-    if (monthFilter !== "todos") {
-      list = list.filter(o => {
-        const d = new Date(o.ts);
-        return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}` === monthFilter;
-      });
-    }
-    return list;
-  }, [customer.orders, monthFilter]);
+    return [...customer.orders]
+      .filter(o => enPeriodo(o.ts, periodoBounds))
+      .sort((a, b) => b.ts - a.ts);
+  }, [customer.orders, periodoBounds]);
 
   const paymentOrder = paymentOrderId ? store.orders.find(o => o.id === paymentOrderId) : null;
   const creditNoteOrder = creditNoteOrderId ? store.orders.find(o => o.id === creditNoteOrderId) : null;
@@ -4872,6 +4816,14 @@ function CustomerAccountDetail({ customer, monthFilter, store, onClose }) {
         )}
         {creditAvail > 0 && <CCStat label="Crédito disponible" value={fmtPrice(creditAvail)} color="#1c6cae"/>}
       </div>
+
+      {/* Con un período puesto, arriba se lee la cuenta entera y abajo solo el
+          tramo: sin este aviso parecen dos números peleados por lo mismo. */}
+      {periodoBounds && orders.length !== (customer.orders || []).length && (
+        <div style={{ marginBottom: 14, padding: "9px 12px", background: "var(--bg-2)", border: "1px solid var(--line-2)", borderRadius: "var(--radius)", fontSize: 12, color: "var(--ink-3)" }}>
+          Los totales de arriba son de la cuenta completa. Abajo se ven los {orders.length} de {(customer.orders || []).length} movimientos que entran en el período elegido.
+        </div>
+      )}
 
       {/* Barra de acción para pago múltiple */}
       {puedeCobrar && selectedIds.size > 0 && (
@@ -6410,50 +6362,11 @@ async function downloadFacturacionPDF(params) {
 }
 
 function AdminFacturacion({ store }) {
-  const [periodo, setPeriodo] = useStateA("mes-actual");
+  const { periodo, setPeriodo, bounds, activo: periodoActivo, limpiar: limpiarPeriodo } = usePeriodo("mes-actual");
   const [bajando, setBajando] = useStateA(false);
-  const rango = rangoPartes(periodo);
+  const meses = useMemoA(() => mesesDePedidos(store.orders), [store.orders]);
 
-  const monthsWithOrders = useMemoA(() => {
-    const set = new Set();
-    (store.orders || []).forEach(o => {
-      const d = new Date(o.ts);
-      set.add(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`);
-    });
-    return Array.from(set).sort().reverse();
-  }, [store.orders]);
-
-  const monthLabel = (ym) => {
-    const [y, m] = ym.split("-");
-    const meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
-    return `${meses[parseInt(m,10)-1]} ${y}`;
-  };
-
-  const bounds = useMemoA(() => {
-    const now = new Date();
-    const y = now.getFullYear(), m = now.getMonth();
-    if (periodo === "todo") return null;
-    if (periodo === "mes-actual")   return { from: new Date(y, m, 1).getTime(), to: new Date(y, m+1, 1).getTime() - 1 };
-    if (periodo === "mes-anterior") return { from: new Date(y, m-1, 1).getTime(), to: new Date(y, m, 1).getTime() - 1 };
-    if (periodo === "ult-30")       return { from: Date.now() - 30*24*3600*1000, to: Date.now() };
-    if (periodo === "anio")         return { from: new Date(y, 0, 1).getTime(), to: new Date(y+1, 0, 1).getTime() - 1 };
-    if (esRango(periodo))           return rangoBounds(periodo);
-    if (/^\d{4}-\d{2}$/.test(periodo)) { const [yy, mm] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 }; }
-    if (esDiaSuelto(periodo)) { const [yy, mm, dd] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, dd).getTime(), to: new Date(yy, mm-1, dd+1).getTime() - 1 }; }
-    return null;
-  }, [periodo]);
-
-  const periodoLabel = () => {
-    if (periodo === "todo") return "Histórico total";
-    if (periodo === "mes-actual") return "Mes en curso";
-    if (periodo === "mes-anterior") return "Mes anterior";
-    if (periodo === "ult-30") return "Últimos 30 días";
-    if (periodo === "anio") return "Año en curso";
-    if (/^\d{4}-\d{2}$/.test(periodo)) return monthLabel(periodo);
-    if (esDiaSuelto(periodo)) return dayLabel(periodo);
-    if (esRango(periodo)) return rangoLabel(periodo);
-    return "";
-  };
+  const periodoLabel = () => labelDePeriodo(periodo);
 
   const data = useMemoA(() => {
     const inPeriod = (store.orders || []).filter(o => {
@@ -6552,39 +6465,10 @@ function AdminFacturacion({ store }) {
       <div className="panel" style={{ marginBottom: 16 }}>
         <div className="panel-head" style={{ gap: 10 }}>
           <BarraFiltros
-            activos={periodo !== "mes-actual" ? [periodoLabel()] : []}
-            onLimpiar={() => setPeriodo("mes-actual")}
+            activos={periodoActivo ? [periodoLabel()] : []}
+            onLimpiar={limpiarPeriodo}
           >
-            <GrupoFiltro titulo="Período">
-              <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
-              <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
-              <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
-              <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
-              <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
-            </GrupoFiltro>
-
-            <GrupoFiltro titulo="Un período exacto" ayuda="Del día que arranca al día que termina, los dos incluidos.">
-              <CalendarioRango
-                desde={rango.desde}
-                hasta={rango.hasta}
-                onChange={(desde, hasta) => setPeriodo(desde && hasta ? rangoValor(desde, hasta) : "mes-actual")}
-              />
-            </GrupoFiltro>
-
-            <GrupoFiltro titulo="Un día concreto">
-              <CalendarioDia
-                value={esDiaSuelto(periodo) ? periodo : null}
-                onChange={(dia) => setPeriodo(dia || "mes-actual")}
-              />
-            </GrupoFiltro>
-
-            {monthsWithOrders.length > 0 && (
-              <GrupoFiltro titulo="Mes" ayuda="Los últimos meses con pedidos.">
-                {monthsWithOrders.slice(0, 12).map(ym => (
-                  <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => setPeriodo(ym)}>{monthLabel(ym)}</button>
-                ))}
-              </GrupoFiltro>
-            )}
+            <FiltroPeriodo periodo={periodo} onChange={setPeriodo} meses={meses} defecto="mes-actual" />
           </BarraFiltros>
           <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{periodoLabel()}</span>
         </div>
@@ -6741,6 +6625,154 @@ function dayLabel(ymd) {
 function dayLabelShort(ymd) {
   const [y, m, d] = ymd.split("-").map(Number);
   return `${d} ${MESES_CORTOS[m - 1]} ${y}`;
+}
+
+// =====================================================================
+// PERÍODO — UN SOLO FILTRO DE TIEMPO PARA TODO EL PANEL
+// =====================================================================
+// Cada sección se había armado su propia versión: Resumen y Productos vendidos
+// con atajos y un día suelto, Facturación además con un tramo exacto, Pedidos
+// con "última semana / último mes", Control de pagos solo con meses. El mismo
+// recorte daba opciones distintas —y en Resumen el día suelto ni siquiera
+// llegaba a aplicarse— según dónde se mirara. Acá vive el único filtro: los
+// valores que acepta, los límites que produce, cómo se lee y el bloque de
+// chips que se mete adentro de cualquier BarraFiltros.
+//
+// Valores posibles:
+//   "todo" | "mes-actual" | "mes-anterior" | "ult-7" | "ult-30" | "anio"
+//   "AAAA-MM"                      → un mes entero
+//   "AAAA-MM-DD"                   → un día suelto
+//   "rango:AAAA-MM-DD:AAAA-MM-DD"  → un tramo, los dos días incluidos
+
+const PERIODO_DEFECTO = "mes-actual";
+
+/** [valor, texto del chip, texto largo]. El orden es el que se ve en pantalla. */
+const ATAJOS_PERIODO = [
+  ["mes-actual",   "Este mes",        "Mes en curso"],
+  ["mes-anterior", "Mes anterior",    "Mes anterior"],
+  ["ult-7",        "Últimos 7 días",  "Últimos 7 días"],
+  ["ult-30",       "Últimos 30 días", "Últimos 30 días"],
+  ["anio",         "Este año",        "Año en curso"],
+  ["todo",         "Todo",            "Histórico total"],
+];
+
+/** "Septiembre 2026" a partir de AAAA-MM */
+function mesLabel(ym) {
+  const [y, m] = String(ym).split("-");
+  return `${MESES_DIA[parseInt(m, 10) - 1]} ${y}`;
+}
+
+/** Los meses que tienen pedidos, del más reciente al más viejo. */
+function mesesDePedidos(orders) {
+  const set = new Set();
+  (orders || []).forEach((o) => {
+    const d = new Date(Number(o.ts) || 0);
+    if (isNaN(d.getTime())) return;
+    set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+  });
+  return Array.from(set).sort().reverse();
+}
+
+/** Límites del período en milisegundos. null = no recorta nada ("todo"). */
+function boundsDePeriodo(periodo) {
+  const now = new Date();
+  const y = now.getFullYear(), m = now.getMonth();
+  if (!periodo || periodo === "todo") return null;
+  if (periodo === "mes-actual")   return { from: new Date(y, m, 1).getTime(),     to: new Date(y, m + 1, 1).getTime() - 1 };
+  if (periodo === "mes-anterior") return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime() - 1 };
+  if (periodo === "ult-7")        return { from: Date.now() - 7 * 24 * 3600 * 1000,  to: Date.now() };
+  if (periodo === "ult-30")       return { from: Date.now() - 30 * 24 * 3600 * 1000, to: Date.now() };
+  if (periodo === "anio")         return { from: new Date(y, 0, 1).getTime(),     to: new Date(y + 1, 0, 1).getTime() - 1 };
+  if (esRango(periodo))           return rangoBounds(periodo);
+  // El día va ANTES que el mes: si no, un "2026-09-08" se leía como mes y el
+  // recorte terminaba sin aplicarse.
+  if (esDiaSuelto(periodo)) {
+    const [yy, mm, dd] = periodo.split("-").map(Number);
+    return { from: new Date(yy, mm - 1, dd).getTime(), to: new Date(yy, mm - 1, dd + 1).getTime() - 1 };
+  }
+  if (/^\d{4}-\d{2}$/.test(periodo)) {
+    const [yy, mm] = periodo.split("-").map(Number);
+    return { from: new Date(yy, mm - 1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 };
+  }
+  return null;
+}
+
+/** Cómo se lee el período elegido: "Mes en curso", "8 de septiembre de 2026"… */
+function labelDePeriodo(periodo) {
+  const atajo = ATAJOS_PERIODO.find(([valor]) => valor === periodo);
+  if (atajo) return atajo[2];
+  if (esRango(periodo)) return rangoLabel(periodo);
+  if (esDiaSuelto(periodo)) return dayLabel(periodo);
+  if (/^\d{4}-\d{2}$/.test(periodo)) return mesLabel(periodo);
+  return "";
+}
+
+/** ¿Cae esta fecha adentro del período? Sin límites, entra todo. */
+const enPeriodo = (ts, bounds) => {
+  if (!bounds) return true;
+  const t = Number(ts) || 0;
+  return t >= bounds.from && t <= bounds.to;
+};
+
+/**
+ * Todo lo que una sección necesita del filtro: el valor, cómo cambiarlo, los
+ * límites ya calculados, cómo se lee y si está en algo distinto del default
+ * (que es lo que decide si el botón "Filtrar" se muestra encendido).
+ */
+function usePeriodo(inicial = PERIODO_DEFECTO) {
+  const [periodo, setPeriodo] = useStateA(inicial);
+  const bounds = useMemoA(() => boundsDePeriodo(periodo), [periodo]);
+  return {
+    periodo, setPeriodo, bounds,
+    defecto: inicial,
+    label: labelDePeriodo(periodo),
+    activo: periodo !== inicial,
+    limpiar: () => setPeriodo(inicial),
+  };
+}
+
+/**
+ * El filtro de período tal cual va adentro de cualquier BarraFiltros: los
+ * mismos atajos, el mismo tramo exacto, el mismo día suelto y los mismos meses
+ * en todas las secciones.
+ */
+function FiltroPeriodo({ periodo, onChange, meses, defecto = PERIODO_DEFECTO }) {
+  const rango = rangoPartes(periodo);
+  // Vaciar el calendario no deja la sección sin filtro: vuelve al default.
+  const volverAlDefecto = (valor) => onChange(valor || defecto);
+
+  return (
+    <React.Fragment>
+      <GrupoFiltro titulo="Período">
+        {ATAJOS_PERIODO.map(([valor, chip]) => (
+          <button key={valor} className={"chip" + (periodo === valor ? " is-active" : "")} onClick={() => onChange(valor)}>{chip}</button>
+        ))}
+      </GrupoFiltro>
+
+      <GrupoFiltro titulo="Un período exacto" ayuda="Del día que arranca al día que termina, los dos incluidos.">
+        <CalendarioRango
+          desde={rango.desde}
+          hasta={rango.hasta}
+          onChange={(desde, hasta) => volverAlDefecto(desde && hasta ? rangoValor(desde, hasta) : null)}
+        />
+      </GrupoFiltro>
+
+      <GrupoFiltro titulo="Un día concreto">
+        <CalendarioDia
+          value={esDiaSuelto(periodo) ? periodo : null}
+          onChange={(dia) => volverAlDefecto(dia)}
+        />
+      </GrupoFiltro>
+
+      {(meses || []).length > 0 && (
+        <GrupoFiltro titulo="Mes" ayuda="Los últimos meses con pedidos.">
+          {meses.slice(0, 12).map((ym) => (
+            <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => onChange(ym)}>{mesLabel(ym)}</button>
+          ))}
+        </GrupoFiltro>
+      )}
+    </React.Fragment>
+  );
 }
 
 const IcoCal = () => (
@@ -7103,49 +7135,13 @@ function mesActualDesde() {
 }
 
 function AdminVentas({ store }) {
-  const [periodo, setPeriodo] = useStateA("mes-actual");
+  const { periodo, setPeriodo, bounds, activo: periodoActivo, limpiar: limpiarPeriodo } = usePeriodo("mes-actual");
   const [agrupar, setAgrupar] = useStateA("presentacion"); // "producto" | "presentacion"
   const [busqueda, setBusqueda] = useStateA("");
 
-  const monthsWithOrders = useMemoA(() => {
-    const set = new Set();
-    (store.orders || []).forEach((o) => {
-      const d = new Date(o.ts);
-      if (isNaN(d.getTime())) return;
-      set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
-    });
-    return Array.from(set).sort().reverse();
-  }, [store.orders]);
+  const meses = useMemoA(() => mesesDePedidos(store.orders), [store.orders]);
 
-  const monthLabel = (ym) => {
-    const [y, m] = ym.split("-");
-    const meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
-    return `${meses[parseInt(m, 10) - 1]} ${y}`;
-  };
-
-  const bounds = useMemoA(() => {
-    const now = new Date();
-    const y = now.getFullYear(), m = now.getMonth();
-    if (periodo === "todo") return null;
-    if (periodo === "mes-actual")   return { from: new Date(y, m, 1).getTime(),   to: new Date(y, m+1, 1).getTime() - 1 };
-    if (periodo === "mes-anterior") return { from: new Date(y, m-1, 1).getTime(), to: new Date(y, m, 1).getTime() - 1 };
-    if (periodo === "ult-30")       return { from: Date.now() - 30*24*3600*1000,  to: Date.now() };
-    if (periodo === "anio")         return { from: new Date(y, 0, 1).getTime(),   to: new Date(y+1, 0, 1).getTime() - 1 };
-    if (/^\d{4}-\d{2}$/.test(periodo)) { const [yy, mm] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, 1).getTime(), to: new Date(yy, mm, 1).getTime() - 1 }; }
-    if (esDiaSuelto(periodo)) { const [yy, mm, dd] = periodo.split("-").map(Number); return { from: new Date(yy, mm-1, dd).getTime(), to: new Date(yy, mm-1, dd+1).getTime() - 1 }; }
-    return null;
-  }, [periodo]);
-
-  const periodoLabel = () => {
-    if (periodo === "todo") return "Histórico total";
-    if (periodo === "mes-actual") return "Mes en curso";
-    if (periodo === "mes-anterior") return "Mes anterior";
-    if (periodo === "ult-30") return "Últimos 30 días";
-    if (periodo === "anio") return "Año en curso";
-    if (/^\d{4}-\d{2}$/.test(periodo)) return monthLabel(periodo);
-    if (esDiaSuelto(periodo)) return dayLabel(periodo);
-    return "";
-  };
+  const periodoLabel = () => labelDePeriodo(periodo);
 
   const data = useMemoA(() => {
     const pedidos = (store.orders || []).filter((o) => {
@@ -7153,9 +7149,7 @@ function AdminVentas({ store }) {
       // Los pedidos de consumo interno no son ventas: las unidades que salieron
       // se ven en la plataforma de stock, no acá.
       if (o.consumoInterno) return false;
-      if (!bounds) return true;
-      const t = Number(o.ts) || 0;
-      return t >= bounds.from && t <= bounds.to;
+      return enPeriodo(o.ts, bounds);
     });
 
     const acc = new Map();       // producto (o producto+presentación) → totales
@@ -7284,33 +7278,12 @@ function AdminVentas({ store }) {
             setSearch={setBusqueda}
             placeholder="Buscar producto…"
             activos={[
-              ...(periodo !== "mes-actual" ? [periodoLabel()] : []),
+              ...(periodoActivo ? [periodoLabel()] : []),
               ...(agrupar === "producto" ? ["Solo producto"] : []),
             ]}
-            onLimpiar={() => { setPeriodo("mes-actual"); setAgrupar("presentacion"); }}
+            onLimpiar={() => { limpiarPeriodo(); setAgrupar("presentacion"); }}
           >
-            <GrupoFiltro titulo="Período">
-              <button className={"chip" + (periodo === "mes-actual" ? " is-active" : "")} onClick={() => setPeriodo("mes-actual")}>Este mes</button>
-              <button className={"chip" + (periodo === "mes-anterior" ? " is-active" : "")} onClick={() => setPeriodo("mes-anterior")}>Mes anterior</button>
-              <button className={"chip" + (periodo === "ult-30" ? " is-active" : "")} onClick={() => setPeriodo("ult-30")}>Últimos 30 días</button>
-              <button className={"chip" + (periodo === "anio" ? " is-active" : "")} onClick={() => setPeriodo("anio")}>Este año</button>
-              <button className={"chip" + (periodo === "todo" ? " is-active" : "")} onClick={() => setPeriodo("todo")}>Todo</button>
-            </GrupoFiltro>
-
-            <GrupoFiltro titulo="Un día concreto">
-              <CalendarioDia
-                value={esDiaSuelto(periodo) ? periodo : null}
-                onChange={(dia) => setPeriodo(dia || "mes-actual")}
-              />
-            </GrupoFiltro>
-
-            {monthsWithOrders.length > 0 && (
-              <GrupoFiltro titulo="Mes" ayuda="Los últimos meses con pedidos.">
-                {monthsWithOrders.slice(0, 12).map((ym) => (
-                  <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => setPeriodo(ym)}>{monthLabel(ym)}</button>
-                ))}
-              </GrupoFiltro>
-            )}
+            <FiltroPeriodo periodo={periodo} onChange={setPeriodo} meses={meses} defecto="mes-actual" />
 
             <GrupoFiltro titulo="Agrupar por">
               <button className={"chip" + (agrupar === "presentacion" ? " is-active" : "")} onClick={() => setAgrupar("presentacion")}>Producto y presentación</button>
@@ -7407,7 +7380,7 @@ function AdminVentas({ store }) {
                 <tbody>
                   {data.porMes.map(([ym, u]) => (
                     <tr key={ym}>
-                      <td>{/^\d{4}-\d{2}$/.test(ym) ? monthLabel(ym) : ym}</td>
+                      <td>{/^\d{4}-\d{2}$/.test(ym) ? mesLabel(ym) : ym}</td>
                       <td className="mono" style={{ textAlign: "right" }}>{u.toLocaleString("es-AR")}</td>
                     </tr>
                   ))}
