@@ -2190,6 +2190,179 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
 }
 
 // =====================================================================
+// AVISOS POR MAIL AL CLIENTE
+// =====================================================================
+// Los estados que le mandan mail al cliente. "nuevo" queda afuera a propósito:
+// el pedido entra por WhatsApp, así que en ese momento la clienta ya está
+// hablando con nosotros y un mail sería ruido. La lista tiene que coincidir con
+// ESTADOS_CON_AVISO de supabase/functions/send-order-email/index.ts.
+const ESTADOS_CON_AVISO = ["confirmado", "preparacion", "enviado", "entregado"];
+
+const AVISO_COLOR = {
+  enviado: { fg: "#2a7a47", bg: "#e9f7ee", label: "avisado" },
+  error:   { fg: "#c0392b", bg: "#fdecea", label: "falló" },
+  omitido: { fg: "#8a7a3a", bg: "#fdf6e3", label: "sin mail" },
+};
+
+const fechaAviso = (iso) =>
+  iso ? new Date(iso).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+
+// Marca en la fila del pedido si al cliente ya se le avisó del estado actual.
+// Va en la fila y no escondida en un panel: mirando la lista tenés que poder
+// contestar "¿le avisamos a esta clienta?" sin abrir nada.
+function AvisoTag({ store, order }) {
+  if (!ESTADOS_CON_AVISO.includes(order.status)) return null;
+  const reg = store.emailDe(order.id, order.status);
+  if (!reg) {
+    return <span title="Todavía no se le avisó de este estado" style={{ fontSize: 10, color: "var(--ink-3)" }}>sin avisar</span>;
+  }
+  const c = AVISO_COLOR[reg.result] || AVISO_COLOR.omitido;
+  return (
+    <span
+      title={`${reg.result === "enviado" ? "Avisado" : reg.error || reg.result} · ${reg.to_email || "sin mail"} · ${fechaAviso(reg.sent_at)}`}
+      style={{ display: "inline-block", padding: "1px 6px", borderRadius: 4, background: c.bg, color: c.fg, fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase" }}
+    >
+      {c.label}
+    </span>
+  );
+}
+
+// Pide el número de seguimiento antes de pasar un pedido a "enviado".
+// Es opcional: hay envíos que no tienen número y el mail igual tiene que salir.
+function SeguimientoModal({ store, order, onClose }) {
+  const [tracking, setTracking] = useStateA("");
+  const [enviando, setEnviando] = useStateA(false);
+
+  if (!order) return null;
+
+  const confirmar = () => {
+    setEnviando(true);
+    store.updateOrderStatus(order.id, "enviado", { tracking: tracking.trim() });
+    onClose();
+  };
+
+  const destino = (order.email || "").trim();
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+        <div className="modal-head">
+          <h3>Marcar como enviado</h3>
+          <button className="icon-btn" onClick={onClose}>×</button>
+        </div>
+        <div className="modal-body">
+          <p style={{ margin: "0 0 16px", fontSize: 13, color: "var(--ink-2)", lineHeight: 1.55 }}>
+            {destino
+              ? <>Le vamos a avisar a <strong>{order.name || "el cliente"}</strong> a <strong>{destino}</strong>.</>
+              : <>Este pedido no tiene email cargado, así que no se le va a poder avisar. El estado igual se guarda.</>}
+          </p>
+          <div className="field">
+            <label>Número de seguimiento <span style={{ color: "var(--ink-3)", fontWeight: 400 }}>(opcional)</span></label>
+            <input
+              type="text"
+              value={tracking}
+              onChange={(e) => setTracking(e.target.value)}
+              placeholder="Ej. 360000123456789"
+              autoFocus
+              onKeyDown={(e) => { if (e.key === "Enter") confirmar(); }}
+            />
+          </div>
+          <p style={{ margin: "10px 0 0", fontSize: 12, color: "var(--ink-3)", lineHeight: 1.5 }}>
+            Si lo cargás, sale dentro del mail. Si no, el mail se manda igual sin esa línea.
+          </p>
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn-primary" onClick={confirmar} disabled={enviando}>
+            {enviando ? "Enviando…" : "Marcar como enviado y avisar"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Historial de avisos de un pedido, con la opción de reenviar cualquiera.
+// El reenvío es el escape para el caso real: el mail rebotó, la clienta lo
+// borró sin querer, o se corrigió el email después de que el aviso falló.
+function AvisosModal({ store, order, onClose }) {
+  const [ocupado, setOcupado] = useStateA("");
+  const [resultado, setResultado] = useStateA(null);
+
+  if (!order) return null;
+
+  const destino = (order.email || "").trim();
+
+  const reenviar = async (status) => {
+    if (!confirm(`¿Reenviar el aviso de "${estadoLabel(status)}" a ${destino}?`)) return;
+    setOcupado(status);
+    setResultado(null);
+    const out = await store.sendOrderEmail(order.id, status, { force: true });
+    setOcupado("");
+    setResultado(out.ok
+      ? { ok: true, msg: out.skipped ? `No se envió (${out.skipped}).` : `Enviado a ${out.to}.` }
+      : { ok: false, msg: out.error });
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
+        <div className="modal-head">
+          <h3>Avisos al cliente</h3>
+          <button className="icon-btn" onClick={onClose}>×</button>
+        </div>
+        <div className="modal-body">
+          <p style={{ margin: "0 0 18px", fontSize: 13, color: "var(--ink-2)" }}>
+            {order.name || "Cliente"} · {destino
+              ? <strong>{destino}</strong>
+              : <span style={{ color: "#c0392b" }}>sin email cargado</span>}
+          </p>
+
+          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <tbody>
+              {ESTADOS_CON_AVISO.map((s) => {
+                const reg = store.emailDe(order.id, s);
+                const c = reg ? (AVISO_COLOR[reg.result] || AVISO_COLOR.omitido) : null;
+                return (
+                  <tr key={s} style={{ borderBottom: "1px solid var(--line)" }}>
+                    <td style={{ padding: "10px 0", fontSize: 13, textTransform: "capitalize" }}>{estadoLabel(s)}</td>
+                    <td style={{ padding: "10px 0", fontSize: 12, color: "var(--ink-3)" }}>
+                      {reg
+                        ? <><span style={{ color: c.fg, fontWeight: 700 }}>{c.label}</span> · {fechaAviso(reg.sent_at)}{reg.error ? ` · ${reg.error}` : ""}</>
+                        : "—"}
+                    </td>
+                    <td style={{ padding: "10px 0", textAlign: "right" }}>
+                      <button
+                        className="btn-ghost"
+                        style={{ fontSize: 11, padding: "4px 10px" }}
+                        disabled={!destino || ocupado === s}
+                        onClick={() => reenviar(s)}
+                        title={destino ? "Mandar este aviso ahora" : "El pedido no tiene email cargado"}
+                      >
+                        {ocupado === s ? "Enviando…" : reg ? "Reenviar" : "Enviar"}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+          {resultado && (
+            <p style={{ marginTop: 14, fontSize: 12, fontWeight: 600, color: resultado.ok ? "#2a7a47" : "#c0392b" }}>
+              {resultado.msg}
+            </p>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cerrar</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
 // ORDERS
 // =====================================================================
 function AdminOrders({ store }) {
@@ -2202,6 +2375,10 @@ function AdminOrders({ store }) {
   const [remitoOrderId, setRemitoOrderId] = useStateA(null); // id de pedido con remito abierto
   const [remitoManual, setRemitoManual] = useStateA(false);  // remito manual sin pedido
   const [selectedIds, setSelectedIds] = useStateA(() => new Set()); // ids de pedidos seleccionados
+  // Pedido esperando que se cargue el seguimiento antes de pasar a "enviado",
+  // y pedido con el panel de avisos por mail abierto.
+  const [envioPendiente, setEnvioPendiente] = useStateA(null); // { id, status }
+  const [avisosOrderId, setAvisosOrderId] = useStateA(null);
 
   // Qué puede hacer este usuario con los pedidos (ver permissions.js).
   const canEstado    = store.can("pedidos.estado");
@@ -2255,16 +2432,30 @@ function AdminOrders({ store }) {
         return;
       }
       if (!confirm(`¿Volver el pedido de "${estadoLabel(actual)}" a "${estadoLabel(status)}"?`)) return;
+      // Al retroceder no se re-avisa: el cliente ya recibió ese mail y volver a
+      // mandárselo por una corrección interna nuestra es ruido para él.
+      store.updateOrderStatus(id, status, { avisar: false });
+      return;
     }
+    // Pasar a "enviado" con envío a domicilio o a sucursal: primero se pide el
+    // seguimiento, porque es EL dato que el cliente está esperando en ese mail.
+    // El paso es salteable — hay envíos que no tienen número.
+    const pedido = store.orders.find((o) => o.id === id);
+    const necesitaSeguimiento = status === "enviado" &&
+      pedido && pedido.entregaTipo !== "local" && pedido.entregaTipo !== "dietetica";
+    if (necesitaSeguimiento) { setEnvioPendiente({ id, status }); return; }
+
     store.updateOrderStatus(id, status);
   };
   // Anular = marcar el pedido como anulado (soft): no se borra, no cuenta en facturación.
-  const anularOrder = (id) => { if (confirm("¿Anular este pedido? No se eliminará, pero dejará de contar en la facturación.")) store.updateOrderStatus(id, "anulado"); };
+  // Anular y desanular NO le avisan al cliente: son decisiones internas nuestras.
+  // Si hay que avisarle de una anulación, se le habla — no se le manda un automático.
+  const anularOrder = (id) => { if (confirm("¿Anular este pedido? No se eliminará, pero dejará de contar en la facturación.")) store.updateOrderStatus(id, "anulado", { avisar: false }); };
   // Quitar la anulación: vuelve a "confirmado" para que el remito se pueda editar
   // de nuevo. Reservado a los usuarios con permiso de desanular.
   const reactivarOrder = (id) => {
     if (!confirm("¿Quitar la anulación de este pedido? Volverá a contar en la facturación y su remito se podrá editar.")) return;
-    store.updateOrderStatus(id, "confirmado");
+    store.updateOrderStatus(id, "confirmado", { avisar: false });
   };
   // Eliminar definitivamente (solo con permiso explícito).
   const removeOrder = (id) => { if (confirm("¿ELIMINAR este pedido de forma definitiva? Esta acción no se puede deshacer.")) store.deleteOrder(id); };
@@ -2484,9 +2675,19 @@ function AdminOrders({ store }) {
                         ))}
                       </select>
                     )}
+                    {!esAnulado && (
+                      <div style={{ marginTop: 4 }}><AvisoTag store={store} order={o} /></div>
+                    )}
                   </td>
                   <td>
                     <div className="tbl-actions">
+                      <button
+                        onClick={() => setAvisosOrderId(o.id)}
+                        title={o.email ? `Ver y reenviar los avisos por mail a ${o.email}` : "El pedido no tiene email cargado"}
+                        style={{ opacity: o.email ? 1 : 0.6 }}
+                      >
+                        Avisos
+                      </button>
                       <button
                         onClick={() => setRemitoOrderId(o.id)}
                         style={{ background: o.remito ? "var(--primary-soft)" : undefined, color: o.remito ? "var(--primary)" : undefined }}
@@ -2521,6 +2722,22 @@ function AdminOrders({ store }) {
 
       {/* Remito desde pedido. Entregado o anulado → solo lectura: se ve completo,
           se imprime y se descarga, pero no se modifica. */}
+      {/* Seguimiento antes de marcar como enviado, e historial de avisos por pedido. */}
+      {envioPendiente && (
+        <SeguimientoModal
+          store={store}
+          order={store.orders.find((o) => o.id === envioPendiente.id)}
+          onClose={() => setEnvioPendiente(null)}
+        />
+      )}
+      {avisosOrderId && (
+        <AvisosModal
+          store={store}
+          order={store.orders.find((o) => o.id === avisosOrderId)}
+          onClose={() => setAvisosOrderId(null)}
+        />
+      )}
+
       {remitoOrderId && (
         <RemitoModal
           store={store}

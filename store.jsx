@@ -600,6 +600,71 @@ function useStore() {
       });
   }, [auth]);
 
+  // ---------- Avisos por mail al cliente (ss_order_emails) ----------
+  // Registro de qué se le avisó a cada cliente y cuándo. Se lee para pintar el
+  // estado en el panel; escribirlo es potestad exclusiva de la Edge Function
+  // (ver supabase/emails_schema.sql): si el navegador pudiera insertar acá,
+  // cualquiera podría marcar como avisado un mail que nunca salió.
+  const [orderEmails, setOrderEmails] = useState([]);
+
+  const reloadOrderEmails = useCallback(() => {
+    if (!auth) { setOrderEmails([]); return Promise.resolve(); }
+    return window.sb.from("ss_order_emails")
+      .select("order_id, status, to_email, result, error, sent_by, sent_at")
+      .order("sent_at", { ascending: false })
+      .then(({ data, error }) => {
+        if (error) { console.error("❌ Error cargando avisos por mail:", error.message); return; }
+        setOrderEmails(data || []);
+      })
+      .catch((err) => console.error("❌ Error de red cargando avisos por mail:", err?.message || err));
+  }, [auth]);
+
+  useEffect(() => { reloadOrderEmails(); }, [reloadOrderEmails]);
+
+  // sendOrderEmail: le pide a la Edge Function que le avise al cliente.
+  //
+  // Al navegador NO se le confía ni el destinatario ni el cuerpo del mail: solo
+  // manda el id del pedido y el estado. Todo lo demás lo resuelve el servidor
+  // leyendo la fila real. Devuelve { ok, skipped?, error? } y NUNCA lanza: el
+  // aviso es un efecto secundario del cambio de estado y no puede voltearlo.
+  const sendOrderEmail = useCallback(async (orderId, status, { tracking = "", force = false } = {}) => {
+    try {
+      const { data: sess } = await window.sb.auth.getSession();
+      const token = sess?.session?.access_token;
+      if (!token) return { ok: false, error: "Sesión vencida. Volvé a entrar." };
+
+      const res = await fetch(`${window.SB_URL}/functions/v1/send-order-email`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "apikey": window.SB_KEY,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ orderId, status, tracking, force }),
+      });
+      const out = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        console.error("❌ Aviso por mail:", out?.error || res.status);
+        return { ok: false, error: out?.error || `Error ${res.status}` };
+      }
+      // Cada envío (y cada omisión) deja fila: recargamos para que el panel lo muestre.
+      reloadOrderEmails();
+      if (out?.skipped) console.log(`ℹ️ Aviso no enviado (${out.skipped}) para ${orderId}`);
+      else console.log("✅ Aviso enviado a", out?.to);
+      return { ok: true, skipped: out?.skipped || null, to: out?.to };
+    } catch (err) {
+      console.error("❌ Error de red enviando el aviso:", err?.message || err);
+      return { ok: false, error: err?.message || "Error de red" };
+    }
+  }, [reloadOrderEmails]);
+
+  // Último aviso registrado para un pedido en un estado dado.
+  const emailDe = useCallback(
+    (orderId, status) => orderEmails.find((e) => e.order_id === orderId && e.status === status) || null,
+    [orderEmails]
+  );
+
   // Setters del catálogo: actualizan el estado local al instante y persisten en
   // ss_store con concurrencia optimista (persistStoreField). Aceptan un updater
   // funcional `fn(prev) => next`; un valor suelto se envuelve. El updater tiene
@@ -695,13 +760,19 @@ function useStore() {
   }, []);
 
   // updateOrderStatus: actualiza el estado de un pedido específico (columna + data.status)
-  const updateOrderStatus = useCallback((id, status) => {
+  // `avisar`: si además del cambio de estado hay que mandarle el mail al cliente.
+  // El aviso sale DESPUÉS de que el guardado confirma, nunca antes: si el pedido
+  // no llegó a la base, avisarle al cliente sería mentirle. Y sale sin esperar —
+  // el panel no se queda trabado si Brevo tarda.
+  const updateOrderStatus = useCallback((id, status, { avisar = true, tracking = "" } = {}) => {
     const base = ordersRef.current.find((o) => o.id === id);
     if (!base) return;
     const updated = { ...base, status };
     commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
-    persistOrder(updated);
-  }, []);
+    persistOrder(updated, {
+      onOk: () => { if (avisar) sendOrderEmail(id, status, { tracking }); },
+    });
+  }, [sendOrderEmail]);
 
   // deleteOrder: elimina un pedido específico
   const deleteOrder = useCallback((id) => {
@@ -844,6 +915,7 @@ function useStore() {
     stock, stockDe,
     shipTo, setShipping,
     orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes, patchOrder,
+    orderEmails, sendOrderEmail, emailDe, reloadOrderEmails,
     updateCustomerInfo,
     discountCodes, setDiscountCodes,
     auth, userEmail,
