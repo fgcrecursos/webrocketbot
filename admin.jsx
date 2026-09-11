@@ -4411,11 +4411,13 @@ function AdminCuentaCorriente({ store }) {
           <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{periodoLabel()}</span>
         </div>
         <div style={{ padding: "16px 24px", borderBottom: "1px solid var(--line)", display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12, background: "var(--bg-2)" }}>
+          {/* Ojo: acá la plata es la de ESTOS remitos, se haya cobrado cuando se
+              haya cobrado. Lo que entró en caja mes a mes se mira en Facturación. */}
           <CCStat label="Ventas"     value={fmtPrice(totales.ventas)}/>
-          <CCStat label="Cobrado"    value={fmtPrice(totales.cobrado)} color="#2a9d5c"/>
+          <CCStat label="Cobrado"    value={fmtPrice(totales.cobrado)} color="#2a9d5c" sub="de estos remitos"/>
           <CCStat label="Pendiente"  value={fmtPrice(totales.pendiente)} color="#c0392b"/>
-          <CCStat label="Efectivo"   value={fmtPrice(totales.efectivo)}/>
-          <CCStat label="Transfer."  value={fmtPrice(totales.transferencia)}/>
+          <CCStat label="Efectivo"   value={fmtPrice(totales.efectivo)} sub="de estos remitos"/>
+          <CCStat label="Transfer."  value={fmtPrice(totales.transferencia)} sub="de estos remitos"/>
           <CCStat label="Anulados"   value={String(totales.anulado)}/>
         </div>
 
@@ -6588,10 +6590,10 @@ function facturacionDoc({ periodo, data }) {
   const metodoRows = Object.entries(data.metodos || {}).sort((a, b) => b[1] - a[1]);
   const tablaMetodos = `
   <table style="width:100%;border-collapse:collapse">
-    <tr style="background:#eee">${th("Método de pago")}${th("Cobrado", "text-align:right;width:110px")}</tr>
+    <tr style="background:#eee">${th("Método de pago")}${th("Ingresó", "text-align:right;width:110px")}</tr>
     ${metodoRows.length
       ? metodoRows.map(([met, monto]) => `<tr>${td(met)}${td(money(monto), "text-align:right;font-family:monospace")}</tr>`).join("")
-      : `<tr>${td("Sin pagos registrados en el período.", "color:#888")}${td("—", "text-align:right")}</tr>`}
+      : `<tr>${td("Sin cobros registrados en el período.", "color:#888")}${td("—", "text-align:right")}</tr>`}
   </table>`;
 
   const tablaTipos = `
@@ -6600,6 +6602,30 @@ function facturacionDoc({ periodo, data }) {
     ${["minorista", "mayorista", "distribuidor"].map(t => `
       <tr>${td(TIPO_CLIENTE_LABEL[t])}${td(money((data.tipos || {})[t]), "text-align:right;font-family:monospace")}</tr>`).join("")}
   </table>`;
+
+  // La plata vieja que entró en el período, renglón por renglón: es la parte
+  // del cierre que no se explica mirando los remitos del mes.
+  const anteriores = data.cobrosAnteriores || [];
+  const tablaAnteriores = anteriores.length ? `
+  <div data-nocut style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;padding-bottom:35px;margin-bottom:-30px">Cobranza de remitos de meses anteriores</div>
+  <table style="width:100%;border-collapse:collapse;margin-bottom:20px">
+    <tr style="background:#eee">
+      ${th("Fecha del cobro", "width:88px")}${th("Cliente")}${th("Remito", "width:84px")}${th("Mes del remito", "width:110px")}${th("Método", "width:92px")}${th("Monto", "text-align:right;width:100px")}
+    </tr>
+    ${anteriores.map((c) => `
+      <tr>
+        ${td(fechaCorta(c.ts), "font-family:monospace;font-size:11px")}
+        ${td(c.cliente || "—")}
+        ${td(c.remito, "font-family:monospace;font-size:11px")}
+        ${td(mesLabel(mesDeTs(c.tsPedido)), "color:#1c6cae;font-weight:700")}
+        ${td(c.metodo || "—")}
+        ${td(money(c.monto), "text-align:right;font-family:monospace")}
+      </tr>`).join("")}
+    <tr>
+      <td colspan="5" style="border:1px solid #ddd;padding:8px 9px;font-size:12px;text-align:right;font-weight:700;background:#fafafa">TOTAL COBRADO DE MESES ANTERIORES</td>
+      <td style="border:1px solid #ddd;padding:8px 9px;font-size:13px;text-align:right;font-weight:800;font-family:monospace;background:#fafafa">${money(data.ingresadoDeAnteriores)}</td>
+    </tr>
+  </table>` : "";
 
   const remitos = data.remitos || [];
   const filas = remitos.length
@@ -6626,14 +6652,21 @@ function facturacionDoc({ periodo, data }) {
 
   <div data-nocut style="display:flex;gap:9px;margin-bottom:18px">
     ${card("Facturado", money(data.facturado), "#222", `${data.vigentesCount} pedidos`)}
-    ${card("Cobrado", money(data.cobrado), "#2a9d5c", `${data.pagadosCount} pagados · ${data.parcialCount} parciales`)}
-    ${card("Por cobrar", money(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar`)}
-    ${card("Anulado", money(data.anuladoMonto), "#8a8a8a", `${data.anuladosCount} pedidos anulados`)}
+    ${card("Ingresó en el período", money(data.ingresado), "#2a9d5c", data.ingresadoDeAnteriores > 0 ? `${money(data.ingresadoDeAnteriores)} de meses anteriores` : "todo de este período")}
+    ${card("Por cobrar de estos remitos", money(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar · ${data.parcialCount} parciales`)}
+    ${card("Anulado", money(data.anuladoMonto), "#8a8a8a", `${data.anuladosCount} pedido${data.anuladosCount !== 1 ? "s" : ""} anulado${data.anuladosCount !== 1 ? "s" : ""}`)}
+  </div>
+
+  <div data-nocut style="border:1px solid #e2e2e2;border-radius:8px;padding:10px 13px;margin-bottom:18px;font-size:11.5px;color:#444;line-height:1.55;background:#fff">
+    En este período entraron <strong style="font-family:monospace;color:#2a9d5c">${money(data.ingresado)}</strong>:
+    <strong style="font-family:monospace">${money(data.ingresadoDelMes)}</strong> de remitos del propio período y
+    <strong style="font-family:monospace;color:#1c6cae">${money(data.ingresadoDeAnteriores)}</strong> de remitos de meses anteriores.
+    ${data.creditoAplicado > 0 ? `Aparte se aplicaron <strong style="font-family:monospace">${money(data.creditoAplicado)}</strong> en notas de crédito, que descuentan saldo pero no son plata.` : ""}
   </div>
 
   <div data-nocut style="display:flex;gap:14px;margin-bottom:20px">
     <div style="flex:1">
-      <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;margin-bottom:5px">Cobrado por método de pago</div>
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;margin-bottom:5px">Ingresos por método de pago (por fecha de cobro)</div>
       ${tablaMetodos}
     </div>
     <div style="flex:1">
@@ -6641,6 +6674,8 @@ function facturacionDoc({ periodo, data }) {
       ${tablaTipos}
     </div>
   </div>
+
+  ${tablaAnteriores}
 
   <div data-nocut style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;padding-bottom:35px;margin-bottom:-30px">Remitos del período</div>
   <table style="width:100%;border-collapse:collapse">
@@ -6685,7 +6720,9 @@ function AdminFacturacion({ store }) {
         <button className={"chip" + (vista === "resumen" ? " is-active" : "")} onClick={() => setVista("resumen")}>Resumen del período</button>
         <button className={"chip" + (vista === "cobros" ? " is-active" : "")} onClick={() => setVista("cobros")}>Cobros registrados</button>
       </div>
-      {vista === "resumen" ? <FacturacionResumen store={store}/> : <FacturacionCobros store={store}/>}
+      {vista === "resumen"
+        ? <FacturacionResumen store={store} onVerCobros={() => setVista("cobros")}/>
+        : <FacturacionCobros store={store}/>}
     </div>
   );
 }
@@ -6740,13 +6777,16 @@ function FacturacionCobros({ store }) {
   }, [todos, bounds, metodoF, claseF, origenF, search]);
 
   const resumen = useMemoA(() => {
-    let plata = 0, credito = 0, anteriores = 0;
+    // Un cobro de un remito anulado se sigue viendo (existió), pero no suma:
+    // esa plata se devolvió. Es la misma regla que usa el resumen del período.
+    let plata = 0, credito = 0, anteriores = 0, anulados = 0, anuladoMonto = 0;
     filtrados.forEach((c) => {
+      if (c.anulado) { anulados++; anuladoMonto += c.monto; return; }
       if (c.esCredito) credito += c.monto;
       else plata += c.monto;
       if (cobroDeMesAnterior(c) && !c.esCredito) anteriores += c.monto;
     });
-    return { plata, credito, anteriores, cantidad: filtrados.length };
+    return { plata, credito, anteriores, anulados, anuladoMonto, cantidad: filtrados.length - anulados };
   }, [filtrados]);
 
   // La deuda viva NO se recorta por período: es lo que hoy falta cobrar de
@@ -6852,7 +6892,10 @@ function FacturacionCobros({ store }) {
       <div className="panel" style={{ marginTop: 24 }}>
         <div className="panel-head">
           <h3>Movimientos de cobranza</h3>
-          <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{filtrados.length} cobro{filtrados.length !== 1 ? "s" : ""}</span>
+          <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>
+            {filtrados.length} cobro{filtrados.length !== 1 ? "s" : ""}
+            {resumen.anulados > 0 && ` · ${resumen.anulados} de remito${resumen.anulados !== 1 ? "s" : ""} anulado${resumen.anulados !== 1 ? "s" : ""}`}
+          </span>
         </div>
         <div className="panel-body">
           {filtrados.length === 0 ? (
@@ -6911,6 +6954,15 @@ function FacturacionCobros({ store }) {
                     <td className="mono" style={{ textAlign: "right", fontWeight: 800 }}>{fmtPrice(resumen.plata)}</td>
                     <td></td>
                   </tr>
+                  {resumen.anulados > 0 && (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: "right", fontSize: 11, color: "var(--ink-3)" }}>
+                        No se suman {resumen.anulados} cobro{resumen.anulados !== 1 ? "s" : ""} de remitos anulados
+                      </td>
+                      <td className="mono" style={{ textAlign: "right", fontSize: 11, color: "var(--ink-3)" }}>{fmtPrice(resumen.anuladoMonto)}</td>
+                      <td></td>
+                    </tr>
+                  )}
                 </tfoot>
               </table>
             </div>
@@ -7331,7 +7383,7 @@ async function downloadCobrosPDF(params) {
   return downloadDocPDF(cobrosDoc(params), () => printCobros(params));
 }
 
-function FacturacionResumen({ store }) {
+function FacturacionResumen({ store, onVerCobros }) {
   const { periodo, setPeriodo, bounds, activo: periodoActivo, limpiar: limpiarPeriodo } = usePeriodo("mes-actual");
   const [bajando, setBajando] = useStateA(false);
   const meses = useMemoA(() => mesesDePedidos(store.orders), [store.orders]);
@@ -7351,8 +7403,8 @@ function FacturacionResumen({ store }) {
     const vigentes = inPeriod.filter(o => o.status !== "anulado");
     const anulados = inPeriod.filter(o => o.status === "anulado");
 
-    let facturado = 0, cobrado = 0;
-    const metodos = {}; // método -> monto
+    // LO FACTURADO sale de los remitos del período: qué se vendió este mes.
+    let facturado = 0, porCobrar = 0;
     const tipos = { minorista: 0, mayorista: 0, distribuidor: 0 };
     let sinCobrarCount = 0, pagadosCount = 0, parcialCount = 0;
 
@@ -7360,17 +7412,31 @@ function FacturacionResumen({ store }) {
       const total = Number(o.total) || 0;
       const paid = Math.min(paidOf(o), total);
       facturado += total;
-      cobrado += paid;
+      porCobrar += Math.max(total - paid, 0);
       tipos[tipoClienteDe(o)] += total;
-      (o.payments || []).forEach(p => {
-        const met = p.metodo || "Otro";
-        metodos[met] = (metodos[met] || 0) + (Number(p.monto) || 0);
-      });
       const saldo = total - paid;
       if (saldo <= 0 && paid > 0) pagadosCount++;
       else if (paid > 0) parcialCount++;
       else sinCobrarCount++;
     });
+
+    // LO QUE INGRESÓ sale de los pagos por SU PROPIA FECHA, vengan del remito
+    // que vengan: un remito de julio cobrado en septiembre es plata de
+    // septiembre. Así el mes se cierra por lo que realmente entró en caja, sin
+    // esperar a que los clientes terminen de pagar lo viejo.
+    // Los cobros de remitos anulados no entran: esa plata se devolvió.
+    const cobros = cobrosDePedidos(store.orders).filter(c => !c.anulado && enPeriodo(c.ts, bounds));
+    const metodos = {}; // método -> monto cobrado en el período
+    let ingresado = 0, creditoAplicado = 0, ingresadoDeAnteriores = 0;
+    const cobrosAnteriores = [];
+    cobros.forEach(c => {
+      const met = c.metodo || "Otro";
+      metodos[met] = (metodos[met] || 0) + c.monto;
+      if (c.esCredito) { creditoAplicado += c.monto; return; }
+      ingresado += c.monto;
+      if (cobroDeMesAnterior(c)) { ingresadoDeAnteriores += c.monto; cobrosAnteriores.push(c); }
+    });
+    cobrosAnteriores.sort((a, b) => b.ts - a.ts);
 
     const anuladoMonto = anulados.reduce((s, o) => s + (Number(o.total) || 0), 0);
 
@@ -7396,7 +7462,9 @@ function FacturacionResumen({ store }) {
       });
 
     return {
-      facturado, cobrado, porCobrar: Math.max(facturado - cobrado, 0),
+      facturado, porCobrar,
+      ingresado, ingresadoDeAnteriores, ingresadoDelMes: ingresado - ingresadoDeAnteriores,
+      creditoAplicado, cobrosAnteriores, cobrosCount: cobros.length,
       anuladoMonto, anuladosCount: anulados.length, vigentesCount: vigentes.length,
       metodos, tipos, sinCobrarCount, pagadosCount, parcialCount, remitos,
     };
@@ -7424,7 +7492,7 @@ function FacturacionResumen({ store }) {
       <div className="admin-head">
         <div>
           <h1>Facturación</h1>
-          <div className="sub">Cobrado, pendiente y anulado por período.</div>
+          <div className="sub">Lo que se facturó por remito y lo que ingresó en caja, por período.</div>
         </div>
         <button className="btn-ghost" onClick={descargar} disabled={bajando || !data.remitos.length}>
           {bajando ? "Generando PDF…" : "↓ Descargar período"}
@@ -7444,21 +7512,46 @@ function FacturacionResumen({ store }) {
         </div>
       </div>
 
-      {/* Tarjetas principales */}
+      {/* Tarjetas principales. "Facturado" y "Por cobrar" miran los REMITOS del
+          período; "Ingresó" mira la PLATA por su fecha de entrada. Son dos ejes
+          distintos a propósito: el mes se cierra por lo que entró en caja. */}
       <div className="stat-grid">
         {card("Facturado", fmtPrice(data.facturado), "var(--ink)", `${data.vigentesCount} pedidos · ${periodoLabel()}`)}
-        {card("Cobrado", fmtPrice(data.cobrado), "#2a9d5c", `${data.pagadosCount} pagados · ${data.parcialCount} parciales`)}
-        {card("Por cobrar", fmtPrice(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar`)}
-        {card("Anulado", fmtPrice(data.anuladoMonto), "var(--ink-3)", `${data.anuladosCount} pedidos anulados`)}
+        {card("Ingresó en el período", fmtPrice(data.ingresado), "#2a9d5c",
+          data.ingresadoDeAnteriores > 0
+            ? `${fmtPrice(data.ingresadoDeAnteriores)} de remitos de meses anteriores`
+            : `${data.cobrosCount} cobro${data.cobrosCount !== 1 ? "s" : ""} · todo de este período`)}
+        {card("Por cobrar de estos remitos", fmtPrice(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar · ${data.parcialCount} parciales`)}
+        {card("Anulado", fmtPrice(data.anuladoMonto), "var(--ink-3)", `${data.anuladosCount} pedido${data.anuladosCount !== 1 ? "s" : ""} anulado${data.anuladosCount !== 1 ? "s" : ""}`)}
+      </div>
+
+      {/* La cuenta del cierre, en una línea: lo que se facturó no es lo que
+          entró, y la diferencia se explica sola. */}
+      <div className="panel" style={{ marginTop: 16 }}>
+        <div className="panel-body" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, fontSize: 13, color: "var(--ink-2)", lineHeight: 1.6 }}>
+          <span>
+            Entraron <strong className="mono" style={{ color: "#2a9d5c" }}>{fmtPrice(data.ingresado)}</strong> en el período ({periodoLabel()}):
+            {" "}<strong className="mono">{fmtPrice(data.ingresadoDelMes)}</strong> de remitos del propio período
+            {" "}y <strong className="mono" style={{ color: "#1c6cae" }}>{fmtPrice(data.ingresadoDeAnteriores)}</strong> de remitos de meses anteriores.
+            {data.creditoAplicado > 0 && <> Aparte se aplicaron <strong className="mono">{fmtPrice(data.creditoAplicado)}</strong> en notas de crédito, que descuentan saldo pero no son plata.</>}
+          </span>
+          {onVerCobros && (
+            <button className="btn-ghost" style={{ fontSize: 12 }} onClick={onVerCobros}>Ver los cobros uno por uno →</button>
+          )}
+        </div>
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, marginTop: 24 }}>
-        {/* Cobrado por método */}
+        {/* Ingresos por método: por fecha de cobro, así el corte coincide con
+            la plata que entró y no con el mes del remito. */}
         <div className="panel">
-          <div className="panel-head"><h3>Cobrado por método de pago</h3></div>
+          <div className="panel-head">
+            <h3>Ingresos por método de pago</h3>
+            <span style={{ fontSize: 11, color: "var(--ink-3)" }}>Por fecha de cobro</span>
+          </div>
           <div className="panel-body">
             {metodoRows.length === 0 ? (
-              <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Sin pagos registrados en el período.</div>
+              <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Sin cobros registrados en el período.</div>
             ) : (
               <table className="tbl">
                 <thead><tr><th>Método</th><th style={{ textAlign: "right" }}>Monto</th></tr></thead>
@@ -7487,6 +7580,38 @@ function FacturacionResumen({ store }) {
           </div>
         </div>
       </div>
+
+      {/* De dónde salió la plata vieja que entró este mes: el detalle que hace
+          falta para cerrar el mes sin ir a buscar remito por remito. */}
+      {data.cobrosAnteriores.length > 0 && (
+        <div className="panel" style={{ marginTop: 24 }}>
+          <div className="panel-head">
+            <h3>Cobranza de remitos de meses anteriores</h3>
+            <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{fmtPrice(data.ingresadoDeAnteriores)}</span>
+          </div>
+          <div className="panel-body">
+            <div className="tbl-wrap">
+              <table className="tbl">
+                <thead>
+                  <tr><th>Fecha del cobro</th><th>Cliente</th><th>Remito</th><th>Mes del remito</th><th>Método</th><th style={{ textAlign: "right" }}>Monto</th></tr>
+                </thead>
+                <tbody>
+                  {data.cobrosAnteriores.map((c) => (
+                    <tr key={c.key}>
+                      <td className="mono" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{new Date(c.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" })}</td>
+                      <td style={{ fontSize: 12 }}>{c.cliente || "—"}</td>
+                      <td className="mono" style={{ fontSize: 11 }}>{c.remito}</td>
+                      <td style={{ fontSize: 12, color: "#1c6cae", fontWeight: 700 }}>{mesLabel(mesDeTs(c.tsPedido))}</td>
+                      <td style={{ fontSize: 12, color: "var(--ink-2)" }}>{c.metodo}</td>
+                      <td className="mono" style={{ textAlign: "right", color: "#2a9d5c", fontWeight: 700 }}>{fmtPrice(c.monto)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Los remitos del período, sin abrir qué se pidió en cada uno: es el
           mismo listado que sale en el PDF de la descarga. */}
