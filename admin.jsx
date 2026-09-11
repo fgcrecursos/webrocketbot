@@ -6728,6 +6728,254 @@ async function downloadFacturacionPDF(params) {
 }
 
 // =====================================================================
+// EXCEL — un libro de varias hojas, sin librerías
+// ---------------------------------------------------------------------
+// Formato SpreadsheetML 2003: XML plano que Excel, LibreOffice y Google
+// Sheets abren directo. Se usa este y no el truco de la tabla HTML de
+// `exportCustomersAsExcel` por dos razones: acá hacen falta varias hojas y,
+// sobre todo, los importes tienen que entrar como NÚMERO y las fechas como
+// FECHA. Bajar la facturación a Excel sirve para sumar, ordenar y filtrar
+// ahí; con todo como texto no se puede hacer ninguna de las tres.
+//
+// Una celda es { v, t, s }:  t = "s" texto (default) | "n" número | "d" fecha
+//                            s = estilo: "hdr" | "tit" | "b" | "money" | "moneyB" | "fecha"
+// Un atajo: pasar el valor suelto equivale a { v, t: "s" }.
+// =====================================================================
+const xmlEsc = (v) => String(v == null ? "" : v)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** Excel rechaza el libro si el nombre de la hoja pasa de 31 o trae : \ / ? * [ ] */
+const nombreHoja = (s) => String(s || "Hoja").replace(/[:\\\/?*\[\]]/g, "-").slice(0, 31);
+
+const celdaXML = (celda) => {
+  const c = (celda && typeof celda === "object" && !(celda instanceof Date)) ? celda : { v: celda };
+  const estilo = c.s ? ` ss:StyleID="${c.s}"` : "";
+  if (c.v == null || c.v === "") return `<Cell${estilo}/>`;
+  if (c.t === "n") return `<Cell${estilo}><Data ss:Type="Number">${Number(c.v) || 0}</Data></Cell>`;
+  if (c.t === "d") {
+    const d = new Date(c.v);
+    const iso = isNaN(d.getTime()) ? "" : new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().replace("Z", "");
+    return iso ? `<Cell${estilo}><Data ss:Type="DateTime">${iso}</Data></Cell>` : `<Cell${estilo}/>`;
+  }
+  return `<Cell${estilo}><Data ss:Type="String">${xmlEsc(c.v)}</Data></Cell>`;
+};
+
+/**
+ * Arma y descarga un .xls de varias hojas.
+ * hojas: [{ nombre, anchos: [px], filas: [[celda, …]] }]
+ */
+function descargarExcel(nombreArchivo, hojas) {
+  const cuerpo = (hojas || []).map((h) => {
+    const cols = (h.anchos || []).map((w) => `<Column ss:Width="${w}"/>`).join("");
+    const filas = (h.filas || []).map((f) => `<Row>${(f || []).map(celdaXML).join("")}</Row>`).join("");
+    return `<Worksheet ss:Name="${xmlEsc(nombreHoja(h.nombre))}"><Table>${cols}${filas}</Table>
+<WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><FreezePanes/><SplitHorizontal>1</SplitHorizontal><TopRowBottomPane>1</TopRowBottomPane><ActivePane>2</ActivePane></WorksheetOptions></Worksheet>`;
+  }).join("");
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+<Styles>
+ <Style ss:ID="Default" ss:Name="Normal"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="11"/></Style>
+ <Style ss:ID="tit"><Font ss:FontName="Calibri" ss:Size="14" ss:Bold="1"/></Style>
+ <Style ss:ID="b"><Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/></Style>
+ <Style ss:ID="hdr"><Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#EF7911" ss:Pattern="Solid"/><Alignment ss:Vertical="Center" ss:WrapText="1"/></Style>
+ <Style ss:ID="money"><NumberFormat ss:Format="&quot;$&quot;\\ #,##0"/></Style>
+ <Style ss:ID="moneyB"><Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/><NumberFormat ss:Format="&quot;$&quot;\\ #,##0"/><Interior ss:Color="#F5F0E6" ss:Pattern="Solid"/></Style>
+ <Style ss:ID="fecha"><NumberFormat ss:Format="dd/mm/yyyy"/></Style>
+</Styles>
+${cuerpo}</Workbook>`;
+
+  const blob = new Blob(["﻿" + xml], { type: "application/vnd.ms-excel" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nombreArchivo.endsWith(".xls") ? nombreArchivo : nombreArchivo + ".xls";
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Nombre de archivo sin caracteres que rompan en Windows. */
+const nombreArchivoSeguro = (s) => String(s || "").replace(/[\\\/:*?"<>|]/g, "-").replace(/\s+/g, " ").trim();
+
+// ---------------------------------------------------------------------
+// El resumen del período, en Excel: las mismas cuentas que la pantalla, en
+// tres hojas — los números de arriba, los remitos y la cobranza atrasada.
+// ---------------------------------------------------------------------
+function facturacionExcel({ periodo, data, sufijo = "del período", etiquetaAnteriores = "Faltante de remitos anteriores" }) {
+  const M = (v) => ({ v, t: "n", s: "money" });
+  const MB = (v) => ({ v, t: "n", s: "moneyB" });
+  const F = (ts) => ({ v: ts, t: "d", s: "fecha" });
+
+  const resumen = {
+    nombre: "Resumen",
+    anchos: [230, 120, 300],
+    filas: [
+      [{ v: "Resumen de facturación", s: "tit" }],
+      [{ v: "Período", s: "b" }, periodo],
+      [],
+      [{ v: "Concepto", s: "hdr" }, { v: "Monto", s: "hdr" }, { v: "Detalle", s: "hdr" }],
+      [`Facturación ${sufijo}`, M(data.facturado), `${data.vigentesCount} pedidos`],
+      [`Pagado ${sufijo}`, M(data.pagadoDelPeriodo), `${data.pctCobrado}% de lo facturado · ${data.pagadosCount} pagados, ${data.parcialCount} parciales`],
+      [`Faltante ${sufijo}`, M(data.porCobrar), `${data.sinCobrarCount} sin cobrar`],
+      [etiquetaAnteriores, M(data.faltanteAnteriores), `${data.remitosAnterioresConSaldo} remitos con saldo de antes`],
+      [],
+      [{ v: "Lo que entró en el período (por fecha de cobro)", s: "b" }],
+      ["Total que entró", M(data.ingresado), ""],
+      ["De remitos del propio período", M(data.ingresadoDelMes), ""],
+      ["Cobranza atrasada (remitos anteriores)", M(data.ingresadoDeAnteriores), ""],
+      ["Crédito aplicado", M(data.creditoAplicado), "Notas de crédito: descuentan saldo, no es plata"],
+      ["Anulado", M(data.anuladoMonto), `${data.anuladosCount} pedidos anulados, no cuentan en ningún total`],
+      [],
+      [{ v: "Ingresos por método de pago", s: "hdr" }, { v: "Monto", s: "hdr" }, { v: "", s: "hdr" }],
+      ...Object.entries(data.metodos || {}).sort((a, b) => b[1] - a[1])
+        .map(([met, monto]) => [met, M(monto), met === "Nota de crédito" ? "No es plata que entró" : ""]),
+      [{ v: "Total que entró", s: "b" }, MB(data.ingresado), ""],
+      [],
+      [{ v: "Facturado por tipo de cliente", s: "hdr" }, { v: "Monto", s: "hdr" }, { v: "", s: "hdr" }],
+      ...["minorista", "mayorista", "distribuidor"].map((t) => [TIPO_CLIENTE_LABEL[t], M((data.tipos || {})[t] || 0), ""]),
+    ],
+  };
+
+  const remitos = {
+    nombre: "Remitos del período",
+    anchos: [90, 190, 80, 110, 110, 95, 95, 95],
+    filas: [
+      [{ v: "Remito", s: "hdr" }, { v: "Cliente", s: "hdr" }, { v: "Fecha", s: "hdr" },
+       { v: "Estado del remito", s: "hdr" }, { v: "Estado del pago", s: "hdr" },
+       { v: "Monto", s: "hdr" }, { v: "Pagado", s: "hdr" }, { v: "Falta", s: "hdr" }],
+      ...(data.remitos || []).map((r) => [
+        r.numero, r.cliente || "", F(r.ts), r.estado, PAGO_ESTADO_LABEL[r.pago] || r.pago || "",
+        M(r.total), r.anulado ? "" : M(r.pagado), r.anulado ? "" : M(r.saldo),
+      ]),
+      [{ v: "Totales (sin anulados)", s: "b" }, "", "", "", "", MB(data.facturado), MB(data.pagadoDelPeriodo), MB(data.porCobrar)],
+    ],
+  };
+
+  const hojas = [resumen, remitos];
+
+  if ((data.cobrosAnteriores || []).length) {
+    hojas.push({
+      nombre: "Cobranza atrasada",
+      anchos: [95, 190, 90, 95, 120, 110],
+      filas: [
+        [{ v: "Fecha del cobro", s: "hdr" }, { v: "Cliente", s: "hdr" }, { v: "Remito", s: "hdr" },
+         { v: "Fecha del remito", s: "hdr" }, { v: "Método", s: "hdr" }, { v: "Monto", s: "hdr" }],
+        ...data.cobrosAnteriores.map((c) => [F(c.ts), c.cliente || "", c.remito, F(c.tsPedido), c.metodo, M(c.monto)]),
+        [{ v: "Total", s: "b" }, "", "", "", "", MB(data.ingresadoDeAnteriores)],
+      ],
+    });
+  }
+
+  descargarExcel(nombreArchivoSeguro(`Facturacion - ${periodo}`), hojas);
+}
+
+// ---------------------------------------------------------------------
+// El libro de cobranzas, en Excel: un renglón por cobro más la hoja de
+// totales. Los cobros de remitos anulados van marcados y no suman, igual
+// que en pantalla.
+// ---------------------------------------------------------------------
+function cobrosExcel({ periodo, filtros, cobros, resumen, deuda }) {
+  const M = (v) => ({ v, t: "n", s: "money" });
+  const MB = (v) => ({ v, t: "n", s: "moneyB" });
+  const F = (ts) => ({ v: ts, t: "d", s: "fecha" });
+
+  const hojaCobros = {
+    nombre: "Cobros",
+    anchos: [95, 190, 90, 95, 100, 110, 220, 110, 150],
+    filas: [
+      [{ v: "Fecha del cobro", s: "hdr" }, { v: "Cliente", s: "hdr" }, { v: "Remito", s: "hdr" },
+       { v: "Fecha del remito", s: "hdr" }, { v: "¿Atrasado?", s: "hdr" }, { v: "Método", s: "hdr" },
+       { v: "Comprobante / notas", s: "hdr" }, { v: "Monto", s: "hdr" }, { v: "Observación", s: "hdr" }],
+      ...(cobros || []).map((c) => [
+        F(c.ts), c.cliente || "", c.remito, F(c.tsPedido),
+        c.atrasado ? "Sí" : "No", c.metodo,
+        [c.comprobante, c.notas].filter(Boolean).join(" · "),
+        M(c.monto),
+        c.anulado ? "Remito anulado: no suma" : c.esCredito ? "Nota de crédito: no es plata" : "",
+      ]),
+      [{ v: "Total cobrado (sin notas de crédito ni anulados)", s: "b" }, "", "", "", "", "", "", MB(resumen.plata), ""],
+    ],
+  };
+
+  const hojaResumen = {
+    nombre: "Resumen",
+    anchos: [260, 120, 300],
+    filas: [
+      [{ v: "Libro de cobranzas", s: "tit" }],
+      [{ v: "Período", s: "b" }, periodo],
+      [{ v: "Filtros", s: "b" }, (filtros || []).join(" · ") || "sin filtros"],
+      [],
+      [{ v: "Concepto", s: "hdr" }, { v: "Monto", s: "hdr" }, { v: "Detalle", s: "hdr" }],
+      ["Cobrado en el período", M(resumen.plata), `${resumen.cantidad} movimientos`],
+      ["Cobranza atrasada", M(resumen.anteriores), "De remitos anteriores al período"],
+      ["Crédito aplicado", M(resumen.credito), "Notas de crédito: descuentan saldo, no es plata"],
+      ["Cobros de remitos anulados (no suman)", M(resumen.anuladoMonto), `${resumen.anulados} cobros`],
+      ["Pendiente de cobro (hoy)", M(deuda.monto), `${deuda.remitos} remitos con saldo`],
+    ],
+  };
+
+  descargarExcel(nombreArchivoSeguro(`Cobranzas - ${periodo}`), [hojaCobros, hojaResumen]);
+}
+
+/**
+ * El botón de descarga con sus formatos. Abre un modal chico en vez de bajar
+ * directo: son dos archivos distintos y cada uno sirve para algo distinto
+ * —el PDF se manda o se archiva, el Excel se suma y se filtra— así que la
+ * elección tiene que estar a la vista y no escondida en dos botones iguales.
+ */
+function BotonDescarga({ texto, titulo, bajando, disabled, onPDF, onExcel }) {
+  const [abierto, setAbierto] = useStateA(false);
+
+  const elegir = async (que) => {
+    setAbierto(false);
+    if (que === "pdf" || que === "ambos") await onPDF();
+    if (que === "excel" || que === "ambos") onExcel();
+  };
+
+  const opcion = (id, nombre, ayuda) => (
+    <button
+      className="btn-ghost"
+      onClick={() => elegir(id)}
+      style={{ display: "block", width: "100%", textAlign: "left", padding: "12px 14px", height: "auto" }}
+    >
+      <div style={{ fontWeight: 700, fontSize: 13 }}>{nombre}</div>
+      <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 2, fontWeight: 400, textTransform: "none", letterSpacing: 0 }}>{ayuda}</div>
+    </button>
+  );
+
+  return (
+    <>
+      <button className="btn-ghost" onClick={() => setAbierto(true)} disabled={bajando || disabled}>
+        {bajando ? "Generando PDF…" : `↓ ${texto}`}
+      </button>
+
+      {abierto && (
+        <div className="modal-overlay" onClick={() => setAbierto(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+            <div className="modal-head">
+              <h3 style={{ fontSize: 18 }}>{titulo}</h3>
+              <button className="icon-btn" onClick={() => setAbierto(false)}><Icon.close width="18" height="18"/></button>
+            </div>
+            <div className="modal-body" style={{ display: "grid", gap: 10 }}>
+              {opcion("pdf", "PDF", "Para imprimir, archivar o mandar por WhatsApp.")}
+              {opcion("excel", "Excel", "Para sumar, ordenar y filtrar: los importes van como número.")}
+              {opcion("ambos", "Los dos", "Descarga el PDF y el Excel.")}
+            </div>
+            <div className="modal-foot">
+              <button className="btn-ghost" onClick={() => setAbierto(false)}>Cancelar</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+// =====================================================================
 // FACTURACIÓN — dos miradas sobre la misma plata
 // ---------------------------------------------------------------------
 // "Resumen" mira los REMITOS del período: qué se facturó, cuánto de eso está
@@ -6884,9 +7132,19 @@ function FacturacionCobros({ store, periodoCtl, onVerResumen }) {
           <div className="sub">Cada pago con su fecha, su cliente y el remito al que se imputó. El período recorta por la fecha en que se cobró.</div>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button className="btn-ghost" onClick={descargar} disabled={bajando || !filtrados.length}>
-            {bajando ? "Generando PDF…" : "↓ Descargar cobros"}
-          </button>
+          <BotonDescarga
+            texto="Descargar cobros"
+            titulo="Descargar el libro de cobranzas"
+            bajando={bajando}
+            disabled={!filtrados.length}
+            onPDF={descargar}
+            onExcel={() => cobrosExcel({
+              periodo: periodoLabel,
+              filtros: filtrosActivos,
+              cobros: filtrados.map((c) => ({ ...c, atrasado: cobroAtrasado(c, bounds) })),
+              resumen, deuda,
+            })}
+          />
           {onVerResumen && (
             <button className="btn-ghost" onClick={onVerResumen}>← Volver al resumen</button>
           )}
@@ -7602,9 +7860,14 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
           <h1>Facturación</h1>
           <div className="sub">Lo que se facturó por remito y lo que ingresó en caja, por período.</div>
         </div>
-        <button className="btn-ghost" onClick={descargar} disabled={bajando || (!data.remitos.length && !data.cobrosAnteriores.length)}>
-          {bajando ? "Generando PDF…" : "↓ Descargar resumen"}
-        </button>
+        <BotonDescarga
+          texto="Descargar resumen"
+          titulo="Descargar el resumen del período"
+          bajando={bajando}
+          disabled={!data.remitos.length && !data.cobrosAnteriores.length}
+          onPDF={descargar}
+          onExcel={() => facturacionExcel({ periodo: periodoLabel(), data, sufijo: sufijoPeriodo, etiquetaAnteriores })}
+        />
       </div>
 
       {/* Filtro de período */}
@@ -9091,6 +9354,7 @@ Object.assign(window, {
   AdminLogin, AdminSinAcceso, AdminDashboard, AdminProducts, ProductEditor,
   AdminBanners, BannerEditor, AdminOrders, AdminConfig,
   AdminVentas, AdminFacturacion, FacturacionResumen, FacturacionCobros, RegistrarCobroModal,
+  BotonDescarga, descargarExcel, facturacionExcel, cobrosExcel,
   AdminDiscountCodes, DiscountCodeEditor, AdminShell,
   AdminUsuarios, UserEditor, PermisosPicker,
   AdminClientes, ClienteDetail, ClienteEditor, ClienteNotas, ClienteSearchSelect,
