@@ -94,7 +94,27 @@ const saldoDe = (o) => (Number(o.total) || 0) - pagadoDe(o);
 /** ¿Se cobró en un mes posterior al del remito? Es el cobro "de un mes anterior". */
 const cobroDeMesAnterior = (c) => mesDeTs(c.tsPedido) !== mesDeTs(c.ts) && c.tsPedido < c.ts;
 
-const METODOS_PAGO = ["Transferencia", "Efectivo", "MercadoPago", "Otro"];
+// Los dos únicos medios de cobro que se administran. No hay más: lo que entra,
+// entra por transferencia o en efectivo, y los resúmenes se arman con eso.
+// "Nota de crédito" no está acá a propósito — no es un medio de cobro que se
+// elija a mano, lo escribe el sistema al aplicar una nota (esCredito).
+const METODOS_PAGO = ["Transferencia", "Efectivo"];
+
+/**
+ * Las opciones de cualquier selector de método de pago del panel.
+ * `actual` conserva el método de un pago viejo (MercadoPago, Otro, Nota de
+ * crédito) para que abrir ese pago y guardarlo no se lo cambie sin querer:
+ * la opción aparece marcada como histórica y no se puede elegir en un pago nuevo.
+ */
+function OpcionesMetodoPago({ actual }) {
+  const historico = actual && !METODOS_PAGO.includes(actual) ? actual : null;
+  return (
+    <React.Fragment>
+      {METODOS_PAGO.map((m) => <option key={m} value={m}>{m}</option>)}
+      {historico && <option value={historico}>{historico} (histórico)</option>}
+    </React.Fragment>
+  );
+}
 
 /**
  * Todos los cobros registrados, uno por renglón: cada pago de cada remito con
@@ -4724,10 +4744,7 @@ function EditarMovimientoModal({ item, customer, store, onClose, onEditarRemito 
                         <div className="field">
                           <label>Método</label>
                           <select value={metodo} onChange={(e) => setMetodo(e.target.value)}>
-                            <option value="Transferencia">Transferencia</option>
-                            <option value="Efectivo">Efectivo</option>
-                            <option value="MercadoPago">MercadoPago</option>
-                            <option value="Otro">Otro</option>
+                            <OpcionesMetodoPago actual={metodo}/>
                           </select>
                         </div>
                       ) : (
@@ -5571,8 +5588,7 @@ function PaymentModal({ order, store, onClose, onVerRemito }) {
                       <input type="text" value={p.fecha} onChange={(e) => updatePay(i, "fecha", e.target.value)} placeholder="dd/mm/aaaa" style={{ fontSize: 12 }}/>
                       <input type="number" value={p.monto} onChange={(e) => updatePay(i, "monto", e.target.value)} placeholder="Monto" style={{ fontSize: 12, textAlign: "right" }}/>
                       <select value={p.metodo} onChange={(e) => updatePay(i, "metodo", e.target.value)} style={{ fontSize: 12 }}>
-                        {METODOS_PAGO.map((m) => <option key={m} value={m}>{m}</option>)}
-                        {p.metodo && !METODOS_PAGO.includes(p.metodo) && <option value={p.metodo}>{p.metodo}</option>}
+                        <OpcionesMetodoPago actual={p.metodo}/>
                       </select>
                       <input type="text" value={p.comprobante || ""} onChange={(e) => updatePay(i, "comprobante", e.target.value)} placeholder="Comprobante" style={{ fontSize: 12 }}/>
                       <input type="text" value={p.notas} onChange={(e) => updatePay(i, "notas", e.target.value)} placeholder="Notas" style={{ fontSize: 12 }}/>
@@ -5677,10 +5693,7 @@ function BulkPaymentModal({ orders, store, onClose, onDone }) {
                 <div className="field">
                   <label>Método</label>
                   <select value={metodo} onChange={(e) => setMetodo(e.target.value)}>
-                    <option value="Transferencia">Transferencia</option>
-                    <option value="Efectivo">Efectivo</option>
-                    <option value="MercadoPago">MercadoPago</option>
-                    <option value="Otro">Otro</option>
+                    <OpcionesMetodoPago actual={metodo}/>
                   </select>
                 </div>
               </div>
@@ -6512,10 +6525,7 @@ function GeneralPaymentModal({ customer, orders, store, onClose, onDone }) {
                 </div>
                 <div className="field"><label>Método</label>
                   <select value={metodo} onChange={(e) => setMetodo(e.target.value)}>
-                    <option value="Transferencia">Transferencia</option>
-                    <option value="Efectivo">Efectivo</option>
-                    <option value="MercadoPago">MercadoPago</option>
-                    <option value="Otro">Otro</option>
+                    <OpcionesMetodoPago actual={metodo}/>
                   </select>
                 </div>
               </div>
@@ -7204,7 +7214,7 @@ function RegistrarCobroModal({ store, onClose, onDone }) {
                 <div className="field">
                   <label>Método</label>
                   <select value={metodo} onChange={(e) => setMetodo(e.target.value)}>
-                    {METODOS_PAGO.map((m) => <option key={m} value={m}>{m}</option>)}
+                    <OpcionesMetodoPago actual={metodo}/>
                   </select>
                 </div>
                 <div className="field">
