@@ -2649,3 +2649,9 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .hide { display: none !important; }
 .spacer-sm { height: 16px; }
 .spacer-md { height: 32px; }
+
+/* Facturación: los dos cortes del período (por método de pago y por tipo de
+   cliente) van lado a lado en escritorio. En una pantalla angosta cada columna
+   quedaba de ~140 px con una tabla de 560 px adentro, así que se apilan. */
+.fact-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 24px; }
+@media (max-width: 900px) { .fact-cols { grid-template-columns: 1fr; gap: 16px; } }
