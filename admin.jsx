@@ -55,6 +55,87 @@ const pagoEstadoDe = (o) => {
 };
 const pagoEstadoLabel = (p) => PAGO_ESTADO_LABEL[p] || p || "—";
 
+// ---------------------------------------------------------------------
+// COBRANZAS — la plata que entra, con su propia fecha
+// ---------------------------------------------------------------------
+// Un pago guarda la fecha dos veces: `ts` (el instante en que se cargó) y
+// `fecha`, el string dd/mm/aaaa que sale impreso en el recibo y que se puede
+// corregir a mano. Para la cobranza manda el string: es el que dice CUÁNDO se
+// cobró de verdad cuando alguien registra hoy un pago de un remito de hace tres
+// meses. El `ts` queda de respaldo por si la fecha vino vacía o ilegible.
+const parseFechaAR = (s) => {
+  const m = /^\s*(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\s*$/.exec(String(s || ""));
+  if (!m) return null;
+  const d = Number(m[1]), mes = Number(m[2]);
+  const a = Number(m[3]) < 100 ? 2000 + Number(m[3]) : Number(m[3]);
+  // Mediodía: así ningún cambio de huso corre el cobro al día anterior.
+  const dt = new Date(a, mes - 1, d, 12);
+  if (dt.getFullYear() !== a || dt.getMonth() !== mes - 1 || dt.getDate() !== d) return null;
+  return dt.getTime();
+};
+/** Cuándo se cobró: la fecha escrita en el pago; si no se puede leer, cuándo se cargó. */
+const fechaCobroTs = (p, o) => {
+  const escrita = parseFechaAR(p && p.fecha);
+  if (escrita != null) return escrita;
+  return Number(p && p.ts) || Number(o && o.ts) || 0;
+};
+/** AAAA-MM-DD → dd/mm/aaaa, que es como se guarda y se imprime la fecha de un pago. */
+const fechaARDe = (ymd) => {
+  const [a, m, d] = String(ymd || "").split("-");
+  return `${d}/${m}/${a}`;
+};
+/** "AAAA-MM" de una fecha, para comparar a qué mes pertenece un remito o un cobro. */
+const mesDeTs = (ts) => {
+  const d = new Date(Number(ts) || 0);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+/** Lo que todavía se debe de un remito. Puede dar negativo si se pagó de más. */
+const saldoDe = (o) => (Number(o.total) || 0) - pagadoDe(o);
+/** ¿Se cobró en un mes posterior al del remito? Es el cobro "de un mes anterior". */
+const cobroDeMesAnterior = (c) => mesDeTs(c.tsPedido) !== mesDeTs(c.ts) && c.tsPedido < c.ts;
+
+const METODOS_PAGO = ["Transferencia", "Efectivo", "MercadoPago", "Otro"];
+
+/**
+ * Todos los cobros registrados, uno por renglón: cada pago de cada remito con
+ * su fecha de cobro, su cliente, su remito y el detalle con el que se cargó.
+ * Es el libro de cobranzas del panel — lo que Facturación agrupaba en un total
+ * por método, acá se ve movimiento por movimiento.
+ *
+ * El consumo interno queda afuera (no se le cobra a nadie) igual que en el
+ * resto de Facturación; los remitos anulados entran marcados, porque un cobro
+ * que existió tiene que seguir viéndose aunque después se anule el pedido.
+ */
+function cobrosDePedidos(orders) {
+  const out = [];
+  (orders || []).forEach((o) => {
+    if (o.consumoInterno) return;
+    (o.payments || []).forEach((p, i) => {
+      const monto = Number(p.monto) || 0;
+      if (!monto) return;
+      out.push({
+        key: `${o.id}#${i}`, orderId: o.id, payIdx: i,
+        ts: fechaCobroTs(p, o),
+        tsPedido: Number(o.ts) || 0,
+        cliente: o.name || (o.remito && o.remito.cliente) || "",
+        dni: o.dni || (o.remito && o.remito.dni) || "",
+        remito: (o.remito && o.remito.numero) || o.id,
+        metodo: p.metodo || "Otro",
+        esCredito: !!p.esCredito,
+        notas: p.notas || "",
+        comprobante: p.comprobante || "",
+        registradoPor: p.registradoPor || "",
+        registradoTs: Number(p.registradoTs) || 0,
+        anulado: o.status === "anulado" || o.paymentStatus === "anulado",
+        tipoCliente: tipoClienteDe(o),
+        monto,
+      });
+    });
+  });
+  // Del cobro más nuevo al más viejo; a igual fecha, primero el remito más nuevo.
+  return out.sort((a, b) => (b.ts - a.ts) || (b.tsPedido - a.tsPedido));
+}
+
 // Costos de envío por defecto para remitos (coinciden con la tienda / store.jsx).
 // Sucursal es un monto plano; domicilio ahora varía por zona, así que acá se
 // precarga con el costo de la zona "resto del país" (el más alto) y el admin
@@ -5338,7 +5419,7 @@ function printComprobantePago({ titulo, cliente, remito, dni, fecha, total, tota
         <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px">${p.fecha || ""}</td>
         <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px;text-align:right;font-family:monospace">${money(p.monto)}</td>
         <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px">${p.metodo || ""}</td>
-        <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px;color:#555">${p.notas || ""}</td>
+        <td style="border:1px solid #ddd;padding:7px 10px;font-size:12px;color:#555">${[p.comprobante, p.notas].filter(Boolean).join(" · ")}</td>
       </tr>`).join("")
     : `<tr><td colspan="4" style="border:1px solid #ddd;padding:12px;text-align:center;color:#888;font-size:12px">Sin pagos registrados</td></tr>`;
 
@@ -5381,7 +5462,7 @@ function printComprobantePago({ titulo, cliente, remito, dni, fecha, total, tota
       <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:left">Fecha</th>
       <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:right">Monto</th>
       <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:left">Método</th>
-      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:left">Notas</th>
+      <th style="border:1px solid #ddd;padding:7px 10px;font-size:11px;text-align:left">Comprobante / notas</th>
     </tr>
     ${pagosRows}
   </table>
@@ -5449,7 +5530,7 @@ function PaymentModal({ order, store, onClose, onVerRemito }) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 720 }}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 820 }}>
         <div className="modal-head">
           <h3 style={{ fontSize: 20 }}>Recibo de pago - {clienteName} - {remitoNum}</h3>
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
@@ -5482,17 +5563,25 @@ function PaymentModal({ order, store, onClose, onVerRemito }) {
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {payments.map((p, i) => (
-                  <div key={i} style={{ display: "grid", gridTemplateColumns: "110px 1fr 1fr 1.5fr 30px", gap: 6, alignItems: "center", padding: 8, border: "1px solid var(--line)", borderRadius: 6 }}>
-                    <input type="text" value={p.fecha} onChange={(e) => updatePay(i, "fecha", e.target.value)} placeholder="dd/mm/aaaa" style={{ fontSize: 12 }}/>
-                    <input type="number" value={p.monto} onChange={(e) => updatePay(i, "monto", e.target.value)} placeholder="Monto" style={{ fontSize: 12, textAlign: "right" }}/>
-                    <select value={p.metodo} onChange={(e) => updatePay(i, "metodo", e.target.value)} style={{ fontSize: 12 }}>
-                      <option value="Transferencia">Transferencia</option>
-                      <option value="Efectivo">Efectivo</option>
-                      <option value="MercadoPago">MercadoPago</option>
-                      <option value="Otro">Otro</option>
-                    </select>
-                    <input type="text" value={p.notas} onChange={(e) => updatePay(i, "notas", e.target.value)} placeholder="Notas" style={{ fontSize: 12 }}/>
-                    <button onClick={() => removePay(i)} style={{ background: "none", border: "none", color: "var(--ink-3)", cursor: "pointer", fontSize: 18 }}>×</button>
+                  <div key={i}>
+                    <div style={{ display: "grid", gridTemplateColumns: "96px 1fr 1fr 1.1fr 1.3fr 26px", gap: 6, alignItems: "center", padding: 8, border: "1px solid var(--line)", borderRadius: 6 }}>
+                      <input type="text" value={p.fecha} onChange={(e) => updatePay(i, "fecha", e.target.value)} placeholder="dd/mm/aaaa" style={{ fontSize: 12 }}/>
+                      <input type="number" value={p.monto} onChange={(e) => updatePay(i, "monto", e.target.value)} placeholder="Monto" style={{ fontSize: 12, textAlign: "right" }}/>
+                      <select value={p.metodo} onChange={(e) => updatePay(i, "metodo", e.target.value)} style={{ fontSize: 12 }}>
+                        {METODOS_PAGO.map((m) => <option key={m} value={m}>{m}</option>)}
+                        {p.metodo && !METODOS_PAGO.includes(p.metodo) && <option value={p.metodo}>{p.metodo}</option>}
+                      </select>
+                      <input type="text" value={p.comprobante || ""} onChange={(e) => updatePay(i, "comprobante", e.target.value)} placeholder="Comprobante" style={{ fontSize: 12 }}/>
+                      <input type="text" value={p.notas} onChange={(e) => updatePay(i, "notas", e.target.value)} placeholder="Notas" style={{ fontSize: 12 }}/>
+                      <button onClick={() => removePay(i)} style={{ background: "none", border: "none", color: "var(--ink-3)", cursor: "pointer", fontSize: 18 }}>×</button>
+                    </div>
+                    {/* Quién lo cargó y cuándo: la fecha de arriba es la del cobro, que
+                        puede ser de hace meses. Esto es la marca de auditoría. */}
+                    {p.registradoPor && (
+                      <div style={{ fontSize: 10, color: "var(--ink-3)", padding: "3px 9px 0" }}>
+                        Cargado por {p.registradoPor}{p.registradoTs ? ` el ${new Date(p.registradoTs).toLocaleDateString("es-AR")}` : ""}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -6578,7 +6667,671 @@ async function downloadFacturacionPDF(params) {
   return downloadDocPDF(facturacionDoc(params), () => printFacturacion(params));
 }
 
+// =====================================================================
+// FACTURACIÓN — dos miradas sobre la misma plata
+// ---------------------------------------------------------------------
+// "Resumen" mira los REMITOS del período: qué se facturó, cuánto de eso está
+// cobrado y cuánto falta. "Cobros" mira los PAGOS por su propia fecha: qué
+// entró en el período, contra qué remito y de qué mes era ese remito. Son dos
+// cortes distintos y por eso no dan el mismo número: un remito de julio cobrado
+// en septiembre factura en julio y entra como cobranza en septiembre.
+// =====================================================================
 function AdminFacturacion({ store }) {
+  const [vista, setVista] = useStateA("resumen");
+
+  return (
+    <div>
+      <div className="chip-row" style={{ marginBottom: 18 }}>
+        <button className={"chip" + (vista === "resumen" ? " is-active" : "")} onClick={() => setVista("resumen")}>Resumen del período</button>
+        <button className={"chip" + (vista === "cobros" ? " is-active" : "")} onClick={() => setVista("cobros")}>Cobros registrados</button>
+      </div>
+      {vista === "resumen" ? <FacturacionResumen store={store}/> : <FacturacionCobros store={store}/>}
+    </div>
+  );
+}
+
+// =====================================================================
+// COBROS REGISTRADOS — el libro de cobranzas
+// ---------------------------------------------------------------------
+// Un renglón por pago: cuándo entró la plata, de quién, contra qué remito, con
+// qué método y con qué comprobante. El período recorta por la FECHA DEL COBRO,
+// no por la del remito: así se ve lo que se cobró este mes aunque el remito sea
+// de hace tres, que es justo lo que no se podía mirar en ningún lado.
+// =====================================================================
+function FacturacionCobros({ store }) {
+  const { periodo, setPeriodo, bounds, activo: periodoActivo, limpiar: limpiarPeriodo } = usePeriodo("mes-actual");
+  const [search, setSearch] = useStateA("");
+  const [metodoF, setMetodoF] = useStateA("todos");
+  const [origenF, setOrigenF] = useStateA("todos");   // todos | anteriores | delMes
+  const [claseF, setClaseF] = useStateA("todos");     // todos | pago | credito
+  const [cobrarOpen, setCobrarOpen] = useStateA(false);
+  const [reciboId, setReciboId] = useStateA(null);
+  const [remitoId, setRemitoId] = useStateA(null);
+  const [bajando, setBajando] = useStateA(false);
+
+  const puedeCobrar = store.can("pagos.registrar");
+  const puedeVerRemito = store.can("pedidos.ver");
+  const puedeEditarRemito = store.can("pedidos.editar");
+
+  const periodoLabel = labelDePeriodo(periodo);
+
+  const todos = useMemoA(() => cobrosDePedidos(store.orders), [store.orders]);
+  // Los meses que se ofrecen son los que tienen COBROS, no los que tienen
+  // pedidos: acá el eje del tiempo es cuándo entró la plata.
+  const meses = useMemoA(() => {
+    const set = new Set(todos.map((c) => mesDeTs(c.ts)));
+    return Array.from(set).sort().reverse();
+  }, [todos]);
+  const metodos = useMemoA(() => Array.from(new Set(todos.map((c) => c.metodo))).sort(), [todos]);
+
+  const filtrados = useMemoA(() => {
+    const q = search.trim().toLowerCase();
+    return todos.filter((c) => {
+      if (!enPeriodo(c.ts, bounds)) return false;
+      if (metodoF !== "todos" && c.metodo !== metodoF) return false;
+      if (claseF === "pago" && c.esCredito) return false;
+      if (claseF === "credito" && !c.esCredito) return false;
+      if (origenF === "anteriores" && !cobroDeMesAnterior(c)) return false;
+      if (origenF === "delMes" && cobroDeMesAnterior(c)) return false;
+      if (!q) return true;
+      return [c.cliente, c.dni, c.remito, c.metodo, c.comprobante, c.notas]
+        .some((v) => String(v || "").toLowerCase().includes(q));
+    });
+  }, [todos, bounds, metodoF, claseF, origenF, search]);
+
+  const resumen = useMemoA(() => {
+    let plata = 0, credito = 0, anteriores = 0;
+    filtrados.forEach((c) => {
+      if (c.esCredito) credito += c.monto;
+      else plata += c.monto;
+      if (cobroDeMesAnterior(c) && !c.esCredito) anteriores += c.monto;
+    });
+    return { plata, credito, anteriores, cantidad: filtrados.length };
+  }, [filtrados]);
+
+  // La deuda viva NO se recorta por período: es lo que hoy falta cobrar de
+  // todos los remitos, sean de este mes o del año pasado.
+  const deuda = useMemoA(() => {
+    let monto = 0, remitos = 0, viejos = 0;
+    const mesActual = mesDeTs(Date.now());
+    (store.orders || []).forEach((o) => {
+      if (o.consumoInterno || o.status === "anulado" || o.paymentStatus === "anulado") return;
+      const s = saldoDe(o);
+      if (s <= 0) return;
+      monto += s; remitos++;
+      if (mesDeTs(o.ts) !== mesActual) viejos++;
+    });
+    return { monto, remitos, viejos };
+  }, [store.orders]);
+
+  const filtrosActivos = [];
+  if (periodoActivo) filtrosActivos.push(periodoLabel);
+  if (metodoF !== "todos") filtrosActivos.push(metodoF);
+  if (claseF !== "todos") filtrosActivos.push(claseF === "pago" ? "Solo pagos" : "Solo notas de crédito");
+  if (origenF !== "todos") filtrosActivos.push(origenF === "anteriores" ? "De meses anteriores" : "Del mismo mes");
+  const limpiarTodo = () => { limpiarPeriodo(); setMetodoF("todos"); setClaseF("todos"); setOrigenF("todos"); };
+
+  const reciboOrder = reciboId ? (store.orders || []).find((o) => o.id === reciboId) : null;
+  const remitoOrder = remitoId ? (store.orders || []).find((o) => o.id === remitoId) : null;
+
+  const descargar = async () => {
+    if (bajando) return;
+    setBajando(true);
+    try { await downloadCobrosPDF({ periodo: periodoLabel, filtros: filtrosActivos, cobros: filtrados, resumen, deuda }); }
+    finally { setBajando(false); }
+  };
+
+  const card = (label, value, color, sub) => (
+    <div className="stat-card">
+      <div className="stat-label">{label}</div>
+      <div className="stat-val mono" style={{ fontSize: 26, fontFamily: "var(--mono)", color: color || "var(--ink)" }}>{value}</div>
+      {sub && <div className="stat-meta">{sub}</div>}
+    </div>
+  );
+
+  const fechaCorta = (ts) => new Date(ts).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+  return (
+    <div>
+      <div className="admin-head">
+        <div>
+          <h1>Cobros registrados</h1>
+          <div className="sub">Cada pago con su fecha, su cliente y el remito al que se imputó. El período recorta por la fecha en que se cobró.</div>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button className="btn-ghost" onClick={descargar} disabled={bajando || !filtrados.length}>
+            {bajando ? "Generando PDF…" : "↓ Descargar cobros"}
+          </button>
+          {puedeCobrar && (
+            <button className="btn-primary" onClick={() => setCobrarOpen(true)}>+ Registrar cobro</button>
+          )}
+        </div>
+      </div>
+
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-head" style={{ gap: 10 }}>
+          <BarraFiltros
+            search={search}
+            setSearch={setSearch}
+            placeholder="Buscar por cliente, remito o comprobante…"
+            activos={filtrosActivos}
+            onLimpiar={limpiarTodo}
+          >
+            <FiltroPeriodo periodo={periodo} onChange={setPeriodo} meses={meses} defecto="mes-actual" ayudaMes="Los últimos meses con cobros registrados." />
+
+            <GrupoFiltro titulo="Método de pago">
+              <button className={"chip" + (metodoF === "todos" ? " is-active" : "")} onClick={() => setMetodoF("todos")}>Todos</button>
+              {metodos.map((m) => (
+                <button key={m} className={"chip" + (metodoF === m ? " is-active" : "")} onClick={() => setMetodoF(m)}>{m}</button>
+              ))}
+            </GrupoFiltro>
+
+            <GrupoFiltro titulo="Qué se cobró" ayuda="Una nota de crédito descuenta saldo, pero no es plata que entró.">
+              <button className={"chip" + (claseF === "todos" ? " is-active" : "")} onClick={() => setClaseF("todos")}>Todo</button>
+              <button className={"chip" + (claseF === "pago" ? " is-active" : "")} onClick={() => setClaseF("pago")}>Solo pagos</button>
+              <button className={"chip" + (claseF === "credito" ? " is-active" : "")} onClick={() => setClaseF("credito")}>Solo notas de crédito</button>
+            </GrupoFiltro>
+
+            <GrupoFiltro titulo="De qué mes es el remito" ayuda="La cobranza atrasada: remitos de meses anteriores que se pagaron después.">
+              <button className={"chip" + (origenF === "todos" ? " is-active" : "")} onClick={() => setOrigenF("todos")}>Todos</button>
+              <button className={"chip" + (origenF === "anteriores" ? " is-active" : "")} onClick={() => setOrigenF("anteriores")}>De meses anteriores</button>
+              <button className={"chip" + (origenF === "delMes" ? " is-active" : "")} onClick={() => setOrigenF("delMes")}>Del mismo mes</button>
+            </GrupoFiltro>
+          </BarraFiltros>
+          <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{periodoLabel}</span>
+        </div>
+      </div>
+
+      <div className="stat-grid">
+        {card("Cobrado en el período", fmtPrice(resumen.plata), "#2a9d5c", `${resumen.cantidad} movimiento${resumen.cantidad !== 1 ? "s" : ""} · ${periodoLabel}`)}
+        {card("De remitos de meses anteriores", fmtPrice(resumen.anteriores), resumen.anteriores > 0 ? "#1c6cae" : "var(--ink-3)", "Cobranza atrasada que entró en el período")}
+        {card("Crédito aplicado", fmtPrice(resumen.credito), "var(--ink-2)", "Notas de crédito: descuentan saldo, no entra plata")}
+        {card("Pendiente de cobro", fmtPrice(deuda.monto), deuda.monto > 0 ? "#c0392b" : "#2a9d5c", `${deuda.remitos} remito${deuda.remitos !== 1 ? "s" : ""} con saldo · ${deuda.viejos} de meses anteriores`)}
+      </div>
+
+      <div className="panel" style={{ marginTop: 24 }}>
+        <div className="panel-head">
+          <h3>Movimientos de cobranza</h3>
+          <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{filtrados.length} cobro{filtrados.length !== 1 ? "s" : ""}</span>
+        </div>
+        <div className="panel-body">
+          {filtrados.length === 0 ? (
+            <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>
+              Sin cobros registrados con estos filtros.
+            </div>
+          ) : (
+            <div className="tbl-wrap">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>Fecha del cobro</th><th>Cliente</th><th>Remito</th><th>Fecha del remito</th>
+                    <th>Método</th><th>Detalle</th><th style={{ textAlign: "right" }}>Monto</th><th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtrados.map((c) => {
+                    const atrasado = cobroDeMesAnterior(c);
+                    return (
+                      <tr key={c.key}>
+                        <td className="mono" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{fechaCorta(c.ts)}</td>
+                        <td style={{ fontSize: 12 }}>
+                          {c.cliente || "—"}
+                          {c.anulado && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, textTransform: "uppercase", color: "#c0392b" }}>remito anulado</span>}
+                        </td>
+                        <td className="mono" style={{ fontSize: 11 }}>{c.remito}</td>
+                        <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                          {fechaCorta(c.tsPedido)}
+                          {atrasado && (
+                            <span title="El remito es de un mes anterior al del cobro" style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, textTransform: "uppercase", color: "#1c6cae" }}>
+                              {mesLabel(mesDeTs(c.tsPedido))}
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ fontSize: 12, color: c.esCredito ? "var(--ink-3)" : "var(--ink-2)" }}>{c.metodo}</td>
+                        <td style={{ fontSize: 12, color: "var(--ink-3)", maxWidth: 260 }}>
+                          {c.comprobante && <strong style={{ color: "var(--ink-2)" }}>{c.comprobante}{c.notas ? " · " : ""}</strong>}
+                          {c.notas || (c.comprobante ? "" : "—")}
+                          {c.registradoPor && (
+                            <div style={{ fontSize: 10, marginTop: 2 }}>
+                              cargado por {c.registradoPor}{c.registradoTs ? ` el ${fechaCorta(c.registradoTs)}` : ""}
+                            </div>
+                          )}
+                        </td>
+                        <td className="mono" style={{ textAlign: "right", fontWeight: 700, color: c.esCredito ? "var(--ink-3)" : "#2a9d5c" }}>{fmtPrice(c.monto)}</td>
+                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                          <button className="btn-ghost" style={{ fontSize: 11, padding: "4px 10px" }} onClick={() => setReciboId(c.orderId)}>Recibo</button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: "right", fontWeight: 700 }}>Total cobrado (sin notas de crédito)</td>
+                    <td className="mono" style={{ textAlign: "right", fontWeight: 800 }}>{fmtPrice(resumen.plata)}</td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {cobrarOpen && (
+        <RegistrarCobroModal
+          store={store}
+          onClose={() => setCobrarOpen(false)}
+          onDone={() => setCobrarOpen(false)}
+        />
+      )}
+
+      {reciboOrder && (
+        <PaymentModal
+          order={reciboOrder}
+          store={store}
+          onClose={() => setReciboId(null)}
+          onVerRemito={puedeVerRemito ? () => setRemitoId(reciboOrder.id) : null}
+        />
+      )}
+
+      {remitoOrder && (
+        <RemitoModal
+          store={store}
+          order={remitoOrder}
+          readOnly={remitoOrder.status === "entregado" || remitoOrder.status === "anulado" || !puedeEditarRemito}
+          onClose={() => setRemitoId(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// =====================================================================
+// REGISTRAR UN COBRO — incluso de un remito de hace meses
+// ---------------------------------------------------------------------
+// Se elige el cliente, se marcan los remitos que ese pago cancela y se pone la
+// fecha REAL en que entró la plata (no la de hoy). Cada remito recibe su propio
+// pago con el mismo comprobante, así el historial dice siempre de qué remito
+// era cada peso. Esa es la diferencia con el "pago general" de Control de
+// pagos, que reparte un monto solo, automáticamente, del más viejo al más nuevo.
+// =====================================================================
+function RegistrarCobroModal({ store, onClose, onDone }) {
+  const [q, setQ] = useStateA("");
+  const [clienteKey, setClienteKey] = useStateA(null);
+  const [dia, setDia] = useStateA(() => hoyISO());
+  const [metodo, setMetodo] = useStateA("Transferencia");
+  const [comprobante, setComprobante] = useStateA("");
+  const [notas, setNotas] = useStateA("");
+  const [montos, setMontos] = useStateA({});        // orderId → monto imputado (string)
+  const [guardando, setGuardando] = useStateA(false);
+  const [listo, setListo] = useStateA(false);
+  const [error, setError] = useStateA("");
+
+  // Clientes que hoy deben algo, del que más debe al que menos.
+  const clientes = useMemoA(() => (
+    groupCustomersFromOrders(store.orders)
+      .filter((c) => (c.orders || []).some((o) => saldoDe(o) > 0))
+      .sort((a, b) => b.totalPending - a.totalPending)
+  ), [store.orders]);
+
+  const filtrados = useMemoA(() => {
+    const t = q.trim().toLowerCase();
+    if (!t) return clientes;
+    return clientes.filter((c) => (
+      [c.name, c.dni, c.email].some((v) => String(v || "").toLowerCase().includes(t))
+      // También se encuentra un cliente tipeando el número de su remito
+      || (c.orders || []).some((o) => String((o.remito && o.remito.numero) || o.id).toLowerCase().includes(t))
+    ));
+  }, [clientes, q]);
+
+  const cliente = clienteKey ? clientes.find((c) => c.key === clienteKey) : null;
+
+  // Los remitos con saldo del cliente, del más viejo al más nuevo: la deuda
+  // vieja va arriba, que es la que uno quiere terminar de cobrar.
+  const pendientes = useMemoA(() => {
+    if (!cliente) return [];
+    return (cliente.orders || [])
+      .filter((o) => saldoDe(o) > 0 && o.status !== "anulado" && o.paymentStatus !== "anulado")
+      .map((o) => ({ o, saldo: saldoDe(o) }))
+      .sort((a, b) => a.o.ts - b.o.ts);
+  }, [cliente]);
+
+  // Al elegir cliente se precarga el saldo completo de cada remito: el caso
+  // normal es "me pagó todo lo que debía" y se destilda lo que no entró.
+  const elegirCliente = (c) => {
+    setClienteKey(c.key);
+    const pre = {};
+    (c.orders || []).forEach((o) => {
+      const s = saldoDe(o);
+      if (s > 0 && o.status !== "anulado" && o.paymentStatus !== "anulado") pre[o.id] = String(Math.round(s));
+    });
+    setMontos(pre);
+  };
+
+  const montoDe = (id) => Math.max(0, Number(montos[id]) || 0);
+  const total = pendientes.reduce((s, x) => s + montoDe(x.o.id), 0);
+  const lineas = pendientes.filter((x) => montoDe(x.o.id) > 0);
+
+  const setMonto = (id, v) => setMontos((prev) => ({ ...prev, [id]: v }));
+  const marcarTodos = () => {
+    const pre = {};
+    pendientes.forEach(({ o, saldo }) => { pre[o.id] = String(Math.round(saldo)); });
+    setMontos(pre);
+  };
+  const desmarcarTodos = () => setMontos({});
+
+  const registrar = async () => {
+    if (guardando) return;
+    if (!lineas.length) { setError("Marcá al menos un remito con monto mayor a 0."); return; }
+    const fecha = fechaARDe(dia);
+    const tsCobro = parseFechaAR(fecha);
+    const quien = (store.me && (store.me.nombre || store.me.email)) || store.userEmail || "";
+    const excede = lineas.find((x) => montoDe(x.o.id) > x.saldo + 0.5);
+    if (excede && !window.confirm(
+      `El monto para el remito ${(excede.o.remito && excede.o.remito.numero) || excede.o.id} supera su saldo. ` +
+      "Se va a registrar igual y el remito queda pagado de más. ¿Seguir?"
+    )) return;
+
+    setGuardando(true);
+    const guardados = lineas.map(({ o }) => {
+      const pago = {
+        ts: tsCobro,
+        fecha,
+        monto: montoDe(o.id),
+        metodo,
+        comprobante: comprobante.trim(),
+        notas: notas.trim(),
+        registradoPor: quien,
+        registradoTs: Date.now(),
+      };
+      const payments = [...(o.payments || []), pago].map((p) => ({ ...p, monto: Number(p.monto) || 0 }));
+      return Promise.resolve(
+        store.updateOrderPayments(o.id, {
+          payments,
+          paymentStatus: statusTrasPagos(o, payments),
+          adminNotes: o.adminNotes || "",
+        })
+      );
+    });
+
+    // Esto es plata: se espera la confirmación de la base antes de decir que
+    // quedó registrado. Un cobro que solo vivió en memoria desaparece al
+    // recargar y nadie se entera.
+    const res = await Promise.all(guardados);
+    setGuardando(false);
+    const fallaron = res.filter((r) => r && r.ok === false).length;
+    if (fallaron) {
+      // El aviso de red ya lo dio el store: acá queda el detalle de cuántos
+      // renglones entraron y cuántos no, con el modal todavía abierto.
+      setError(`${fallaron} de ${res.length} cobro${res.length !== 1 ? "s" : ""} no se pudo guardar en el servidor. Recargá la página para ver qué quedó registrado y volvé a cargar lo que falte.`);
+      return;
+    }
+    setError("");
+    setListo(true);
+    setTimeout(() => { onDone ? onDone() : onClose(); }, 900);
+  };
+
+  const fechaCorta = (ts) => new Date(ts).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 820 }}>
+        <div className="modal-head">
+          <h3 style={{ fontSize: 20 }}>Registrar cobro</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 18, lineHeight: 1.6 }}>
+            Sirve también para los meses anteriores: poné la fecha en que entró la plata y marcá los remitos que cancela.
+            Cada remito queda con su propio pago, así el historial dice siempre <strong>qué se cobró y de qué remito</strong>.
+          </p>
+
+          {!cliente ? (
+            <>
+              <div className="field">
+                <label>Cliente</label>
+                <input
+                  type="text"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Buscar por nombre, DNI, email o número de remito…"
+                  autoFocus
+                />
+              </div>
+              {filtrados.length === 0 ? (
+                <div style={{ padding: 20, textAlign: "center", color: "var(--ink-3)", fontSize: 13, background: "var(--bg-2)", borderRadius: 8 }}>
+                  {clientes.length === 0 ? "No hay remitos con saldo pendiente." : "Ningún cliente con saldo coincide con la búsqueda."}
+                </div>
+              ) : (
+                <div style={{ maxHeight: 320, overflowY: "auto", border: "1px solid var(--line)", borderRadius: 8 }}>
+                  <table className="tbl">
+                    <thead>
+                      <tr><th>Cliente</th><th style={{ textAlign: "right" }}>Remitos con saldo</th><th style={{ textAlign: "right" }}>Debe</th></tr>
+                    </thead>
+                    <tbody>
+                      {filtrados.slice(0, 60).map((c) => {
+                        const conSaldo = (c.orders || []).filter((o) => saldoDe(o) > 0).length;
+                        return (
+                          <tr key={c.key} style={{ cursor: "pointer" }} onClick={() => elegirCliente(c)}>
+                            <td style={{ fontSize: 13 }}>
+                              <strong>{c.name || "—"}</strong>
+                              {c.dni && <span style={{ color: "var(--ink-3)", fontSize: 11, marginLeft: 6 }}>DNI {c.dni}</span>}
+                            </td>
+                            <td className="mono" style={{ textAlign: "right", fontSize: 12 }}>{conSaldo}</td>
+                            <td className="mono" style={{ textAlign: "right", color: "#c0392b" }}>{fmtPrice(c.totalPending)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <div>
+                  <div style={{ fontSize: 16, fontWeight: 700 }}>{cliente.name || "Cliente"}</div>
+                  <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                    {cliente.dni ? `DNI ${cliente.dni} · ` : ""}Debe {fmtPrice(cliente.totalPending)}
+                  </div>
+                </div>
+                <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => { setClienteKey(null); setMontos({}); }}>Cambiar cliente</button>
+              </div>
+
+              <div className="field-row" style={{ gap: 10, alignItems: "flex-end" }}>
+                <div className="field">
+                  <label>Fecha del cobro</label>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 34 }}>
+                    <CalendarioDia value={dia} onChange={(d) => setDia(d || hoyISO())} />
+                    <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{fechaARDe(dia)}</span>
+                  </div>
+                </div>
+                <div className="field">
+                  <label>Método</label>
+                  <select value={metodo} onChange={(e) => setMetodo(e.target.value)}>
+                    {METODOS_PAGO.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Comprobante (opcional)</label>
+                  <input type="text" value={comprobante} onChange={(e) => setComprobante(e.target.value)} placeholder="Nº de transferencia, recibo…"/>
+                </div>
+              </div>
+
+              <div className="field">
+                <label>Notas (opcional)</label>
+                <input type="text" value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Ej. pagó agosto y septiembre juntos"/>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "18px 0 8px" }}>
+                <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 700 }}>
+                  Qué cancela este cobro
+                </div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button className="btn-ghost" style={{ fontSize: 11, padding: "4px 10px" }} onClick={marcarTodos}>Marcar todo</button>
+                  <button className="btn-ghost" style={{ fontSize: 11, padding: "4px 10px" }} onClick={desmarcarTodos}>Desmarcar</button>
+                </div>
+              </div>
+
+              {pendientes.length === 0 ? (
+                <div style={{ padding: 16, textAlign: "center", color: "var(--ink-3)", fontSize: 13, background: "var(--bg-2)", borderRadius: 8 }}>
+                  Este cliente no tiene remitos con saldo.
+                </div>
+              ) : (
+                <div style={{ maxHeight: 260, overflowY: "auto", border: "1px solid var(--line)", borderRadius: 8 }}>
+                  <table className="tbl">
+                    <thead>
+                      <tr>
+                        <th>Remito</th><th>Fecha</th><th style={{ textAlign: "right" }}>Saldo</th>
+                        <th style={{ textAlign: "right", width: 130 }}>Se imputa</th><th style={{ textAlign: "right" }}>Queda</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pendientes.map(({ o, saldo }) => {
+                        const imputa = montoDe(o.id);
+                        const queda = saldo - imputa;
+                        const viejo = mesDeTs(o.ts) !== mesDeTs(Date.now());
+                        return (
+                          <tr key={o.id}>
+                            <td className="mono" style={{ fontSize: 11 }}>{(o.remito && o.remito.numero) || o.id}</td>
+                            <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                              {fechaCorta(o.ts)}
+                              {viejo && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, textTransform: "uppercase", color: "#1c6cae" }}>{mesLabel(mesDeTs(o.ts))}</span>}
+                            </td>
+                            <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(saldo)}</td>
+                            <td style={{ textAlign: "right" }}>
+                              <input
+                                type="number"
+                                min={0}
+                                value={montos[o.id] || ""}
+                                onChange={(e) => setMonto(o.id, e.target.value)}
+                                placeholder="0"
+                                style={{ width: 120, textAlign: "right", fontSize: 12 }}
+                              />
+                            </td>
+                            <td className="mono" style={{ textAlign: "right", color: queda > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(Math.max(queda, 0))}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--line)" }}>
+                <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)" }}>
+                  Total del cobro · {fechaARDe(dia)}
+                </span>
+                <span className="mono" style={{ fontSize: 19, fontWeight: 800, color: "#2a9d5c" }}>{fmtPrice(total)}</span>
+              </div>
+            </>
+          )}
+          {error && (
+            <div style={{ marginTop: 14, fontSize: 12, color: "#c0392b", background: "var(--bg-2)", border: "1px solid #c0392b", borderRadius: 8, padding: "10px 12px", lineHeight: 1.5 }}>
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          {cliente && (
+            <button className="btn-primary" onClick={registrar} disabled={guardando || listo || !lineas.length}>
+              {listo ? "✓ Registrado" : guardando ? "Guardando…" : `Registrar ${fmtPrice(total)}`}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// El libro de cobranzas, en papel: las mismas filas que se ven en pantalla,
+// con los filtros usados anotados arriba para que el PDF se entienda solo
+// cuando se comparte o se archiva.
+// ---------------------------------------------------------------------
+function cobrosDoc({ periodo, filtros, cobros, resumen, deuda }) {
+  const money = (n) => "$ " + Math.round(Number(n) || 0).toLocaleString("es-AR");
+  const logoUrl = window.location.origin + "/assets/logo-vertical.png";
+  const fechaCorta = (ts) => new Date(ts).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const esc = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  const card = (label, value, color, sub) => `
+    <div style="flex:1;border:1px solid #e2e2e2;border-radius:8px;padding:11px 13px;background:#fafafa">
+      <div style="font-size:9.5px;text-transform:uppercase;letter-spacing:0.08em;color:#888;font-weight:700">${label}</div>
+      <div style="font-size:17px;font-weight:800;font-family:monospace;color:${color || "#222"};margin-top:4px">${value}</div>
+      <div style="font-size:9.5px;color:#888;margin-top:3px">${sub || ""}</div>
+    </div>`;
+
+  const th = (txt, extra) => `<th style="border:1px solid #ddd;padding:6px 9px;font-size:10px;text-transform:uppercase;letter-spacing:0.05em;text-align:left;${extra || ""}">${txt}</th>`;
+  const td = (txt, extra) => `<td style="border:1px solid #ddd;padding:6px 9px;font-size:11.5px;${extra || ""}">${txt}</td>`;
+
+  const filas = (cobros || []).length
+    ? cobros.map((c) => {
+        const detalle = [c.comprobante, c.notas].filter(Boolean).map(esc).join(" · ");
+        const marca = cobroDeMesAnterior(c)
+          ? ` <span style="color:#1c6cae;font-size:9px;font-weight:700;text-transform:uppercase">mes anterior</span>`
+          : "";
+        return `
+      <tr>
+        ${td(fechaCorta(c.ts), "width:74px;font-family:monospace;font-size:11px")}
+        ${td(esc(c.cliente) || "—")}
+        ${td(esc(c.remito), "font-family:monospace;font-size:11px;width:84px")}
+        ${td(fechaCorta(c.tsPedido) + marca, "width:112px")}
+        ${td(esc(c.metodo), "width:92px")}
+        ${td(detalle || "—", "color:#555")}
+        ${td(money(c.monto), `text-align:right;font-family:monospace;${c.esCredito ? "color:#888" : ""}`)}
+      </tr>`;
+      }).join("")
+    : `<tr>${td("Sin cobros en el período.", "color:#888")}${td("")}${td("")}${td("")}${td("")}${td("")}${td("")}</tr>`;
+
+  const body = `
+  <div data-nocut style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #333;padding-bottom:14px;margin-bottom:16px">
+    <div>
+      <div style="font-size:22px;font-weight:800;letter-spacing:0.02em">LIBRO DE COBRANZAS</div>
+      <div style="font-size:13px;font-weight:700;color:#1c6cae;margin-top:4px">${esc(periodo)}</div>
+      <div style="font-size:11px;color:#666;margin-top:6px">
+        ${(cobros || []).length} movimiento${(cobros || []).length !== 1 ? "s" : ""} de cobranza${(filtros || []).length ? ` · Filtros: ${esc((filtros || []).join(" · "))}` : ""}
+      </div>
+    </div>
+    <img src="${logoUrl}" alt="Somos Setas" style="max-height:60px" onerror="this.style.display='none'"/>
+  </div>
+
+  <div data-nocut style="display:flex;gap:9px;margin-bottom:18px">
+    ${card("Cobrado en el período", money(resumen.plata), "#2a9d5c", `${resumen.cantidad} movimientos`)}
+    ${card("De remitos anteriores", money(resumen.anteriores), "#1c6cae", "Cobranza atrasada")}
+    ${card("Crédito aplicado", money(resumen.credito), "#666", "No es plata que entró")}
+    ${card("Pendiente de cobro", money(deuda.monto), deuda.monto > 0 ? "#c0392b" : "#2a9d5c", `${deuda.remitos} remitos con saldo`)}
+  </div>
+
+  <div data-nocut style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#888;font-weight:700;padding-bottom:35px;margin-bottom:-30px">Movimientos de cobranza</div>
+  <table style="width:100%;border-collapse:collapse">
+    <tr style="background:#eee">
+      ${th("Fecha del cobro", "width:88px")}${th("Cliente")}${th("Remito", "width:84px")}${th("Fecha del remito", "width:114px")}${th("Método", "width:92px")}${th("Detalle")}${th("Monto", "text-align:right;width:100px")}
+    </tr>
+    ${filas}
+    <tr>
+      <td colspan="6" style="border:1px solid #ddd;padding:8px 9px;font-size:12px;text-align:right;font-weight:700;background:#fafafa">TOTAL COBRADO (sin notas de crédito)</td>
+      <td style="border:1px solid #ddd;padding:8px 9px;font-size:14px;text-align:right;font-weight:800;font-family:monospace;background:#fafafa">${money(resumen.plata)}</td>
+    </tr>
+  </table>
+
+  <div data-nocut style="margin-top:24px;font-size:10px;color:#999;text-align:center">Generado desde el panel de Somos Setas · ${new Date().toLocaleString("es-AR")}</div>`;
+
+  return { titulo: `Cobranzas - ${periodo}`, body };
+}
+
+function printCobros(params) {
+  printDoc(cobrosDoc(params));
+}
+
+async function downloadCobrosPDF(params) {
+  return downloadDocPDF(cobrosDoc(params), () => printCobros(params));
+}
+
+function FacturacionResumen({ store }) {
   const { periodo, setPeriodo, bounds, activo: periodoActivo, limpiar: limpiarPeriodo } = usePeriodo("mes-actual");
   const [bajando, setBajando] = useStateA(false);
   const meses = useMemoA(() => mesesDePedidos(store.orders), [store.orders]);
@@ -6953,7 +7706,7 @@ function usePeriodo(inicial = PERIODO_DEFECTO) {
  * mismos atajos, el mismo tramo exacto, el mismo día suelto y los mismos meses
  * en todas las secciones.
  */
-function FiltroPeriodo({ periodo, onChange, meses, defecto = PERIODO_DEFECTO }) {
+function FiltroPeriodo({ periodo, onChange, meses, defecto = PERIODO_DEFECTO, ayudaMes = "Los últimos meses con pedidos." }) {
   const rango = rangoPartes(periodo);
   // Vaciar el calendario no deja la sección sin filtro: vuelve al default.
   const volverAlDefecto = (valor) => onChange(valor || defecto);
@@ -6982,7 +7735,7 @@ function FiltroPeriodo({ periodo, onChange, meses, defecto = PERIODO_DEFECTO }) 
       </GrupoFiltro>
 
       {(meses || []).length > 0 && (
-        <GrupoFiltro titulo="Mes" ayuda="Los últimos meses con pedidos.">
+        <GrupoFiltro titulo="Mes" ayuda={ayudaMes}>
           {meses.slice(0, 12).map((ym) => (
             <button key={ym} className={"chip" + (periodo === ym ? " is-active" : "")} onClick={() => onChange(ym)}>{mesLabel(ym)}</button>
           ))}
@@ -8054,7 +8807,7 @@ function AdminShell({ store, section }) {
 Object.assign(window, {
   AdminLogin, AdminSinAcceso, AdminDashboard, AdminProducts, ProductEditor,
   AdminBanners, BannerEditor, AdminOrders, AdminConfig,
-  AdminVentas, AdminFacturacion,
+  AdminVentas, AdminFacturacion, FacturacionResumen, FacturacionCobros, RegistrarCobroModal,
   AdminDiscountCodes, DiscountCodeEditor, AdminShell,
   AdminUsuarios, UserEditor, PermisosPicker,
   AdminClientes, ClienteDetail, ClienteEditor, ClienteNotas, ClienteSearchSelect,

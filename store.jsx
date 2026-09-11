@@ -827,14 +827,20 @@ function useStore() {
     persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar el cambio en el servidor. Revisá tu conexión.") });
   }, []);
 
-  // updateOrderPayments: guarda los datos de pagos (cuenta corriente) dentro del pedido
+  // updateOrderPayments: guarda los datos de pagos (cuenta corriente) dentro del pedido.
+  // Devuelve la promesa de persistOrder ({ok, error}): quien registre un cobro puede
+  // esperarla y recién ahí avisar que quedó guardado, en vez de asumirlo — un pago que
+  // solo vivió en memoria desaparece al recargar y nadie se entera.
   const updateOrderPayments = useCallback((id, paymentData) => {
-    // paymentData: { paymentStatus, payments: [{ ts, monto, metodo, notas }], adminNotes }
+    // paymentData: { paymentStatus, payments: [{ ts, monto, metodo, comprobante, notas }], adminNotes }
     const base = ordersRef.current.find((o) => o.id === id);
-    if (!base) { console.error("❌ Pagos: pedido no encontrado en estado local:", id); return; }
+    if (!base) {
+      console.error("❌ Pagos: pedido no encontrado en estado local:", id);
+      return Promise.resolve({ ok: false, error: { message: "Pedido no encontrado: " + id } });
+    }
     const updated = { ...base, ...paymentData };
     commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
-    persistOrder(updated, { onError: () => alert("⚠️ No se pudieron guardar los pagos en el servidor. Revisá tu conexión.") });
+    return persistOrder(updated, { onError: () => alert("⚠️ No se pudieron guardar los pagos en el servidor. Revisá tu conexión.") });
   }, []);
 
   // updateOrderCreditNotes: guarda las notas de crédito emitidas dentro del pedido.
