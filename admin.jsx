@@ -6583,7 +6583,7 @@ function GeneralPaymentModal({ customer, orders, store, onClose, onDone }) {
 // y tipo de cliente) y el listado de remitos del período. El listado va sin el
 // detalle de qué se pidió en cada remito —para eso está la ficha del pedido—:
 // número, estado del remito, estado del pago, fecha y monto.
-function facturacionDoc({ periodo, data }) {
+function facturacionDoc({ periodo, data, sufijo = "del período", etiquetaAnteriores = "Faltante de remitos anteriores" }) {
   const money = (n) => "$ " + Math.round(Number(n) || 0).toLocaleString("es-AR");
   const logoUrl = window.location.origin + "/assets/logo-vertical.png";
   const fechaCorta = (ts) => new Date(ts).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
@@ -6662,10 +6662,10 @@ function facturacionDoc({ periodo, data }) {
   </div>
 
   <div data-nocut style="display:flex;gap:9px;margin-bottom:18px">
-    ${card("Facturado", money(data.facturado), "#222", `${data.vigentesCount} pedidos`)}
-    ${card("Ingresó en el período", money(data.ingresado), "#2a9d5c", data.ingresadoDeAnteriores > 0 ? `${money(data.ingresadoDeAnteriores)} de meses anteriores` : "todo de este período")}
-    ${card("Por cobrar de estos remitos", money(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar · ${data.parcialCount} parciales`)}
-    ${card("Anulado", money(data.anuladoMonto), "#8a8a8a", `${data.anuladosCount} pedido${data.anuladosCount !== 1 ? "s" : ""} anulado${data.anuladosCount !== 1 ? "s" : ""}`)}
+    ${card("Facturación " + sufijo, money(data.facturado), "#222", `${data.vigentesCount} pedido${data.vigentesCount !== 1 ? "s" : ""}`)}
+    ${card("Pagado " + sufijo, money(data.pagadoDelPeriodo), "#2a9d5c", `${data.pctCobrado}% de lo facturado`)}
+    ${card("Faltante " + sufijo, money(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar · ${data.parcialCount} parciales`)}
+    ${card(etiquetaAnteriores, money(data.faltanteAnteriores), data.faltanteAnteriores > 0 ? "#c0392b" : "#2a9d5c", `${data.remitosAnterioresConSaldo} remitos con saldo de antes`)}
   </div>
 
   <div data-nocut style="border:1px solid #e2e2e2;border-radius:8px;padding:10px 13px;margin-bottom:18px;font-size:11.5px;color:#444;line-height:1.55;background:#fff">
@@ -6673,6 +6673,7 @@ function facturacionDoc({ periodo, data }) {
     <strong style="font-family:monospace">${money(data.ingresadoDelMes)}</strong> de remitos del propio período y
     <strong style="font-family:monospace;color:#1c6cae">${money(data.ingresadoDeAnteriores)}</strong> de remitos de meses anteriores.
     ${data.creditoAplicado > 0 ? `Aparte se aplicaron <strong style="font-family:monospace">${money(data.creditoAplicado)}</strong> en notas de crédito, que descuentan saldo pero no son plata.` : ""}
+    ${data.anuladosCount > 0 ? `Se anul${data.anuladosCount !== 1 ? "aron" : "ó"} <strong>${data.anuladosCount}</strong> pedido${data.anuladosCount !== 1 ? "s" : ""} por <strong style="font-family:monospace">${money(data.anuladoMonto)}</strong>, que no cuenta${data.anuladosCount !== 1 ? "n" : ""} en ningún total.` : ""}
   </div>
 
   <div data-nocut style="display:flex;gap:14px;margin-bottom:20px">
@@ -7401,6 +7402,14 @@ function FacturacionResumen({ store, onVerCobros }) {
 
   const periodoLabel = () => labelDePeriodo(periodo);
 
+  // Las tarjetas dicen "mes actual" cuando se está mirando el mes en curso, que
+  // es el caso normal; con cualquier otro recorte pasan a decir "del período"
+  // para no mentir (el filtro también acepta un mes viejo, un día o un tramo).
+  const esMesEnCurso = periodo === "mes-actual";
+  const esMesEntero = esMesEnCurso || periodo === "mes-anterior" || /^\d{4}-\d{2}$/.test(periodo);
+  const sufijoPeriodo = esMesEnCurso ? "mes actual" : "del período";
+  const etiquetaAnteriores = esMesEntero ? "Faltante meses anteriores" : "Faltante de remitos anteriores";
+
   const data = useMemoA(() => {
     const inPeriod = (store.orders || []).filter(o => {
       // El consumo interno no es plata que entra ni que se deba: descuenta
@@ -7451,6 +7460,26 @@ function FacturacionResumen({ store, onVerCobros }) {
 
     const anuladoMonto = anulados.reduce((s, o) => s + (Number(o.total) || 0), 0);
 
+    // La deuda que viene de ANTES del período: remitos viejos que todavía no se
+    // terminaron de cobrar. No entra en ninguna cuenta del mes — es justamente
+    // lo que hay que salir a cobrar aparte.
+    let faltanteAnteriores = 0, remitosAnterioresConSaldo = 0;
+    if (bounds) {
+      (store.orders || []).forEach(o => {
+        if (o.consumoInterno || o.status === "anulado" || o.paymentStatus === "anulado") return;
+        if ((Number(o.ts) || 0) >= bounds.from) return;
+        const saldo = saldoDe(o);
+        if (saldo <= 0) return;
+        faltanteAnteriores += saldo;
+        remitosAnterioresConSaldo++;
+      });
+    }
+
+    // Lo cobrado de los remitos del período. Se despeja del faltante para que
+    // las tarjetas cierren siempre: facturado = pagado + faltante.
+    const pagadoDelPeriodo = Math.max(facturado - porCobrar, 0);
+    const pctCobrado = facturado > 0 ? Math.round((pagadoDelPeriodo / facturado) * 100) : 0;
+
     // El listado del período: un renglón por remito, sin abrir qué se pidió en
     // cada uno. Para eso está la ficha del pedido; acá se mira plata y estado.
     const remitos = inPeriod
@@ -7473,7 +7502,8 @@ function FacturacionResumen({ store, onVerCobros }) {
       });
 
     return {
-      facturado, porCobrar,
+      facturado, porCobrar, pagadoDelPeriodo, pctCobrado,
+      faltanteAnteriores, remitosAnterioresConSaldo,
       ingresado, ingresadoDeAnteriores, ingresadoDelMes: ingresado - ingresadoDeAnteriores,
       creditoAplicado, cobrosAnteriores, cobrosCount: cobros.length,
       anuladoMonto, anuladosCount: anulados.length, vigentesCount: vigentes.length,
@@ -7494,7 +7524,7 @@ function FacturacionResumen({ store, onVerCobros }) {
   const descargar = async () => {
     if (bajando) return;
     setBajando(true);
-    try { await downloadFacturacionPDF({ periodo: periodoLabel(), data }); }
+    try { await downloadFacturacionPDF({ periodo: periodoLabel(), data, sufijo: sufijoPeriodo, etiquetaAnteriores }); }
     finally { setBajando(false); }
   };
 
@@ -7523,17 +7553,17 @@ function FacturacionResumen({ store, onVerCobros }) {
         </div>
       </div>
 
-      {/* Tarjetas principales. "Facturado" y "Por cobrar" miran los REMITOS del
-          período; "Ingresó" mira la PLATA por su fecha de entrada. Son dos ejes
-          distintos a propósito: el mes se cierra por lo que entró en caja. */}
+      {/* Las tres primeras tarjetas cierran entre sí —lo facturado se parte en
+          lo que ya se cobró de esos mismos remitos y lo que falta— y la cuarta
+          es la deuda que quedó colgada de antes. La plata que entró en total
+          (incluida la cobranza vieja) se lee en el cartel de abajo. */}
       <div className="stat-grid">
-        {card("Facturado", fmtPrice(data.facturado), "var(--ink)", `${data.vigentesCount} pedidos · ${periodoLabel()}`)}
-        {card("Ingresó en el período", fmtPrice(data.ingresado), "#2a9d5c",
-          data.ingresadoDeAnteriores > 0
-            ? `${fmtPrice(data.ingresadoDeAnteriores)} de remitos de meses anteriores`
-            : `${data.cobrosCount} cobro${data.cobrosCount !== 1 ? "s" : ""} · todo de este período`)}
-        {card("Por cobrar de estos remitos", fmtPrice(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar · ${data.parcialCount} parciales`)}
-        {card("Anulado", fmtPrice(data.anuladoMonto), "var(--ink-3)", `${data.anuladosCount} pedido${data.anuladosCount !== 1 ? "s" : ""} anulado${data.anuladosCount !== 1 ? "s" : ""}`)}
+        {card(`Facturación ${sufijoPeriodo}`, fmtPrice(data.facturado), "var(--ink)", `${data.vigentesCount} pedido${data.vigentesCount !== 1 ? "s" : ""}${data.anuladosCount ? ` · ${data.anuladosCount} anulado${data.anuladosCount !== 1 ? "s" : ""} por ${fmtPrice(data.anuladoMonto)}` : ""}`)}
+        {card(`Pagado ${sufijoPeriodo}`, fmtPrice(data.pagadoDelPeriodo), "#2a9d5c",
+          `${data.pagadosCount} pagado${data.pagadosCount !== 1 ? "s" : ""} · ${data.parcialCount} parcial${data.parcialCount !== 1 ? "es" : ""} · ${data.pctCobrado}% de lo facturado`)}
+        {card(`Faltante ${sufijoPeriodo}`, fmtPrice(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar · ${data.parcialCount} parcial${data.parcialCount !== 1 ? "es" : ""}`)}
+        {card(etiquetaAnteriores, fmtPrice(data.faltanteAnteriores), data.faltanteAnteriores > 0 ? "#c0392b" : "#2a9d5c",
+          `${data.remitosAnterioresConSaldo} remito${data.remitosAnterioresConSaldo !== 1 ? "s" : ""} con saldo de antes`)}
       </div>
 
       {/* La cuenta del cierre, en una línea: lo que se facturó no es lo que
@@ -7545,6 +7575,7 @@ function FacturacionResumen({ store, onVerCobros }) {
             {" "}<strong className="mono">{fmtPrice(data.ingresadoDelMes)}</strong> de remitos del propio período
             {" "}y <strong className="mono" style={{ color: "#1c6cae" }}>{fmtPrice(data.ingresadoDeAnteriores)}</strong> de remitos de meses anteriores.
             {data.creditoAplicado > 0 && <> Aparte se aplicaron <strong className="mono">{fmtPrice(data.creditoAplicado)}</strong> en notas de crédito, que descuentan saldo pero no son plata.</>}
+            {data.anuladosCount > 0 && <> Se anul{data.anuladosCount !== 1 ? "aron" : "ó"} <strong>{data.anuladosCount}</strong> pedido{data.anuladosCount !== 1 ? "s" : ""} por <strong className="mono">{fmtPrice(data.anuladoMonto)}</strong>, que no cuenta{data.anuladosCount !== 1 ? "n" : ""} en ningún total.</>}
           </span>
           {onVerCobros && (
             <button className="btn-ghost" style={{ fontSize: 12 }} onClick={onVerCobros}>Ver los cobros uno por uno →</button>
