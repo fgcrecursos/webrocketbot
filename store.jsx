@@ -8,6 +8,11 @@ const { useState, useEffect, useMemo, useRef, useCallback } = React;
 const fmtPrice = (n) => "$ " + Math.round(n).toLocaleString("es-AR");
 const slug = (s) => s.toString().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Normaliza para b\u00fasquedas: min\u00fasculas y SIN tildes ("C\u00e1psulas" == "Capsulas").
+// REGLA DEL SITIO: ningún buscador compara texto a mano. Todo campo de búsqueda
+// —tienda y panel: productos, pedidos, clientes, control de pagos, cobranzas,
+// ventas, remitos— pasa la consulta Y el texto donde busca por acá, así da igual
+// cómo se escriba: "gomez" encuentra "Gómez" y "MAIPU" encuentra "Maipú".
+// Si aparece un buscador nuevo, usá esto y no un `.toLowerCase()` pelado.
 const searchNormalize = (s) => (s == null ? "" : s.toString()).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
 // A partir de cu\u00e1ntas unidades disponibles se avisa "\u00faltimas N". Por encima de

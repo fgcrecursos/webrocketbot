@@ -447,7 +447,8 @@ function AdminProducts({ store }) {
 
   const filtered = store.products.filter((p) => {
     if (filter !== "all" && p.category !== filter) return false;
-    if (search && !p.name.toLowerCase().includes(search.toLowerCase())) return false;
+    // Ignora tildes: "limon" encuentra "Limón" y al revés (ver searchNormalize).
+    if (search && !searchNormalize(p.name).includes(searchNormalize(search))) return false;
     return true;
   });
 
@@ -4030,7 +4031,7 @@ function AdminClientes({ store }) {
   }, [customers]);
 
   const filtered = useMemoA(() => {
-    const q = search.trim().toLowerCase();
+    const q = searchNormalize(search.trim()); // ignora tildes
     let list = enRango.filter((c) => {
       if (fEstado === "activos"   && !c.activo) return false;
       if (fEstado === "inactivos" &&  c.activo) return false;
@@ -4046,7 +4047,7 @@ function AdminClientes({ store }) {
         c.name, c.dni, c.email, c.contact, c.city, c.provincia, c.razonSocial,
         c.instagram, c.notasCliente, c.tags.join(" "),
         (c.notasLog || []).map((n) => n.texto).join(" "),
-      ].some((v) => (v || "").toString().toLowerCase().includes(q));
+      ].some((v) => searchNormalize(v).includes(q));
     });
     const dir = orden.dir === "asc" ? 1 : -1;
     const val = (c) => {
@@ -6762,7 +6763,7 @@ function FacturacionCobros({ store }) {
   const metodos = useMemoA(() => Array.from(new Set(todos.map((c) => c.metodo))).sort(), [todos]);
 
   const filtrados = useMemoA(() => {
-    const q = search.trim().toLowerCase();
+    const q = searchNormalize(search.trim()); // ignora tildes
     return todos.filter((c) => {
       if (!enPeriodo(c.ts, bounds)) return false;
       if (metodoF !== "todos" && c.metodo !== metodoF) return false;
@@ -6772,7 +6773,7 @@ function FacturacionCobros({ store }) {
       if (origenF === "delMes" && cobroDeMesAnterior(c)) return false;
       if (!q) return true;
       return [c.cliente, c.dni, c.remito, c.metodo, c.comprobante, c.notas]
-        .some((v) => String(v || "").toLowerCase().includes(q));
+        .some((v) => searchNormalize(v).includes(q));
     });
   }, [todos, bounds, metodoF, claseF, origenF, search]);
 
@@ -7028,12 +7029,12 @@ function RegistrarCobroModal({ store, onClose, onDone }) {
   ), [store.orders]);
 
   const filtrados = useMemoA(() => {
-    const t = q.trim().toLowerCase();
+    const t = searchNormalize(q.trim()); // ignora tildes
     if (!t) return clientes;
     return clientes.filter((c) => (
-      [c.name, c.dni, c.email].some((v) => String(v || "").toLowerCase().includes(t))
+      [c.name, c.dni, c.email].some((v) => searchNormalize(v).includes(t))
       // También se encuentra un cliente tipeando el número de su remito
-      || (c.orders || []).some((o) => String((o.remito && o.remito.numero) || o.id).toLowerCase().includes(t))
+      || (c.orders || []).some((o) => searchNormalize((o.remito && o.remito.numero) || o.id).includes(t))
     ));
   }, [clientes, q]);
 
