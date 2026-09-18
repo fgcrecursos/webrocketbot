@@ -1490,6 +1490,66 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect, lista = 
   );
 }
 
+// =====================================================================
+// STOCK LINK SEARCH SELECT — vincular un renglón sin catálogo con el inventario
+// =====================================================================
+// Para las líneas del remito que NO están en el catálogo de la tienda (venta
+// suelta fuera de los productos web: materia prima por peso, algo sin
+// presentación fija). Busca directo contra st_items —el inventario de
+// https://somos-setas-stock.vercel.app, mismo proyecto de Supabase— para que
+// esa línea también descuente stock al confirmar el remito, sin pasar por
+// st_sku_map (que solo conoce el catálogo web). Ver stock_remito_directo.sql.
+function StockItemSearchSelect({ stockItems, onSelect }) {
+  const [q, setQ] = useStateA("");
+  const [open, setOpen] = useStateA(false);
+
+  const options = useMemoA(() => {
+    const nq = searchNormalize(q.trim());
+    if (!nq) return [];
+    return (stockItems || [])
+      .filter((it) => searchNormalize(`${it.nombre} ${it.codigo}`).includes(nq))
+      .slice(0, 20);
+  }, [stockItems, q]);
+
+  return (
+    <div style={{ position: "relative", marginTop: 4 }}>
+      <input
+        type="text"
+        value={q}
+        onChange={(e) => { setQ(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        placeholder="Vincular con un ítem del stock (opcional)…"
+        style={{ fontSize: 11.5, width: "100%", color: "var(--ink-3)", border: "1px dashed var(--line-2)", background: "transparent" }}
+      />
+      {open && options.length > 0 && (
+        <div style={{
+          position: "absolute", top: "100%", left: 0, right: 0, zIndex: 60,
+          background: "white", border: "1px solid var(--line-2)", borderRadius: 6,
+          boxShadow: "0 8px 24px rgba(0,0,0,0.18)", maxHeight: 260, overflowY: "auto",
+        }}>
+          {options.map((it) => (
+            <div
+              key={it.categoria + "::" + it.codigo}
+              onMouseDown={(e) => { e.preventDefault(); onSelect(it); setQ(""); setOpen(false); }}
+              style={{
+                padding: "8px 12px", cursor: "pointer", fontSize: 12.5,
+                borderBottom: "1px solid #f0f0f0",
+                display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10,
+              }}
+            >
+              <span>{it.nombre} <span style={{ color: "var(--ink-3)", fontFamily: "var(--mono)" }}>{it.codigo}</span></span>
+              <span style={{ color: "var(--ink-3)", flexShrink: 0, fontSize: 11.5 }}>
+                {it.actual}{it.data && it.data.unidad ? " " + it.data.unidad : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Buscador de CLIENTES para el remito. Igual que el de productos: se puede escribir
 // un cliente nuevo a mano, y el dropdown lista los que ya compraron (derivados de
 // los pedidos con groupCustomersFromOrders). Elegir uno completa todos sus datos.
@@ -1663,6 +1723,19 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     ""
   );
   const [items, setItems] = useStateA(initItems);
+  // Inventario del stock (st_items), para vincular renglones sin catálogo web.
+  // Se trae una sola vez al abrir el remito; si la cuenta logueada no tiene
+  // acceso a la plataforma de stock (RLS) simplemente queda vacío y el
+  // buscador de vínculo no encuentra nada — no rompe el remito.
+  const [stockItems, setStockItems] = useStateA([]);
+  useEffectA(() => {
+    let cancelado = false;
+    window.sb.from("st_items").select("categoria,codigo,nombre,actual,data")
+      .then(({ data, error }) => {
+        if (!cancelado && !error && data) setStockItems(data);
+      });
+    return () => { cancelado = true; };
+  }, []);
   // Lista de precios del remito manual. No aplica a los remitos que vienen de un
   // pedido web: ahí los precios son los que el cliente ya pagó en la tienda.
   const [lista, setLista] = useStateA(() => {
@@ -1773,6 +1846,15 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     ? (field === "desc" ? { ...i, desc: val, productId: "", presId: "" } : { ...i, [field]: val })
     : i));
 
+  // Vincula (o desvincula) un renglón sin catálogo con un ítem del inventario
+  // del stock, para que la venta suelta también descuente al confirmar.
+  const linkStock = (itemId, stockItem) => setItems((prev) => prev.map((i) => i.id === itemId
+    ? { ...i, stockCategoria: stockItem.categoria, stockCodigo: stockItem.codigo, stockNombre: stockItem.nombre }
+    : i));
+  const unlinkStock = (itemId) => setItems((prev) => prev.map((i) => i.id === itemId
+    ? { ...i, stockCategoria: "", stockCodigo: "", stockNombre: "" }
+    : i));
+
   const quickFill = (itemId, productId, presId) => {
     const prod = store.products.find((p) => p.id === productId);
     if (!prod) return;
@@ -1840,12 +1922,15 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   // productId/presId se conservan cuando la línea salió del catálogo (las carga
   // el buscador rápido): son la única forma que tiene el sistema de stock de
   // saber QUÉ ítem del inventario descontar cuando el pedido se confirma. Las
-  // líneas escritas a mano no tienen catálogo detrás y van vacías; esas no
+  // líneas escritas a mano no tienen catálogo detrás; si además no se
+  // vincularon a mano con stockCategoria/stockCodigo (buscador de abajo), no
   // descuentan stock y aparecen listadas en Pedidos → Líneas sin vincular.
   const orderItemsFromRemito = () => cleanItems().map((i) => ({
     productId: i.productId || "", presId: i.presId || "",
     productName: i.desc || "—", presLabel: "",
     price: Number(i.unitario) || 0, qty: Number(i.cant) || 0,
+    // Vínculo directo con el inventario del stock (líneas sin catálogo web).
+    stockCategoria: i.stockCategoria || "", stockCodigo: i.stockCodigo || "",
   }));
 
   const handleSave = () => {
@@ -2155,6 +2240,19 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
                     onChangeText={(text) => updateItem(item.id, "desc", text)}
                     onSelect={(pid, prid) => quickFill(item.id, pid, prid)}
                   />
+                  {/* Solo para líneas sin catálogo web: esas no descuentan stock */}
+                  {/* solo con vincularlas directo a un ítem del inventario.     */}
+                  {!item.productId && (
+                    item.stockCategoria && item.stockCodigo ? (
+                      <div style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--primary)", fontWeight: 600 }}>
+                        <span>📦 Vinculado al stock: {item.stockNombre || item.stockCodigo} ({item.stockCodigo})</span>
+                        <button type="button" onClick={() => unlinkStock(item.id)} title="Desvincular"
+                          style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 13, lineHeight: 1 }}>×</button>
+                      </div>
+                    ) : (
+                      <StockItemSearchSelect stockItems={stockItems} onSelect={(it) => linkStock(item.id, it)} />
+                    )
+                  )}
                 </div>
                 <input type="number" value={item.cant} min="1"
                   onChange={(e) => updateItem(item.id, "cant", e.target.value)}
