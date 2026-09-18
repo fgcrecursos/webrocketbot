@@ -1504,6 +1504,8 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect, lista = 
 function StockItemSearchSelect({ stockItems, onSelect }) {
   const [q, setQ] = useStateA("");
   const [open, setOpen] = useStateA(false);
+  const [rect, setRect] = useStateA(null);
+  const inputRef = React.useRef(null);
 
   const options = useMemoA(() => {
     const nq = searchNormalize(q.trim());
@@ -1513,9 +1515,33 @@ function StockItemSearchSelect({ stockItems, onSelect }) {
       .slice(0, 20);
   }, [stockItems, q]);
 
+  // El renglón del remito recorta con overflow:hidden (para las esquinas
+  // redondeadas de la tabla) y el modal entero scrollea: un dropdown con
+  // position:absolute quedaría cortado ahí adentro. Con position:fixed y la
+  // posición medida en vivo (mismo truco que ProductSearchSelect) escapa de
+  // ambos y siempre se ve completo, sin importar dónde esté la fila.
+  useEffectA(() => {
+    if (!open) return;
+    const medir = () => { if (inputRef.current) setRect(inputRef.current.getBoundingClientRect()); };
+    medir();
+    window.addEventListener("resize", medir);
+    window.addEventListener("scroll", medir, true);
+    return () => {
+      window.removeEventListener("resize", medir);
+      window.removeEventListener("scroll", medir, true);
+    };
+  }, [open, q]);
+
+  const dropdownStyle = rect ? {
+    position: "fixed", top: rect.bottom + 2, left: rect.left, width: rect.width,
+    zIndex: 9999, background: "white", border: "1px solid var(--line-2)", borderRadius: 6,
+    boxShadow: "0 8px 24px rgba(0,0,0,0.18)", maxHeight: 260, overflowY: "auto",
+  } : { display: "none" };
+
   return (
     <div style={{ position: "relative", marginTop: 4 }}>
       <input
+        ref={inputRef}
         type="text"
         value={q}
         onChange={(e) => { setQ(e.target.value); setOpen(true); }}
@@ -1525,11 +1551,7 @@ function StockItemSearchSelect({ stockItems, onSelect }) {
         style={{ fontSize: 11.5, width: "100%", color: "var(--ink-3)", border: "1px dashed var(--line-2)", background: "transparent" }}
       />
       {open && options.length > 0 && (
-        <div style={{
-          position: "absolute", top: "100%", left: 0, right: 0, zIndex: 60,
-          background: "white", border: "1px solid var(--line-2)", borderRadius: 6,
-          boxShadow: "0 8px 24px rgba(0,0,0,0.18)", maxHeight: 260, overflowY: "auto",
-        }}>
+        <div style={dropdownStyle}>
           {options.map((it) => (
             <div
               key={it.categoria + "::" + it.codigo}
