@@ -1726,15 +1726,19 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   );
   const [items, setItems] = useStateA(initItems);
   // Inventario del stock (st_items), para vincular renglones sin catálogo web.
-  // Se trae una sola vez al abrir el remito; si la cuenta logueada no tiene
-  // acceso a la plataforma de stock (RLS) simplemente queda vacío y el
-  // buscador de vínculo no encuentra nada — no rompe el remito.
+  // Se trae una sola vez al abrir el remito. Si la cuenta logueada no tiene
+  // acceso a la plataforma de stock (no está en st_users, o RLS la bloquea),
+  // el buscador de vínculo se queda sin resultados para siempre — por eso se
+  // guarda el error, para avisarlo en la fila en vez de fallar en silencio.
   const [stockItems, setStockItems] = useStateA([]);
+  const [stockItemsError, setStockItemsError] = useStateA(null);
   useEffectA(() => {
     let cancelado = false;
     window.sb.from("st_items").select("categoria,codigo,nombre,actual,data")
       .then(({ data, error }) => {
-        if (!cancelado && !error && data) setStockItems(data);
+        if (cancelado) return;
+        if (error) setStockItemsError(error.message);
+        else if (data) setStockItems(data);
       });
     return () => { cancelado = true; };
   }, []);
@@ -2257,7 +2261,15 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
                   {/* Solo para líneas sin catálogo web: por defecto esas no       */}
                   {/* descuentan stock, salvo que se les cargue qué consumen acá.  */}
                   {!item.productId && (
-                    <div style={{ marginTop: 4 }}>
+                    <div style={{ marginTop: 6, padding: "7px 9px", background: "var(--primary-soft)", border: "1px dashed var(--line-2)", borderRadius: 8 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.03em", marginBottom: 5 }}>
+                        No está en el catálogo — ¿qué usó del stock?
+                      </div>
+                      {(item.stockComponentes || []).length === 0 && (
+                        <p style={{ margin: "0 0 6px", fontSize: 11.5, color: "#b45309", fontWeight: 600 }}>
+                          ⚠️ Si no agregás nada acá, esta venta no descuenta stock.
+                        </p>
+                      )}
                       {(item.stockComponentes || []).map((c, idx) => (
                         <div key={c.categoria + "::" + c.codigo} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--primary)", fontWeight: 600, marginBottom: 3 }}>
                           <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -2276,6 +2288,12 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
                         </div>
                       ))}
                       <StockItemSearchSelect stockItems={stockItems} onSelect={(it) => addComponente(item.id, it)} />
+                      {stockItemsError && (
+                        <p style={{ margin: "6px 0 0", fontSize: 11, color: "#b91c1c" }}>
+                          No se pudo cargar el inventario del stock ({stockItemsError}). Puede ser que tu
+                          usuario no tenga acceso a la plataforma de stock — avisale a Franco.
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
