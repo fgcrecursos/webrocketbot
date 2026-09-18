@@ -1494,11 +1494,13 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect, lista = 
 // STOCK LINK SEARCH SELECT — vincular un renglón sin catálogo con el inventario
 // =====================================================================
 // Para las líneas del remito que NO están en el catálogo de la tienda (venta
-// suelta fuera de los productos web: materia prima por peso, algo sin
-// presentación fija). Busca directo contra st_items —el inventario de
-// https://somos-setas-stock.vercel.app, mismo proyecto de Supabase— para que
-// esa línea también descuente stock al confirmar el remito, sin pasar por
-// st_sku_map (que solo conoce el catálogo web). Ver stock_remito_directo.sql.
+// suelta fuera de los productos web: se armó con materia prima e insumos
+// sueltos, sin que el producto terminado esté registrado). Busca directo
+// contra st_items —el inventario de https://somos-setas-stock.vercel.app,
+// mismo proyecto de Supabase— para armarle a esa línea una receta ad-hoc
+// (uno o más ítems, cada uno con su cantidad por unidad vendida) y que
+// descuente stock al confirmar el remito, sin pasar por st_sku_map (que solo
+// conoce el catálogo web). Ver supabase/stock_remito_receta_2026-09-18.sql.
 function StockItemSearchSelect({ stockItems, onSelect }) {
   const [q, setQ] = useStateA("");
   const [open, setOpen] = useStateA(false);
@@ -1519,7 +1521,7 @@ function StockItemSearchSelect({ stockItems, onSelect }) {
         onChange={(e) => { setQ(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder="Vincular con un ítem del stock (opcional)…"
+        placeholder="+ Agregar lo que se usó del stock (opcional)…"
         style={{ fontSize: 11.5, width: "100%", color: "var(--ink-3)", border: "1px dashed var(--line-2)", background: "transparent" }}
       />
       {open && options.length > 0 && (
@@ -1846,13 +1848,21 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     ? (field === "desc" ? { ...i, desc: val, productId: "", presId: "" } : { ...i, [field]: val })
     : i));
 
-  // Vincula (o desvincula) un renglón sin catálogo con un ítem del inventario
-  // del stock, para que la venta suelta también descuente al confirmar.
-  const linkStock = (itemId, stockItem) => setItems((prev) => prev.map((i) => i.id === itemId
-    ? { ...i, stockCategoria: stockItem.categoria, stockCodigo: stockItem.codigo, stockNombre: stockItem.nombre }
+  // Receta ad-hoc de un renglón sin catálogo: uno o más ítems del inventario
+  // (materia prima, insumos, etiquetas…) que esa venta suelta consume, cada
+  // uno con su cantidad POR UNIDAD vendida de la línea (igual criterio que
+  // la receta de un producto: al confirmar se multiplica por item.cant).
+  const addComponente = (itemId, stockItem) => setItems((prev) => prev.map((i) => {
+    if (i.id !== itemId) return i;
+    const actuales = i.stockComponentes || [];
+    if (actuales.some((c) => c.categoria === stockItem.categoria && c.codigo === stockItem.codigo)) return i;
+    return { ...i, stockComponentes: [...actuales, { categoria: stockItem.categoria, codigo: stockItem.codigo, nombre: stockItem.nombre, cantidad: 1 }] };
+  }));
+  const quitarComponente = (itemId, idx) => setItems((prev) => prev.map((i) => i.id === itemId
+    ? { ...i, stockComponentes: (i.stockComponentes || []).filter((_, k) => k !== idx) }
     : i));
-  const unlinkStock = (itemId) => setItems((prev) => prev.map((i) => i.id === itemId
-    ? { ...i, stockCategoria: "", stockCodigo: "", stockNombre: "" }
+  const setCantidadComponente = (itemId, idx, val) => setItems((prev) => prev.map((i) => i.id === itemId
+    ? { ...i, stockComponentes: (i.stockComponentes || []).map((c, k) => k === idx ? { ...c, cantidad: val } : c) }
     : i));
 
   const quickFill = (itemId, productId, presId) => {
@@ -1922,15 +1932,19 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   // productId/presId se conservan cuando la línea salió del catálogo (las carga
   // el buscador rápido): son la única forma que tiene el sistema de stock de
   // saber QUÉ ítem del inventario descontar cuando el pedido se confirma. Las
-  // líneas escritas a mano no tienen catálogo detrás; si además no se
-  // vincularon a mano con stockCategoria/stockCodigo (buscador de abajo), no
+  // líneas escritas a mano no tienen catálogo detrás; si además no se les
+  // cargó una receta ad-hoc (stockComponentes, buscador de abajo), no
   // descuentan stock y aparecen listadas en Pedidos → Líneas sin vincular.
   const orderItemsFromRemito = () => cleanItems().map((i) => ({
     productId: i.productId || "", presId: i.presId || "",
     productName: i.desc || "—", presLabel: "",
     price: Number(i.unitario) || 0, qty: Number(i.cant) || 0,
-    // Vínculo directo con el inventario del stock (líneas sin catálogo web).
-    stockCategoria: i.stockCategoria || "", stockCodigo: i.stockCodigo || "",
+    // Receta ad-hoc: ítems del inventario que consume esta línea sin catálogo
+    // web (venta suelta de materia prima/insumos), cada uno con su cantidad
+    // POR UNIDAD vendida.
+    stockComponentes: (i.stockComponentes || []).map((c) => ({
+      categoria: c.categoria, codigo: c.codigo, cantidad: Number(c.cantidad) || 0,
+    })),
   }));
 
   const handleSave = () => {
@@ -2240,18 +2254,29 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
                     onChangeText={(text) => updateItem(item.id, "desc", text)}
                     onSelect={(pid, prid) => quickFill(item.id, pid, prid)}
                   />
-                  {/* Solo para líneas sin catálogo web: esas no descuentan stock */}
-                  {/* solo con vincularlas directo a un ítem del inventario.     */}
+                  {/* Solo para líneas sin catálogo web: por defecto esas no       */}
+                  {/* descuentan stock, salvo que se les cargue qué consumen acá.  */}
                   {!item.productId && (
-                    item.stockCategoria && item.stockCodigo ? (
-                      <div style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--primary)", fontWeight: 600 }}>
-                        <span>📦 Vinculado al stock: {item.stockNombre || item.stockCodigo} ({item.stockCodigo})</span>
-                        <button type="button" onClick={() => unlinkStock(item.id)} title="Desvincular"
-                          style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 13, lineHeight: 1 }}>×</button>
-                      </div>
-                    ) : (
-                      <StockItemSearchSelect stockItems={stockItems} onSelect={(it) => linkStock(item.id, it)} />
-                    )
+                    <div style={{ marginTop: 4 }}>
+                      {(item.stockComponentes || []).map((c, idx) => (
+                        <div key={c.categoria + "::" + c.codigo} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--primary)", fontWeight: 600, marginBottom: 3 }}>
+                          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            📦 {c.nombre || c.codigo} <span style={{ color: "var(--ink-3)", fontWeight: 400 }}>({c.codigo})</span>
+                          </span>
+                          <span style={{ color: "var(--ink-3)", fontWeight: 400, flexShrink: 0 }}>×</span>
+                          <input
+                            type="number" min="0" step="any" value={c.cantidad}
+                            onChange={(e) => setCantidadComponente(item.id, idx, e.target.value)}
+                            title="Cantidad que consume por cada unidad vendida de esta línea"
+                            style={{ width: 56, fontSize: 11.5, padding: "2px 4px", flexShrink: 0 }}
+                          />
+                          <span style={{ color: "var(--ink-3)", fontWeight: 400, flexShrink: 0, whiteSpace: "nowrap" }}>por unidad</span>
+                          <button type="button" onClick={() => quitarComponente(item.id, idx)} title="Quitar"
+                            style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 13, lineHeight: 1, flexShrink: 0 }}>×</button>
+                        </div>
+                      ))}
+                      <StockItemSearchSelect stockItems={stockItems} onSelect={(it) => addComponente(item.id, it)} />
+                    </div>
                   )}
                 </div>
                 <input type="number" value={item.cant} min="1"
