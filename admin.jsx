@@ -2076,7 +2076,14 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
               <input
                 type="checkbox"
                 checked={consumoInterno}
-                onChange={(e) => setConsumoInterno(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setConsumoInterno(checked);
+                  // Al tildarlo se ponen los precios en $0 automáticamente: es consumo
+                  // de la casa, no se cobra. El botón queda para volver a forzarlo a mano
+                  // si alguien cargó precios después.
+                  if (checked) setItems((prev) => prev.map((i) => ({ ...i, unitario: 0 })));
+                }}
                 style={{ cursor: "pointer" }}
               />
               Consumo interno (no es una venta)
