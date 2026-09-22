@@ -2,6 +2,9 @@
 // SOMOS SETAS — App Router
 // =====================================================================
 
+// Anclas de la home que se navegan por hash desde el nav y el footer.
+const HOME_ANCHORS = ["beneficios", "como-comprar", "filosofia"];
+
 function App() {
   const store = useStore();
   const route = useHashRoute();
@@ -82,18 +85,12 @@ function App() {
   } else if (root === "producto") {
     page = <ProductDetailPage store={store} productId={parts[1]} initialPres={parts[2]}/>;
     currentRoute = "catalogo";
-  } else if (root === "filosofia") {
-    page = <HomePage store={store} onQuickAdd={handleQuickAdd}/>;
-    // anchor scroll
-    setTimeout(() => {
-      const el = document.getElementById("filosofia");
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 60);
-    currentRoute = "home";
-  } else if (root === "como-comprar") {
+  } else if (HOME_ANCHORS.includes(root)) {
+    // Secciones de la home a las que se llega por hash (#beneficios, #como-comprar,
+    // #filosofia): se dibuja la home y se baja hasta el ancla.
     page = <HomePage store={store} onQuickAdd={handleQuickAdd}/>;
     setTimeout(() => {
-      const el = document.getElementById("como-comprar");
+      const el = document.getElementById(root);
       if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 60);
     currentRoute = "home";

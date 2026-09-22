@@ -21,6 +21,7 @@ window.SS_PRODUCTS = [
   {
     id: "melena-de-leon",
     name: "Melena de León",
+    featured: true,
     scientific: "Hericium erinaceus",
     category: "hongos",
     tagline: "Claridad mental y soporte neuronal.",
@@ -37,11 +38,11 @@ window.SS_PRODUCTS = [
       { id: "desh", label: "Setas enteras deshidratadas — Doy pack", price: 13900, priceMayorista: 9730 },
     ],
     image: "",
-    featured: true,
   },
   {
     id: "cordyceps",
     name: "Cordyceps",
+    featured: true,
     scientific: "Cordyceps sinensis",
     category: "hongos",
     tagline: "Energía y resistencia natural.",
@@ -58,7 +59,6 @@ window.SS_PRODUCTS = [
       { id: "desh", label: "Setas enteras deshidratadas — Doy pack", price: 26400, priceMayorista: 18480 },
     ],
     image: "",
-    featured: true,
   },
   {
     id: "maitake",
@@ -83,6 +83,7 @@ window.SS_PRODUCTS = [
   {
     id: "reishi",
     name: "Reishi",
+    featured: true,
     scientific: "Ganoderma lucidum",
     category: "hongos",
     tagline: "Calma profunda y equilibrio interior.",
@@ -96,7 +97,6 @@ window.SS_PRODUCTS = [
     ],
     presentations: PRES_HONGO,
     image: "",
-    featured: true,
   },
   {
     id: "ashwagandha",
@@ -118,6 +118,7 @@ window.SS_PRODUCTS = [
   {
     id: "tremella",
     name: "Tremella",
+    featured: true,
     scientific: "Tremella fuciformis",
     category: "hongos",
     tagline: "Belleza y longevidad celular.",
@@ -210,6 +211,7 @@ window.SS_PRODUCTS = [
   {
     id: "chaga",
     name: "Chaga",
+    featured: true,
     scientific: "Inonotus obliquus",
     category: "hongos",
     tagline: "El diamante negro del bosque.",
@@ -242,7 +244,6 @@ window.SS_PRODUCTS = [
     ],
     presentations: PRES_HONGO,
     image: "",
-    featured: true,
   },
   {
     id: "melena-ashwagandha",
@@ -514,7 +515,6 @@ window.SS_PRODUCTS = [
     ],
     presentations: [{ id: "60", label: "60 cápsulas × 500 mg", price: 16500, priceMayorista: 11550 }],
     image: "",
-    featured: true,
   },
   {
     id: "caps-mag-potasio",

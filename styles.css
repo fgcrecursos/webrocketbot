@@ -158,7 +158,9 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   align-items: center;
 }
 .header-logo-img {
-  height: 60px;
+  /* Isotipo recortado del logo original, con fondo transparente: el favicon
+     traía un círculo blanco que se recortaba contra el crema del header. */
+  height: 46px;
   width: auto;
   display: block;
 }
@@ -179,7 +181,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   /* Header */
   :root { --header-h: 62px; }
   .header-inner    { height: 62px; gap: 8px; }
-  .header-logo-img { height: 44px; }
+  .header-logo-img { height: 34px; }
   .header .hamburger { display: flex; }
 
   /* Nav móvil: panel lateral izquierdo */
@@ -201,8 +203,15 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
     border-right: 1px solid var(--line);
   }
   .header-nav.is-open       { transform: translateX(0); }
+  /* El bloque base de .header-nav (centrado, para el nav horizontal de desktop)
+     esta MAS ABAJO en la hoja y con la misma especificidad, asi que ganaba por
+     orden y dejaba el drawer centrado verticalmente. Con .header adelante gana
+     este. */
+  .header .header-nav { align-items: flex-start; justify-content: flex-start; }
   .mobile-nav-overlay       { display: block; }
-  .header .mobile-nav-close { display: flex; margin: 0 16px 16px auto; }
+  /* La X va arriba del drawer, no debajo de los links (order, porque en el
+     markup es el ultimo hijo del nav). */
+  .header .mobile-nav-close { display: flex; order: -1; margin: 0 16px 8px auto; }
 
   .header-nav a {
     width: 100%;
@@ -218,8 +227,6 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   /* Carrito: ocultar texto, mostrar solo ícono+número */
   .cart-label { display: none; }
   .cart-pill  { padding: 8px 12px; gap: 4px; }
-  /* Catálogo PDF: mostrar link en el drawer del nav */
-  .nav-catalog-btn { display: inline-flex; }
 }
 
 @media (max-width: 400px) {
@@ -295,44 +302,9 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .cart-pill:hover { background: var(--primary-dark); }
 .cart-pill .count { font-family: var(--mono); font-size: 12px; font-weight: 600; }
 
-/* Botón descarga catálogo PDF — desktop header */
-.btn-catalog-dl {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  border: 1.5px solid var(--line-2);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.10em;
-  text-transform: uppercase;
-  color: var(--ink-2);
-  white-space: nowrap;
-  transition: border-color .15s, color .15s, background .15s;
-}
-.btn-catalog-dl:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
-/* Ocultar en mobile — esta regla va DESPUÉS de la definición base para no ser sobreescrita */
-@media (max-width: 880px) { .btn-catalog-dl { display: none; } }
-
-/* Versión mobile — dentro del nav drawer (oculto en desktop) */
-.nav-catalog-btn {
-  display: none; /* se muestra solo en el breakpoint mobile */
-  align-items: center;
-  gap: 7px;
-  margin-top: 8px;
-  padding: 9px 16px;
-  border-radius: 999px;
-  border: 1.5px solid var(--line-2);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-2);
-  width: fit-content;
-  transition: border-color .15s, color .15s;
-}
-.nav-catalog-btn:hover { border-color: var(--primary); color: var(--primary); }
+/* El botón "Catálogo PDF" salió del header (pedido del cliente: ensuciaba la
+   barra). Ahora se descarga desde la portada del catálogo (.cat-head-pdf) y
+   desde la columna "Ayuda" del footer. */
 
 
 /* ====== HERO BANNER ====== */
@@ -520,14 +492,17 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 
 /* ====== PRODUCT CARD ====== */
 .grid { display: grid; gap: 28px; }
+.grid-5 { grid-template-columns: repeat(5, 1fr); gap: 20px; }
 .grid-4 { grid-template-columns: repeat(4, 1fr); }
 .grid-3 { grid-template-columns: repeat(3, 1fr); }
 .grid-2 { grid-template-columns: repeat(2, 1fr); }
+/* La grilla de 5 salta de 5 a 3 columnas: con 4 quedaba una tarjeta huerfana. */
+@media (max-width: 1240px) { .grid-5 { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 1100px) { .grid-4 { grid-template-columns: repeat(3, 1fr); } }
-@media (max-width: 820px)  { .grid-4, .grid-3 { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 820px)  { .grid-5, .grid-4, .grid-3 { grid-template-columns: repeat(2, 1fr); } }
 /* En mobile mantenemos 2 cols para grids de producto — más denso y visual */
-@media (max-width: 520px)  { .grid-4, .grid-3 { grid-template-columns: repeat(2, 1fr); gap: 12px; } .grid-2 { grid-template-columns: 1fr; } }
-@media (max-width: 360px)  { .grid-4, .grid-3, .grid-2 { grid-template-columns: 1fr; } }
+@media (max-width: 520px)  { .grid-5, .grid-4, .grid-3 { grid-template-columns: repeat(2, 1fr); gap: 12px; } .grid-2 { grid-template-columns: 1fr; } }
+@media (max-width: 360px)  { .grid-5, .grid-4, .grid-3, .grid-2 { grid-template-columns: 1fr; } }
 
 .card {
   display: flex; flex-direction: column;
@@ -1547,6 +1522,24 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 }
 .cat-head h1 .accent { color: var(--primary); }
 .cat-head p { color: var(--ink-3); max-width: 640px; margin: 0; font-size: 15px; line-height: 1.55; }
+/* Descarga del catálogo en PDF — reemplaza al botón que estaba en el header */
+.cat-head-pdf {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 22px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line-2);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  transition: border-color .15s, color .15s, background .15s;
+}
+.cat-head-pdf:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
 .cat-toolbar { padding: 28px 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
 .chip {
   font-family: var(--sans);
@@ -1629,43 +1622,53 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   grid-template-columns: repeat(3, 1fr);
   gap: 16px;
 }
+/* Cada perfil tiene su propio color base (pedido del cliente): ciruela para
+   Minorista, ambar para Mayorista y naranja para Distribuidor. El color de la
+   tarjeta y el de su texto viajan en custom properties, asi todo lo de adentro
+   (subtitulo, beneficios, boton, separador) se acomoda solo. */
 .tier-card {
-  background: rgba(255,255,255,0.05);
-  border: 1px solid rgba(255,255,255,0.10);
+  --tier-bg:       var(--plum);
+  --tier-ink:      #ffffff;
+  --tier-ink-soft: rgba(255,255,255,0.88);
+  --tier-line:     rgba(255,255,255,0.28);
+  --tier-glow:     rgba(153, 90, 123, 0.45);
+  background: var(--tier-bg);
+  border: 1px solid var(--tier-line);
   border-radius: var(--radius-lg);
+  /* El badge esta posicionado en absoluto sobre el borde: el padding de arriba
+     es el mismo en las tres tarjetas, tengan badge o no, para que los tres
+     titulos arranquen exactamente a la misma altura. */
   padding: 36px 28px 32px;
   position: relative;
-  transition: border-color .2s, transform .2s;
-  color: white;
+  transition: border-color .2s, transform .2s, box-shadow .2s;
+  color: var(--tier-ink);
   display: flex;
   flex-direction: column;
 }
 .tier-card:hover {
-  border-color: rgba(255,255,255,0.30);
+  border-color: var(--tier-ink);
   transform: translateY(-3px);
+  box-shadow: 0 16px 44px var(--tier-glow);
 }
-.tier-card.is-highlight-mid {
-  background: var(--primary-dark);
-  border-color: var(--primary-dark);
+.tier-card.is-mayorista {
+  --tier-bg:       #F7941D;
+  --tier-ink:      var(--ink);
+  --tier-ink-soft: rgba(46, 45, 44, 0.80);
+  --tier-line:     rgba(46, 45, 44, 0.20);
+  --tier-glow:     rgba(247, 148, 29, 0.40);
 }
-.tier-card.is-highlight-mid:hover { border-color: var(--primary-light); box-shadow: 0 6px 20px rgba(239, 121, 17, 0.25); }
-.tier-card.is-highlight {
-  background: var(--primary);
-  border-color: var(--primary);
+.tier-card.is-distribuidor {
+  --tier-bg:       #D9531A;
+  --tier-line:     rgba(255,255,255,0.34);
+  --tier-glow:     rgba(217, 83, 26, 0.45);
 }
-.tier-card.is-highlight:hover { border-color: var(--primary-light); box-shadow: 0 12px 40px rgba(239, 121, 17, 0.35); }
-.tier-card.is-highlight-top {
-  background: var(--primary);
-  border-color: #ffaa44;
-}
-.tier-card.is-highlight-top:hover { border-color: #ffc170; box-shadow: 0 24px 70px rgba(239, 121, 17, 0.45), 0 0 0 2px rgba(255,170,68,0.50); transform: translateY(-4px); }
 .tier-card-badge {
   position: absolute;
   top: -12px;
   left: 50%;
   transform: translateX(-50%);
-  background: white;
-  color: var(--primary);
+  background: var(--bg);
+  color: var(--ink);
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.14em;
@@ -1679,11 +1682,10 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.10em;
-  color: rgba(255,255,255,0.60);
+  color: var(--tier-ink-soft);
   margin-bottom: 8px;
   text-transform: uppercase;
 }
-.tier-card.is-highlight .tier-card-threshold { color: rgba(255,255,255,0.80); }
 .tier-card-title {
   font-family: var(--display);
   font-size: 24px;
@@ -1691,16 +1693,15 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   text-transform: uppercase;
   letter-spacing: -0.005em;
   margin: 0 0 12px;
-  color: white;
+  color: var(--tier-ink);
 }
 .tier-card-desc {
   font-size: 13px;
   line-height: 1.65;
-  color: rgba(255,255,255,0.75);
+  color: var(--tier-ink-soft);
   margin: 0 0 24px;
 }
-.tier-card.is-highlight .tier-card-desc { color: rgba(255,255,255,0.90); }
-.tier-card-desc strong { color: white; }
+.tier-card-desc strong { color: var(--tier-ink); }
 .tier-card-perks {
   list-style: none;
   padding: 0; margin: 0 0 24px;
@@ -1710,35 +1711,31 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .tier-card-perks li {
   font-size: 13px;
   line-height: 1.5;
-  color: rgba(255,255,255,0.78);
+  color: var(--tier-ink-soft);
 }
-.tier-card-perks li strong { color: white; }
-.tier-card.is-highlight .tier-card-perks li { color: rgba(255,255,255,0.92); }
-.tier-card.is-highlight-top .tier-card-perks li { color: rgba(255,255,255,0.92); }
+.tier-card-perks li strong { color: var(--tier-ink); }
 .tier-card-cta {
   display: inline-block;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: rgba(255,255,255,0.65);
-  border-bottom: 1px solid rgba(255,255,255,0.25);
+  color: var(--tier-ink);
+  border-bottom: 1px solid var(--tier-line);
   padding-bottom: 2px;
-  transition: color .15s, border-color .15s;
+  transition: border-color .15s, opacity .15s;
 }
-.tier-card.is-highlight .tier-card-cta { color: white; border-color: rgba(255,255,255,0.60); }
-.tier-card-cta:hover { color: white; border-color: white; }
+.tier-card-cta:hover { border-color: var(--tier-ink); }
+.tier-card-cta:disabled { cursor: default; opacity: 0.65; }
 .tier-card-sub {
   font-size: 12px;
-  color: rgba(255,255,255,0.70);
+  color: var(--tier-ink-soft);
   margin: -6px 0 18px;
   font-family: var(--mono);
   letter-spacing: 0.04em;
-}
-.tier-card.is-highlight-mid .tier-card-sub { color: rgba(255,255,255,0.75); }
-.tier-card.is-highlight-mid {
-  padding: 18px 20px 18px;
-  font-size: 14px;
+  /* Dos renglones fijos: los subtitulos son de largo distinto y sin esto la
+     lista de beneficios de cada tarjeta arrancaba a distinta altura. */
+  min-height: 2.6em;
 }
 .tier-card-andreani {
   display: flex;
@@ -1746,7 +1743,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   gap: 8px;
   margin-top: auto;
   padding-top: 18px;
-  border-top: 1px solid rgba(255,255,255,0.15);
+  border-top: 1px solid var(--tier-line);
   margin-bottom: 16px;
 }
 .tier-card-andreani span {
@@ -1754,7 +1751,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   font-weight: 700;
   letter-spacing: 0.10em;
   text-transform: uppercase;
-  color: rgba(255,255,255,0.80);
+  color: var(--tier-ink-soft);
 }
 .tier-andreani-logo {
   height: 16px;
@@ -1766,10 +1763,8 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   /* Una columna: evita la 3ra card huérfana y permite leer bien cada nivel */
   .tiers-grid { grid-template-columns: 1fr; gap: 14px; max-width: 440px; margin-left: auto; margin-right: auto; }
   .tier-card { padding: 26px 22px 22px; }
-  /* En mobile el scale se ve raro — resetear */
-  .tier-card.is-highlight-top { transform: none; }
-  .tier-card.is-highlight-top:hover { transform: translateY(-2px); }
   .tier-card-title { font-size: 26px; }
+  .tier-card-sub { min-height: 0; }
   .tier-card-perks { gap: 6px; }
 }
 
@@ -2635,7 +2630,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   cursor: pointer;
 }
 .tier-card-cta:disabled { cursor: default; opacity: 0.55; border-color: transparent; }
-.tier-card.is-current { border-color: rgba(255,255,255,0.55); box-shadow: 0 0 0 2px rgba(255,255,255,0.30); }
+.tier-card.is-current { border-color: var(--tier-ink); box-shadow: 0 0 0 2px var(--tier-line); }
 .tier-card-badge.is-current { background: #2a9d5c; color: #fff; }
 .tiers-note {
   margin: 22px 0 0;

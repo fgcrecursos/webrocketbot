@@ -95,6 +95,12 @@ function parseVideoUrl(raw) {
   return null;
 }
 
+// ---------- Catálogo en PDF ----------
+// Salió del header por pedido del cliente (confundía la barra de navegación).
+// Ahora se descarga desde la portada del catálogo y desde el footer.
+const CATALOG_PDF_URL  = "assets/catalogo-somos-setas-2026.pdf";
+const CATALOG_PDF_NAME = "Catalogo-Somos-Setas-2026.pdf";
+
 // ---------- Pricing tiers ----------
 // T_MINORISTA: subtotal >= $150k \u2192 env\u00edo gratis a sucursal, sin descuento
 // T_MAYORISTA: total pagado >= $280k con \u221230% \u2192 subtotal >= $280k / 0.70 = $400.000
@@ -946,15 +952,18 @@ function Header({ store, currentRoute, onCartOpen, onSearchOpen }) {
   // Cerrar menú al cambiar de ruta
   useEffect(() => { setMobileMenuOpen(false); }, [currentRoute]);
 
-  const CATALOG_URL = "assets/catalogo-somos-setas-2026.pdf";
-
+  // Hongos y Sinérgicos salieron del nav: ya viven dentro del catálogo. En su
+  // lugar entran los dos atajos comerciales (perfiles de compra y los pasos del
+  // pedido). El Catálogo PDF y el acceso al panel también salieron de acá: el
+  // PDF vive ahora en la portada del catálogo y en el footer, y el panel sólo
+  // en el footer, porque confundían a quien entra a comprar.
   const navLinks = (
     <>
-      <a href="#"            className={isAt("home")    ? "active" : ""} onClick={() => setMobileMenuOpen(false)}>Inicio</a>
-      <a href="#catalogo"    className={isAt("catalogo")? "active" : ""} onClick={() => setMobileMenuOpen(false)}>Catálogo</a>
-      <a href="#catalogo/hongos"    onClick={() => setMobileMenuOpen(false)}>Hongos</a>
-      <a href="#catalogo/sinergicos" onClick={() => setMobileMenuOpen(false)}>Sinérgicos</a>
-      <a href="#filosofia"  onClick={() => setMobileMenuOpen(false)}>Filosofía</a>
+      <a href="#"             className={isAt("home")    ? "active" : ""} onClick={() => setMobileMenuOpen(false)}>Inicio</a>
+      <a href="#catalogo"     className={isAt("catalogo")? "active" : ""} onClick={() => setMobileMenuOpen(false)}>Catálogo</a>
+      <a href="#beneficios"   onClick={() => setMobileMenuOpen(false)}>Beneficios</a>
+      <a href="#como-comprar" onClick={() => setMobileMenuOpen(false)}>Cómo comprar</a>
+      <a href="#filosofia"    onClick={() => setMobileMenuOpen(false)}>Filosofía</a>
     </>
   );
 
@@ -967,25 +976,17 @@ function Header({ store, currentRoute, onCartOpen, onSearchOpen }) {
         <div className="container">
           <div className="header-inner">
             <a href="#" className="header-logo" aria-label="Somos Setas — Inicio">
-              <img src="assets/favicon.png" alt="Somos Setas" className="header-logo-img"/>
+              <img src="assets/isotipo.png" alt="Somos Setas" className="header-logo-img"/>
             </a>
             <nav className={"header-nav" + (mobileMenuOpen ? " is-open" : "")}>
               {navLinks}
-              <a href={CATALOG_URL} download="Catalogo-Somos-Setas-2026.pdf" className="nav-catalog-btn" onClick={() => setMobileMenuOpen(false)}>
-                <Icon.download width="13" height="13"/> Catálogo PDF
-              </a>
               <button className="mobile-nav-close icon-btn" aria-label="Cerrar menú" onClick={() => setMobileMenuOpen(false)}>
                 <Icon.close width="20" height="20"/>
               </button>
             </nav>
             {mobileMenuOpen && <div className="mobile-nav-overlay" onClick={() => setMobileMenuOpen(false)}/>}
             <div className="header-actions">
-              <a href={CATALOG_URL} download="Catalogo-Somos-Setas-2026.pdf" className="btn-catalog-dl" aria-label="Descargar catálogo PDF">
-                <Icon.download width="14" height="14"/>
-                <span>Catálogo PDF</span>
-              </a>
               <button className="icon-btn" aria-label="Buscar" onClick={onSearchOpen}><Icon.search width="18" height="18"/></button>
-              <a href="#admin" className="icon-btn" aria-label="Cuenta"><Icon.user width="18" height="18"/></a>
               <button className="cart-pill" onClick={onCartOpen}>
                 <Icon.bag width="16" height="16"/>
                 <span className="cart-label">Carrito</span> <span className="count">({itemCount})</span>
@@ -1195,7 +1196,9 @@ function ProductCard({ product, onQuickAdd, store }) {
 // HOMEPAGE
 // =====================================================================
 function HomePage({ store, onQuickAdd }) {
-  const featured = store.products.filter((p) => p.featured && p.visible !== false).slice(0, 4);
+  // Destacados: los productos marcados a mano en el panel, como maximo 5. Si
+  // alguna vez quedan marcados de mas, la home igual muestra solo los primeros.
+  const featured = store.products.filter((p) => p.featured && p.visible !== false).slice(0, 5);
   const hongos = store.products.filter((p) => p.category === "hongos" && p.visible !== false).slice(0, 8);
 
   // Cambiar de perfil desde la home, con la misma lógica que el modal / la barra:
@@ -1224,8 +1227,8 @@ function HomePage({ store, onQuickAdd }) {
           <div className="tiers-grid">
             {CLIENT_TYPES.map((t) => {
               const isCurrent = store.clientType === t.id;
-              const variant = t.id === "mayorista" ? " is-highlight"
-                : t.id === "distribuidor" ? " is-highlight-top" : "";
+              // Cada perfil trae su propio color base; el CSS los define por clase.
+              const variant = " is-" + t.id;
               const badge = isCurrent ? "Tu perfil ✓"
                 : t.id === "mayorista" ? "Más popular"
                 : t.id === "distribuidor" ? "Mejor precio" : null;
@@ -1276,7 +1279,7 @@ function HomePage({ store, onQuickAdd }) {
             </div>
             <a href="#catalogo" className="section-link">Ver todo el catálogo →</a>
           </div>
-          <div className="grid grid-4">
+          <div className={"grid " + (featured.length === 5 ? "grid-5" : "grid-4")}>
             {featured.map((p) => <ProductCard key={p.id} product={p} onQuickAdd={onQuickAdd} store={store}/>)}
           </div>
         </div>
@@ -1395,6 +1398,10 @@ function CatalogPage({ store, onQuickAdd, slug: catSlug }) {
               ? "Explorá los beneficios, presentaciones y modo de consumo de cada producto."
               : "Hongos adaptógenos, sinérgicos, aceites comestibles, suplementos y raíces/plantas."}
           </p>
+          <a href={CATALOG_PDF_URL} download={CATALOG_PDF_NAME} className="cat-head-pdf">
+            <Icon.download width="15" height="15"/>
+            <span>Descargar catálogo en PDF</span>
+          </a>
         </div>
       </div>
 
@@ -2231,6 +2238,7 @@ function Footer({ store }) {
               <li><a href="#como-comprar">Cómo comprar</a></li>
               <li><a href="#filosofia">Filosofía</a></li>
               <li><a href={`https://wa.me/${config.whatsapp}`} target="_blank">Atención por WhatsApp</a></li>
+              <li><a href={CATALOG_PDF_URL} download={CATALOG_PDF_NAME}>Descargar catálogo PDF</a></li>
               <li><a href="#admin">Panel admin</a></li>
             </ul>
           </div>
