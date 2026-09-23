@@ -381,7 +381,6 @@ function AdminDashboard({ store }) {
         </div>
         <div style={{display: "flex", gap: 8}}>
           <a href="#" className="btn-ghost">↗ Ver sitio</a>
-          <button className="btn-primary" onClick={() => navigate("admin/productos/nuevo")}><Icon.plus width="12" height="12"/> Nuevo producto</button>
         </div>
       </div>
 
@@ -495,22 +494,6 @@ function AdminProducts({ store }) {
     store.setProducts((prev) => prev.map((p) => p.id === id ? { ...p, visible: p.visible === false ? true : false } : p));
   };
 
-  const handleDuplicate = (id) => {
-    const original = store.products.find((p) => p.id === id);
-    if (!original) return;
-    const newId = id + "-copia-" + Date.now().toString(36);
-    store.setProducts((prev) => {
-      const src = prev.find((p) => p.id === id);
-      if (!src) return prev;
-      const copy = { ...src, id: newId, name: src.name + " (copia)", featured: false, visible: false };
-      const idx = prev.findIndex((p) => p.id === id);
-      const updated = [...prev];
-      updated.splice(idx + 1, 0, copy);
-      return updated;
-    });
-    setEditingId(newId); // abre el editor para renombrar de inmediato
-  };
-
   return (
     <div>
       <div className="admin-head">
@@ -518,9 +501,10 @@ function AdminProducts({ store }) {
           <h1>Productos</h1>
           <div className="sub">{store.products.length} productos en el catálogo.</div>
         </div>
-        {puedeEditar && (
-          <button className="btn-primary" onClick={() => setEditingId("__new")}><Icon.plus width="12" height="12"/> Nuevo producto</button>
-        )}
+        {/* Sin "Nuevo producto" ni "Duplicar": los productos se dan de alta en la
+            plataforma de Stock, que conoce la receta, y ahí se vinculan con la
+            tienda. Un producto creado acá nacía sin vínculo y sus ventas no
+            descontaban stock. */}
       </div>
 
       <div className="panel">
@@ -587,7 +571,6 @@ function AdminProducts({ store }) {
                       <button onClick={() => setEditingId(p.id)}>{puedeEditar ? "Editar" : "Ver"}</button>
                       {puedeEditar && (
                         <React.Fragment>
-                          <button onClick={() => handleDuplicate(p.id)} title="Duplicar producto">Duplicar</button>
                           <button className="danger" onClick={() => handleDelete(p.id)}>Eliminar</button>
                         </React.Fragment>
                       )}
@@ -804,6 +787,7 @@ function ProductEditor({ store, productId, onClose }) {
               <button className="btn-ghost" onClick={addPres} style={{justifyContent: "flex-start"}}>+ Agregar presentación</button>
             </div>
             <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>El precio minorista es el que se muestra en la tienda. El mayorista solo se usa en los remitos manuales; si lo dejás vacío se toma el minorista.</p>
+            <p style={{fontSize: 12, color: "#b45309", margin: "6px 0 0"}}>Una presentación nueva no descuenta stock hasta que el equipo de Stock la vincule con su ítem del inventario.</p>
           </div>
 
           <div className="field" style={{display: "flex", alignItems: "center", gap: 12}}>
@@ -1382,6 +1366,41 @@ function printRemitos(remitos) {
 }
 
 // =====================================================================
+// VÍNCULO LÍNEA DEL REMITO ↔ CATÁLOGO
+// =====================================================================
+// El stock sabe qué descontar de una línea SOLO por su productId/presId (vía
+// st_sku_map). La descripción es texto libre para el remito impreso. Estas
+// funciones evitan que el vínculo se pierda por tocar el texto: antes, agregar
+// " (SIN ETIQUETA)" o " (ZIPLOC)" a una línea elegida del catálogo la
+// desvinculaba en silencio y esa venta nunca se descontaba.
+const normLinea = (s) => searchNormalize(s).replace(/\s+/g, " ").trim();
+const etiquetaCatalogo = (p, pr) => `${p.name} — ${pr?.label || ""}`;
+
+// Presentación del catálogo cuya etiqueta es EXACTAMENTE esta descripción
+// (sin tildes ni mayúsculas). Mismo criterio que st_sync_pedido en la base.
+function presentacionPorEtiqueta(products, desc) {
+  const d = normLinea(desc);
+  if (!d) return null;
+  for (const p of products || []) {
+    for (const pr of p.presentations || []) {
+      if (normLinea(etiquetaCatalogo(p, pr)) === d) return { productId: p.id, presId: pr.id };
+    }
+  }
+  return null;
+}
+
+// ¿La descripción editada sigue siendo la del producto vinculado? Sí mientras
+// empiece con su etiqueta del catálogo: sumarle una aclaración no cambia qué
+// se vendió; cambiar la presentación ("60 ml" → "100 ml") sí.
+function sigueSiendoElProducto(products, item, desc) {
+  if (!item.productId) return false;
+  const p = (products || []).find((x) => x.id === item.productId);
+  const pr = p && (p.presentations || []).find((x) => x.id === item.presId);
+  if (!pr) return false;
+  return normLinea(desc).startsWith(normLinea(etiquetaCatalogo(p, pr)));
+}
+
+// =====================================================================
 // PRODUCT SEARCH SELECT — combobox con búsqueda tipeada para la remitera
 // =====================================================================
 // Combobox CONTROLADO: el texto que se ve es la descripción del ítem (value).
@@ -1398,10 +1417,13 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect, lista = 
   const options = useMemoA(() => {
     const q = searchNormalize(query.trim()); // ignora tildes: "capsulas" == "Cápsulas"
     if (!q) return [];
-    const all = (products || []).filter((p) => p.visible !== false).flatMap((p) =>
+    // Incluye los productos ocultos en la web: se siguen vendiendo por remito, y
+    // si no aparecen acá se escriben a mano y esa venta no descuenta stock.
+    const all = (products || []).flatMap((p) =>
       p.presentations.map((pr) => ({
         productId: p.id, presId: pr.id,
-        label: `${p.name} — ${pr.label}`,
+        oculto: p.visible === false,
+        label: etiquetaCatalogo(p, pr),
         price: presPriceFor(pr, lista),
         searchText: searchNormalize(`${p.name} ${pr.label}`),
       }))
@@ -1480,7 +1502,10 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect, lista = 
                 display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12,
               }}
             >
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.label}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {o.label}
+                {o.oculto && <span style={{ marginLeft: 8, fontSize: 11, color: "var(--ink-3)", fontWeight: 400 }}>(oculto en la web)</span>}
+              </span>
               <span style={{ fontSize: 12, color: "var(--ink-3)", fontFamily: "var(--mono)", flexShrink: 0, fontWeight: 600 }}>{fmtPrice(o.price)}</span>
             </div>
           ))}
@@ -1695,14 +1720,27 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const calcDiscountPct = () => 0;
 
   const initItems = () => {
-    if (order?.remito?.items) return order.remito.items.map((i) => ({ ...i, id: i.id || Math.random().toString(36).slice(2) }));
+    // Remitos guardados antes del arreglo pueden tener líneas del catálogo que
+    // perdieron el vínculo: si la descripción es exactamente la etiqueta de una
+    // presentación, se recupera (la base hace lo mismo al sincronizar el stock).
+    const revincular = (i) => {
+      if (i.productId || (i.stockComponentes || []).length) return i;
+      const hit = presentacionPorEtiqueta(store.products, i.desc);
+      return hit ? { ...i, ...hit } : i;
+    };
+    if (order?.remito?.items) return order.remito.items.map((i) => revincular({ ...i, id: i.id || Math.random().toString(36).slice(2) }));
     if (order?.items) {
-      return order.items.map((i, idx) => ({
+      // productId/presId viajan del pedido web al remito: sin ellos, guardar el
+      // remito reescribía el pedido sin vínculo y el stock devolvía lo descontado.
+      return order.items.map((i, idx) => revincular({
         id: String(idx + 1),
-        desc: `${i.productName} — ${i.presLabel}`,
+        desc: i.presLabel ? `${i.productName} — ${i.presLabel}` : i.productName,
         cant: i.qty,
         unitario: i.price,
         lote: "",
+        productId: i.productId || "",
+        presId: i.presId || "",
+        stockComponentes: i.stockComponentes || [],
       }));
     }
     return [{ id: "1", desc: "", cant: 1, unitario: 0, lote: "" }];
@@ -1754,6 +1792,9 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   // guarda el error, para avisarlo en la fila en vez de fallar en silencio.
   const [stockItems, setStockItems] = useStateA([]);
   const [stockItemsError, setStockItemsError] = useStateA(null);
+  // Vínculo presentación de la tienda → ítem del inventario (st_sku_map). null
+  // mientras carga o si la cuenta no tiene acceso: en ese caso no se opina.
+  const [skuMap, setSkuMap] = useStateA(null);
   useEffectA(() => {
     let cancelado = false;
     window.sb.from("st_items").select("categoria,codigo,nombre,actual,data")
@@ -1762,8 +1803,26 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
         if (error) setStockItemsError(error.message);
         else if (data) setStockItems(data);
       });
+    window.sb.from("st_sku_map").select("producto_id,pres_id,categoria,codigo,activo")
+      .then(({ data, error }) => { if (!cancelado && !error && data) setSkuMap(data); });
     return () => { cancelado = true; };
   }, []);
+
+  // Qué va a descontar cada línea al confirmar el pedido. Espeja st_sync_pedido:
+  // receta ad-hoc → esos ítems; producto del catálogo → su vínculo en st_sku_map;
+  // si no hay ninguna de las dos, la venta no toca el stock.
+  const destinoStock = (item) => {
+    const comps = (item.stockComponentes || []).filter((c) => c.codigo && Number(c.cantidad) > 0);
+    if (comps.length) return { estado: "adhoc" };
+    if (!item.productId) return { estado: "nada" };
+    if (!skuMap) return { estado: "desconocido" };
+    const m = skuMap.find((x) => x.producto_id === item.productId && x.pres_id === item.presId && x.activo);
+    const it = m && stockItems.find((s) => s.categoria === m.categoria && s.codigo === m.codigo);
+    if (!m || !it) return { estado: "sinVinculo" };
+    return { estado: "ok", codigo: it.codigo, nombre: it.nombre };
+  };
+  const lineasSinDescontar = items.filter((i) => (i.desc || "").trim() !== "")
+    .filter((i) => ["nada", "sinVinculo"].includes(destinoStock(i).estado));
   // Lista de precios del remito manual. No aplica a los remitos que vienen de un
   // pedido web: ahí los precios son los que el cliente ya pagó en la tienda.
   const [lista, setLista] = useStateA(() => {
@@ -1868,11 +1927,19 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
 
   const addItem    = () => setItems((prev) => [...prev, { id: Date.now().toString(), desc: "", cant: 1, unitario: 0, lote: "" }]);
   const removeItem = (id) => setItems((prev) => prev.length > 1 ? prev.filter((i) => i.id !== id) : prev);
-  // Escribir la descripción a mano desvincula la línea del catálogo, así un cambio
-  // de lista de precios no le pisa el precio que cargó el usuario.
-  const updateItem = (id, field, val) => setItems((prev) => prev.map((i) => i.id === id
-    ? (field === "desc" ? { ...i, desc: val, productId: "", presId: "" } : { ...i, [field]: val })
-    : i));
+  // Editar la descripción NO desvincula la línea mientras siga empezando con la
+  // etiqueta del producto (p. ej. "… — 60 ml (SIN ETIQUETA)"): se sigue
+  // descontando del stock. Solo se desvincula si se cambia el producto o la
+  // presentación. Tocar el texto lo marca como precio manual (como antes, cuando
+  // desvinculaba): un cambio de lista no le pisa el precio al usuario.
+  const updateItem = (id, field, val) => setItems((prev) => prev.map((i) => {
+    if (i.id !== id) return i;
+    if (field !== "desc") return { ...i, [field]: val };
+    return sigueSiendoElProducto(store.products, i, val)
+      ? { ...i, desc: val, precioManual: true }
+      : { ...i, desc: val, productId: "", presId: "", precioManual: true };
+  }));
+  const desvincular = (id) => setItems((prev) => prev.map((i) => i.id === id ? { ...i, productId: "", presId: "" } : i));
 
   // Receta ad-hoc de un renglón sin catálogo: uno o más ítems del inventario
   // (materia prima, insumos, etiquetas…) que esa venta suelta consume, cada
@@ -1896,16 +1963,16 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     if (!prod) return;
     const pres = prod.presentations.find((p) => p.id === presId) || prod.presentations[0];
     setItems((prev) => prev.map((i) => i.id === itemId
-      ? { ...i, productId, presId, desc: `${prod.name} — ${pres?.label || ""}`, unitario: presPriceFor(pres, lista) }
+      ? { ...i, productId, presId, desc: etiquetaCatalogo(prod, pres), unitario: presPriceFor(pres, lista), precioManual: false }
       : i));
   };
 
   // Al cambiar de lista se re-precian las líneas cargadas desde el catálogo.
-  // Las escritas a mano (sin productId) conservan el precio que puso el usuario.
+  // Las escritas o retocadas a mano conservan el precio que puso el usuario.
   const cambiarLista = (nueva) => {
     setLista(nueva);
     setItems((prev) => prev.map((i) => {
-      const prod = i.productId && store.products.find((p) => p.id === i.productId);
+      const prod = i.productId && !i.precioManual && store.products.find((p) => p.id === i.productId);
       if (!prod) return i;
       const pres = prod.presentations.find((p) => p.id === i.presId);
       if (!pres) return i;
@@ -2287,6 +2354,27 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
                     onChangeText={(text) => updateItem(item.id, "desc", text)}
                     onSelect={(pid, prid) => quickFill(item.id, pid, prid)}
                   />
+                  {item.productId && (() => {
+                    const d = destinoStock(item);
+                    if (d.estado === "desconocido") return null;
+                    const ok = d.estado === "ok";
+                    return (
+                      <div style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, fontWeight: 600, color: ok ? "#2a7a4b" : "#b45309" }}>
+                        <span style={{ flex: 1, minWidth: 0 }}>
+                          {ok
+                            ? <>📦 Descuenta del stock: {d.nombre} <span style={{ color: "var(--ink-3)", fontWeight: 400 }}>({d.codigo})</span></>
+                            : <>⚠️ Este producto no está vinculado con ningún ítem del stock: no va a descontar. Pedile al equipo de Stock que lo vincule.</>}
+                        </span>
+                        {!readOnly && (
+                          <button type="button" onClick={() => desvincular(item.id)}
+                            title="Soltar el producto del catálogo para cargar a mano qué se usó del stock"
+                            style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--ink-3)", fontSize: 11, textDecoration: "underline", flexShrink: 0 }}>
+                            Desvincular
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {/* Solo para líneas sin catálogo web: por defecto esas no       */}
                   {/* descuentan stock, salvo que se les cargue qué consumen acá.  */}
                   {!item.productId && (
@@ -2459,6 +2547,13 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
           </fieldset>
         </div>
 
+        {!readOnly && lineasSinDescontar.length > 0 && (
+          <div style={{ padding: "10px 24px", background: "#fff4e6", borderTop: "1px solid #f2d0a8", color: "#8a5a2b", fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
+            ⚠️ {lineasSinDescontar.length === 1 ? "1 línea no va a descontar" : `${lineasSinDescontar.length} líneas no van a descontar`} stock al confirmar:{" "}
+            <span style={{ fontWeight: 400 }}>{lineasSinDescontar.map((i) => i.desc.trim()).join(" · ")}</span>.
+            {" "}Si salieron del depósito, elegilas del catálogo o cargá qué se usó del stock.
+          </div>
+        )}
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
           {!readOnly && <button className="btn-ghost" onClick={handleSave} style={{ minWidth: 90 }}>{saved ? "✓ Guardado" : "Guardar"}</button>}
