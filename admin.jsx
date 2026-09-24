@@ -471,6 +471,7 @@ function AdminProducts({ store }) {
   const [filter, setFilter] = useStateA("all");
   const [search, setSearch] = useStateA("");
   const [editingId, setEditingId] = useStateA(null);
+  const [publicando, setPublicando] = useStateA(false);
   const puedeEditar = store.can("productos.editar"); // sin esto, solo consulta
 
   const filtered = store.products.filter((p) => {
@@ -502,9 +503,12 @@ function AdminProducts({ store }) {
           <div className="sub">{store.products.length} productos en el catálogo.</div>
         </div>
         {/* Sin "Nuevo producto" ni "Duplicar": los productos se dan de alta en la
-            plataforma de Stock, que conoce la receta, y ahí se vinculan con la
-            tienda. Un producto creado acá nacía sin vínculo y sus ventas no
-            descontaban stock. */}
+            plataforma de Stock, que conoce la receta, y se publican desde acá ya
+            vinculados. Un producto creado a mano nacía sin vínculo y sus ventas
+            no descontaban stock. */}
+        {puedeEditar && (
+          <button className="btn-primary" onClick={() => setPublicando(true)}><Icon.plus width="12" height="12"/> Publicar desde Stock</button>
+        )}
       </div>
 
       <div className="panel">
@@ -587,6 +591,13 @@ function AdminProducts({ store }) {
         </div>
       </div>
 
+      {publicando && (
+        <PublicarDesdeStockModal
+          store={store}
+          onClose={() => setPublicando(false)}
+          onCreado={(nuevoId) => { setPublicando(false); if (nuevoId) setEditingId(nuevoId); }}
+        />
+      )}
       {editingId && (
         <ProductEditor
           store={store}
@@ -594,6 +605,269 @@ function AdminProducts({ store }) {
           onClose={() => setEditingId(null)}
         />
       )}
+    </div>
+  );
+}
+
+// =====================================================================
+// PUBLICAR DESDE STOCK
+// =====================================================================
+// Única puerta para sumar algo a la tienda: se parte de un producto que ya
+// existe en la plataforma de Stock (que conoce su receta) y se publica ya
+// vinculado en st_sku_map, así sus ventas descuentan stock desde el primer
+// pedido. Tres destinos posibles:
+//   · "vincular": una presentación que ya está en la web pero sin vínculo
+//   · "presentacion": una presentación nueva de un producto de la web
+//   · "nuevo": un producto nuevo (nace oculto, para completar fotos y textos)
+function PublicarDesdeStockModal({ store, onClose, onCreado }) {
+  const [stockItems, setStockItems] = useStateA(null);
+  const [skuMap, setSkuMap] = useStateA(null);
+  const [error, setError] = useStateA(null);
+  const [q, setQ] = useStateA("");
+  const [verTodos, setVerTodos] = useStateA(false);
+  const [elegido, setElegido] = useStateA(null);       // ítem de st_items
+  const [destino, setDestino] = useStateA("vincular");
+  const [presLibre, setPresLibre] = useStateA("");      // "productId::presId"
+  const [productoId, setProductoId] = useStateA("");
+  const [nombre, setNombre] = useStateA("");
+  const [categoria, setCategoria] = useStateA(window.SS_CATEGORIES[0]?.id || "");
+  const [label, setLabel] = useStateA("");
+  const [precio, setPrecio] = useStateA("");
+  const [precioMay, setPrecioMay] = useStateA("");
+  const [guardando, setGuardando] = useStateA(false);
+
+  useEffectA(() => {
+    let cancelado = false;
+    Promise.all([
+      window.sb.from("st_items").select("categoria,codigo,nombre,actual,data").eq("categoria", "producto"),
+      window.sb.from("st_sku_map").select("producto_id,pres_id,categoria,codigo,activo"),
+    ]).then(([a, b]) => {
+      if (cancelado) return;
+      if (a.error || b.error) { setError((a.error || b.error).message); return; }
+      setStockItems(a.data || []);
+      setSkuMap(b.data || []);
+    });
+    return () => { cancelado = true; };
+  }, []);
+
+  const activos = (skuMap || []).filter((m) => m.activo);
+  const publicado = (it) => activos.some((m) => m.categoria === it.categoria && m.codigo === it.codigo);
+  const items = (stockItems || [])
+    .filter((it) => verTodos || !publicado(it))
+    .filter((it) => !q.trim() || searchNormalize(`${it.nombre} ${it.codigo}`).includes(searchNormalize(q.trim())))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre));
+  const sinPublicar = (stockItems || []).filter((it) => !publicado(it)).length;
+
+  // Presentaciones de la web que hoy no descuentan nada (sin vínculo activo).
+  const presSinVinculo = store.products.flatMap((p) => (p.presentations || [])
+    .filter((pr) => !activos.some((m) => m.producto_id === p.id && m.pres_id === pr.id))
+    .map((pr) => ({ key: p.id + "::" + pr.id, productId: p.id, presId: pr.id, texto: etiquetaCatalogo(p, pr), oculto: p.visible === false })));
+
+  const elegir = (it) => {
+    setElegido(it);
+    setNombre(it.nombre);
+    setLabel(it.data?.presentacion || "");
+    setDestino(presSinVinculo.length ? "vincular" : "presentacion");
+  };
+
+  const idLibre = (base, usados) => {
+    let id = base || "p", n = 2;
+    while (usados.has(id)) id = `${base}-${n++}`;
+    return id;
+  };
+
+  const publicar = async () => {
+    setError(null);
+    let productId, presId, etiqueta, cambioCatalogo = null;
+    const pMin = Number(precio), pMay = Number(precioMay) || 0;
+
+    if (destino === "vincular") {
+      const pr = presSinVinculo.find((x) => x.key === presLibre);
+      if (!pr) return setError("Elegí la presentación de la web.");
+      ({ productId, presId } = pr);
+      etiqueta = pr.texto;
+    } else {
+      if (!label.trim()) return setError("Escribí cómo se llama la presentación (p. ej. «Cápsulas — 60u × 500 mg»).");
+      if (!(pMin > 0)) return setError("Poné el precio minorista (mayor a 0).");
+      const presentacion = { label: label.trim(), price: pMin, priceMayorista: pMay };
+      if (destino === "presentacion") {
+        const prod = store.products.find((p) => p.id === productoId);
+        if (!prod) return setError("Elegí a qué producto de la web se suma.");
+        productId = prod.id;
+        presId = idLibre(slug(label) || "p", new Set((prod.presentations || []).map((x) => x.id)));
+        etiqueta = etiquetaCatalogo(prod, presentacion);
+        const nueva = { ...presentacion, id: presId };
+        cambioCatalogo = (prev) => prev.map((p) => p.id === productId && !(p.presentations || []).some((x) => x.id === presId)
+          ? { ...p, presentations: [...(p.presentations || []), nueva] } : p);
+      } else {
+        if (!nombre.trim()) return setError("Escribí el nombre del producto.");
+        productId = idLibre(slug(nombre) || "producto", new Set(store.products.map((p) => p.id)));
+        presId = slug(label) || "p1";
+        etiqueta = `${nombre.trim()} — ${presentacion.label}`;
+        const nuevo = {
+          id: productId, name: nombre.trim(), scientific: "", category: categoria,
+          tagline: "", description: "", benefits: [],
+          presentations: [{ ...presentacion, id: presId }],
+          image: "", gallery: [], video: "",
+          featured: false, visible: false,   // nace oculto: falta foto y descripción
+        };
+        cambioCatalogo = (prev) => prev.some((p) => p.id === productId) ? prev : [nuevo, ...prev];
+      }
+    }
+
+    setGuardando(true);
+    // Si justo alguien lo vinculó desde otra sesión, no se pisa.
+    const { data: ya, error: e1 } = await window.sb.from("st_sku_map").select("codigo,activo")
+      .eq("producto_id", productId).eq("pres_id", presId).maybeSingle();
+    if (e1) { setGuardando(false); return setError(e1.message); }
+    if (ya?.activo) { setGuardando(false); return setError(`Esa presentación ya quedó vinculada a ${ya.codigo} desde otra sesión. Cerrá y volvé a abrir.`); }
+
+    const { error: e2 } = await window.sb.from("st_sku_map").upsert({
+      producto_id: productId, pres_id: presId,
+      categoria: elegido.categoria, codigo: elegido.codigo,
+      unidades: 1, activo: true, revisar: false, etiqueta,
+      updated_at: new Date().toISOString(), updated_by: store.userEmail || "panel",
+    }, { onConflict: "producto_id,pres_id" });
+    if (e2) {
+      setGuardando(false);
+      return setError(/row-level security|permission/i.test(e2.message)
+        ? "Tu usuario no puede vincular con el stock: hace falta ser administrador en la plataforma de Stock. Avisale a Franco."
+        : e2.message);
+    }
+    if (cambioCatalogo) store.setProducts(cambioCatalogo);
+    setGuardando(false);
+    onCreado(destino === "nuevo" ? productId : null);
+  };
+
+  const lista = { maxHeight: 280, overflowY: "auto", border: "1px solid var(--line-2)", borderRadius: 8 };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>Publicar desde Stock</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          {!stockItems && !error && <p style={{ color: "var(--ink-3)" }}>Cargando el inventario…</p>}
+
+          {stockItems && !elegido && (
+            <>
+              <p style={{ fontSize: 13, color: "var(--ink-3)", marginTop: 0 }}>
+                Elegí el producto del inventario. Si no está, primero hay que darlo de alta en la plataforma de Stock, con su receta.
+                {" "}{sinPublicar === 1 ? "Hay 1 producto sin publicar." : `Hay ${sinPublicar} productos sin publicar.`}
+              </p>
+              <div className="field" style={{ marginBottom: 8 }}>
+                <input type="text" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o código…" autoFocus/>
+              </div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--ink-3)", marginBottom: 10 }}>
+                <input type="checkbox" checked={verTodos} onChange={(e) => setVerTodos(e.target.checked)}/>
+                Mostrar también los que ya están en la web (para sumarles otra presentación)
+              </label>
+              <div style={lista}>
+                {items.map((it) => (
+                  <div key={it.codigo} onClick={() => elegir(it)}
+                    style={{ padding: "10px 14px", cursor: "pointer", borderBottom: "1px solid #f0f0f0", display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13 }}>
+                    <span>{it.nombre} <span style={{ color: "var(--ink-3)" }}>· {it.data?.presentacion || "—"}</span></span>
+                    <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-3)", flexShrink: 0 }}>
+                      {it.codigo}{publicado(it) ? " · en la web" : ""}
+                    </span>
+                  </div>
+                ))}
+                {items.length === 0 && <p style={{ padding: 16, margin: 0, color: "var(--ink-3)", fontSize: 13 }}>No hay productos que coincidan.</p>}
+              </div>
+            </>
+          )}
+
+          {elegido && (
+            <>
+              <div style={{ padding: "10px 14px", background: "var(--primary-soft)", borderRadius: 8, marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, fontSize: 13 }}>
+                <span>📦 <b>{elegido.nombre}</b> <span style={{ color: "var(--ink-3)" }}>· {elegido.data?.presentacion || "—"} · {elegido.codigo}</span></span>
+                <button type="button" className="btn-ghost" onClick={() => setElegido(null)} style={{ padding: "4px 10px", fontSize: 12 }}>Cambiar</button>
+              </div>
+
+              <div className="field">
+                <label>¿Dónde va en la tienda?</label>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {presSinVinculo.length > 0 && (
+                    <button type="button" className={"chip" + (destino === "vincular" ? " is-active" : "")} onClick={() => setDestino("vincular")}>Ya está en la web, sin vínculo</button>
+                  )}
+                  <button type="button" className={"chip" + (destino === "presentacion" ? " is-active" : "")} onClick={() => setDestino("presentacion")}>Nueva presentación de un producto</button>
+                  <button type="button" className={"chip" + (destino === "nuevo" ? " is-active" : "")} onClick={() => setDestino("nuevo")}>Producto nuevo</button>
+                </div>
+              </div>
+
+              {destino === "vincular" && (
+                <div className="field">
+                  <label>Presentación de la web que hoy no descuenta stock</label>
+                  <select value={presLibre} onChange={(e) => setPresLibre(e.target.value)}>
+                    <option value="">Elegí una…</option>
+                    {presSinVinculo.map((pr) => <option key={pr.key} value={pr.key}>{pr.texto}{pr.oculto ? " (oculto en la web)" : ""}</option>)}
+                  </select>
+                </div>
+              )}
+
+              {destino === "presentacion" && (
+                <div className="field">
+                  <label>Producto de la web</label>
+                  <select value={productoId} onChange={(e) => setProductoId(e.target.value)}>
+                    <option value="">Elegí uno…</option>
+                    {[...store.products].sort((a, b) => a.name.localeCompare(b.name)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </div>
+              )}
+
+              {destino === "nuevo" && (
+                <div className="field-row">
+                  <div className="field">
+                    <label>Nombre en la tienda</label>
+                    <input type="text" value={nombre} onChange={(e) => setNombre(e.target.value)}/>
+                  </div>
+                  <div className="field">
+                    <label>Categoría</label>
+                    <select value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+                      {window.SS_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {destino !== "vincular" && (
+                <div className="field-row">
+                  <div className="field" style={{ flex: 2 }}>
+                    <label>Presentación</label>
+                    <input type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Cápsulas — 60u × 500 mg"/>
+                  </div>
+                  <div className="field">
+                    <label>Minorista ($)</label>
+                    <input type="number" min="0" value={precio} onChange={(e) => setPrecio(e.target.value)}/>
+                  </div>
+                  <div className="field">
+                    <label>Mayorista ($)</label>
+                    <input type="number" min="0" value={precioMay} onChange={(e) => setPrecioMay(e.target.value)} placeholder="Opcional"/>
+                  </div>
+                </div>
+              )}
+
+              {destino === "nuevo" && (
+                <p style={{ fontSize: 12, color: "var(--ink-3)", margin: 0 }}>
+                  Se crea <b>oculto</b> y se abre el editor para cargar fotos, descripción y beneficios. Cuando esté completo, lo hacés visible.
+                </p>
+              )}
+            </>
+          )}
+
+          {error && <p style={{ margin: "12px 0 0", fontSize: 12.5, color: "#b91c1c", fontWeight: 600 }}>{error}</p>}
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          {elegido && (
+            <button className="btn-primary" onClick={publicar} disabled={guardando}>
+              {guardando ? "Publicando…" : destino === "vincular" ? "Vincular" : "Publicar"}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -626,13 +900,6 @@ function ProductEditor({ store, productId, onClose }) {
     const presentations = [...f.presentations];
     presentations[i] = { ...presentations[i], [k]: (k === "price" || k === "priceMayorista") ? Number(v) : v };
     return { ...f, presentations };
-  });
-  const addPres = () => setForm((f) => {
-    const existingIds = new Set(f.presentations.map((p) => p.id));
-    let n = f.presentations.length + 1;
-    let candidate = "p" + n;
-    while (existingIds.has(candidate)) { n += 1; candidate = "p" + n; }
-    return { ...f, presentations: [...f.presentations, { id: candidate, label: "", price: 0, priceMayorista: 0 }] };
   });
   const removePres = (i) => setForm((f) => ({ ...f, presentations: f.presentations.filter((_, idx) => idx !== i) }));
   const addBenefit = () => setForm((f) => ({ ...f, benefits: [...f.benefits, ""] }));
@@ -777,17 +1044,18 @@ function ProductEditor({ store, productId, onClose }) {
               </div>
               {form.presentations.map((p, i) => (
                 <div key={i} style={{display: "grid", gridTemplateColumns: "90px 1fr 120px 120px 40px", gap: 8}}>
-                  <input type="text" value={p.id} onChange={(e) => updatePres(i, "id", e.target.value)} placeholder="id"/>
+                  <input type="text" value={p.id} readOnly={!!existing && (existing.presentations || []).some((x) => x.id === p.id)}
+                    title="El ID vincula la presentación con el stock: no se cambia una vez publicada"
+                    onChange={(e) => updatePres(i, "id", e.target.value)} placeholder="id"/>
                   <input type="text" value={p.label} onChange={(e) => updatePres(i, "label", e.target.value)} placeholder="Descripción"/>
                   <input type="number" value={p.price} onChange={(e) => updatePres(i, "price", e.target.value)} placeholder="Precio ARS"/>
                   <input type="number" value={p.priceMayorista || ""} onChange={(e) => updatePres(i, "priceMayorista", e.target.value)} placeholder="Opcional"/>
                   <button className="btn-ghost btn-danger" onClick={() => removePres(i)} style={{padding: "8px 10px"}}>−</button>
                 </div>
               ))}
-              <button className="btn-ghost" onClick={addPres} style={{justifyContent: "flex-start"}}>+ Agregar presentación</button>
             </div>
             <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>El precio minorista es el que se muestra en la tienda. El mayorista solo se usa en los remitos manuales; si lo dejás vacío se toma el minorista.</p>
-            <p style={{fontSize: 12, color: "#b45309", margin: "6px 0 0"}}>Una presentación nueva no descuenta stock hasta que el equipo de Stock la vincule con su ítem del inventario.</p>
+            <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>Para sumar una presentación, dala de alta en Stock y publicala con <b>Publicar desde Stock</b>: así nace vinculada y sus ventas descuentan stock.</p>
           </div>
 
           <div className="field" style={{display: "flex", alignItems: "center", gap: 12}}>
