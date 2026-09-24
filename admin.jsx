@@ -2063,16 +2063,32 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   // Vínculo presentación de la tienda → ítem del inventario (st_sku_map). null
   // mientras carga o si la cuenta no tiene acceso: en ese caso no se opina.
   const [skuMap, setSkuMap] = useStateA(null);
+  // RLS no da error a quien no está en st_users: devuelve listas vacías. Sin
+  // este flag, un mapa vacío se leía como "nada está vinculado" y cada línea
+  // mostraba un aviso falso (el descuento real lo hace la base igual).
+  const [sinAccesoStock, setSinAccesoStock] = useStateA(false);
   useEffectA(() => {
     let cancelado = false;
-    window.sb.from("st_items").select("categoria,codigo,nombre,actual,data")
-      .then(({ data, error }) => {
-        if (cancelado) return;
-        if (error) setStockItemsError(error.message);
-        else if (data) setStockItems(data);
-      });
-    window.sb.from("st_sku_map").select("producto_id,pres_id,categoria,codigo,activo")
-      .then(({ data, error }) => { if (!cancelado && !error && data) setSkuMap(data); });
+    (async () => {
+      // ss_stock_para_remito() deja leer inventario y vínculos a todo usuario
+      // activo del panel. Si la función todavía no existe, se leen las tablas.
+      const rpc = await window.sb.rpc("ss_stock_para_remito");
+      if (cancelado) return;
+      if (!rpc.error && rpc.data) {
+        setStockItems(rpc.data.items || []);
+        setSkuMap(rpc.data.map || []);
+        return;
+      }
+      const [it, mp] = await Promise.all([
+        window.sb.from("st_items").select("categoria,codigo,nombre,actual,data"),
+        window.sb.from("st_sku_map").select("producto_id,pres_id,categoria,codigo,activo"),
+      ]);
+      if (cancelado) return;
+      if (it.error) { setStockItemsError(it.error.message); return; }
+      if (!(it.data || []).length && !(mp.data || []).length) { setSinAccesoStock(true); return; }
+      setStockItems(it.data || []);
+      if (!mp.error && mp.data) setSkuMap(mp.data);
+    })();
     return () => { cancelado = true; };
   }, []);
 
@@ -2673,10 +2689,12 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
                         </div>
                       ))}
                       <StockItemSearchSelect stockItems={stockItems} onSelect={(it) => addComponente(item.id, it)} />
-                      {stockItemsError && (
+                      {(stockItemsError || sinAccesoStock) && (
                         <p style={{ margin: "6px 0 0", fontSize: 11, color: "#b91c1c" }}>
-                          No se pudo cargar el inventario del stock ({stockItemsError}). Puede ser que tu
-                          usuario no tenga acceso a la plataforma de stock — avisale a Franco.
+                          {stockItemsError
+                            ? <>No se pudo cargar el inventario del stock ({stockItemsError}). </>
+                            : <>Tu usuario no tiene acceso al inventario del stock. </>}
+                          Avisale a Franco.
                         </p>
                       )}
                     </div>
