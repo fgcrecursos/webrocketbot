@@ -102,14 +102,62 @@ const CATALOG_PDF_URL  = "assets/catalogo-somos-setas-2026.pdf";
 const CATALOG_PDF_NAME = "Catalogo-Somos-Setas-2026.pdf";
 
 // ---------- Pricing tiers ----------
-// T_MINORISTA: subtotal >= $150k \u2192 env\u00edo gratis a sucursal, sin descuento
+// Minorista: subtotal >= envio.gratisSucursalDesde \u2192 env\u00edo gratis a sucursal, sin descuento
+//   (el monto se edita desde el panel, Descuentos \u2192 Env\u00edos; ver ENVIO_DEFAULT)
 // T_MAYORISTA: total pagado >= $280k con \u221230% \u2192 subtotal >= $280k / 0.70 = $400.000
 // T_DISTRIBUIDOR: total pagado >= $500k con \u221240% \u2192 subtotal >= $500k / 0.60 \u2248 $833.334
-const T_MINORISTA    = 150000;
 const T_MAYORISTA    = Math.ceil(280000 / 0.70); // 400000 \u2192 paga $280k con \u221230%
 const T_DISTRIBUIDOR = Math.ceil(500000 / 0.60); // 833334 \u2192 paga $500k con \u221240%
 
-function getPricingTier(subtotal) {
+// ---------- Env\u00edo ----------
+// Montos de env\u00edo y de env\u00edo gratis. Viven en ss_store.config.envio y se editan
+// desde el panel (Descuentos \u2192 Env\u00edos); esto es solo el valor de f\u00e1brica, que
+// se usa mientras la config guardada no tenga el dato. Sucursal Andreani es un
+// monto plano; a domicilio var\u00eda por zona. La zona "otra" no se puede borrar:
+// es a la que cae cualquier zona que ya no exista.
+const ENVIO_DEFAULT = {
+  gratisSucursalDesde:  180000,
+  gratisDomicilioDesde: 280000,
+  costoSucursal:        7500,
+  zonas: [
+    { id: "mendoza-ciudad",        label: "Ciudad de Mendoza",                                          costo: 3000 },
+    { id: "godoy-cruz",            label: "Godoy Cruz",                                                 costo: 3000 },
+    { id: "las-heras",             label: "Las Heras (Centro y El Plumerillo)",                         costo: 3500 },
+    { id: "las-heras-algarrobal",  label: "Las Heras (Algarrobal, Panquegua, Borboll\u00f3n)",                costo: 4000 },
+    { id: "guaymallen",            label: "Guaymall\u00e9n (Centro y Villanueva)",                           costo: 3500 },
+    { id: "guaymallen-corralitos", label: "Guaymall\u00e9n (Corralitos, Rodeo de la Cruz, Corralitos)",       costo: 4000 },
+    { id: "guaymallen-el-sauce",   label: "Guaymall\u00e9n (El Sauce)",                                       costo: 4500 },
+    { id: "maipu",                 label: "Maip\u00fa (Centro)",                                              costo: 3500 },
+    { id: "maipu-gutierrez",       label: "Maip\u00fa (Guti\u00e9rrez)",                                           costo: 3500 },
+    { id: "maipu-barrancas",       label: "Maip\u00fa (Barrancas)",                                           costo: 4000 },
+    { id: "maipu-coquimbito",      label: "Maip\u00fa (Coquimbito)",                                          costo: 4000 },
+    { id: "lujan",                 label: "Luj\u00e1n de Cuyo (Centro)",                                     costo: 4000 },
+    { id: "lujan-carrodilla",      label: "Luj\u00e1n de Cuyo (Carrodilla)",                                 costo: 3500 },
+    { id: "lujan-chacras",         label: "Luj\u00e1n de Cuyo (Chacras)",                                    costo: 4000 },
+    { id: "lujan-vistalba",        label: "Luj\u00e1n de Cuyo (Vistalba, Mayor Drummond)",                   costo: 4500 },
+    { id: "perdriel",              label: "Perdriel",                                                    costo: 4500 },
+    { id: "otra",                  label: "Resto de la provincia / pa\u00eds",                                costo: 8800 },
+  ],
+};
+// Config de env\u00edo efectiva: lo guardado en el panel, completado con los
+// valores de f\u00e1brica para lo que falte.
+function envioDe(config) {
+  const e = (config && config.envio) || {};
+  const num = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d);
+  const zonas = Array.isArray(e.zonas) && e.zonas.length ? e.zonas : ENVIO_DEFAULT.zonas;
+  return {
+    gratisSucursalDesde:  num(e.gratisSucursalDesde,  ENVIO_DEFAULT.gratisSucursalDesde),
+    gratisDomicilioDesde: num(e.gratisDomicilioDesde, ENVIO_DEFAULT.gratisDomicilioDesde),
+    costoSucursal:        num(e.costoSucursal,        ENVIO_DEFAULT.costoSucursal),
+    zonas: zonas.some((z) => z.id === "otra") ? zonas : [...zonas, ENVIO_DEFAULT.zonas.find((z) => z.id === "otra")],
+  };
+}
+function zonaEnvio(zonaId, zonas = ENVIO_DEFAULT.zonas) {
+  return zonas.find((z) => z.id === zonaId) || zonas.find((z) => z.id === "otra");
+}
+
+function getPricingTier(subtotal, gratisSucursalDesde = ENVIO_DEFAULT.gratisSucursalDesde) {
+  const T_MINORISTA = gratisSucursalDesde;
   if (subtotal >= T_DISTRIBUIDOR) {
     return { id: "distribuidor", name: "Distribuidor", discount: 0.40, freeShipping: true, freeToBranch: true, next: null };
   }
@@ -1253,7 +1301,7 @@ function HomePage({ store, onQuickAdd }) {
             })}
           </div>
           <p className="tiers-note">
-            Envío gratis a sucursal Andreani desde $150.000 en cualquier perfil. Los descuentos se aplican sobre la lista minorista.
+            Envío gratis a sucursal Andreani desde {fmtPrice(envioDe(store.config).gratisSucursalDesde)} en cualquier perfil. Los descuentos se aplican sobre la lista minorista.
           </p>
         </div>
       </section>
@@ -1667,34 +1715,7 @@ function ProductDetailPage({ store, productId, initialPres }) {
 // =====================================================================
 // CART DRAWER
 // =====================================================================
-// Envío a sucursal Andreani: monto plano, no depende de la zona.
-const SHIPPING_SUCURSAL      = 7500;
-const FREE_SUCURSAL_FROM     = 200000;
-// Envío a domicilio: varía por zona (ver ZONAS_ENVIO), independiente del envío a sucursal.
-const FREE_DOMICILIO_FROM    = 280000;
-const ZONAS_ENVIO = [
-  { id: "mendoza-ciudad",        label: "Ciudad de Mendoza",                                          costo: 3000 },
-  { id: "godoy-cruz",            label: "Godoy Cruz",                                                 costo: 3000 },
-  { id: "las-heras",             label: "Las Heras (Centro y El Plumerillo)",                         costo: 3500 },
-  { id: "las-heras-algarrobal",  label: "Las Heras (Algarrobal, Panquegua, Borbollón)",                costo: 4000 },
-  { id: "guaymallen",            label: "Guaymallén (Centro y Villanueva)",                           costo: 3500 },
-  { id: "guaymallen-corralitos", label: "Guaymallén (Corralitos, Rodeo de la Cruz, Corralitos)",       costo: 4000 },
-  { id: "guaymallen-el-sauce",   label: "Guaymallén (El Sauce)",                                       costo: 4500 },
-  { id: "maipu",                 label: "Maipú (Centro)",                                              costo: 3500 },
-  { id: "maipu-gutierrez",       label: "Maipú (Gutiérrez)",                                           costo: 3500 },
-  { id: "maipu-barrancas",       label: "Maipú (Barrancas)",                                           costo: 4000 },
-  { id: "maipu-coquimbito",      label: "Maipú (Coquimbito)",                                          costo: 4000 },
-  { id: "lujan",                 label: "Luján de Cuyo (Centro)",                                     costo: 4000 },
-  { id: "lujan-carrodilla",      label: "Luján de Cuyo (Carrodilla)",                                 costo: 3500 },
-  { id: "lujan-chacras",         label: "Luján de Cuyo (Chacras)",                                    costo: 4000 },
-  { id: "lujan-vistalba",        label: "Luján de Cuyo (Vistalba, Mayor Drummond)",                   costo: 4500 },
-  { id: "perdriel",              label: "Perdriel",                                                    costo: 4500 },
-  { id: "otra",                  label: "Resto de la provincia / país",                                costo: 8800 },
-];
-function zonaEnvio(zonaId) {
-  return ZONAS_ENVIO.find((z) => z.id === zonaId) || ZONAS_ENVIO.find((z) => z.id === "otra");
-}
-
+// Los montos de envío salen de la config (envioDe / ENVIO_DEFAULT, arriba).
 function CartDrawer({ open, store, onClose, onCheckout }) {
   const [codeInput, setCodeInput] = useState("");
   const [appliedCode, setAppliedCode] = useState(null);
@@ -1720,12 +1741,13 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   const removeCode = () => { setAppliedCode(null); setCodeError(""); setCodeInput(""); };
 
   const subtotal = store.cart.reduce((s, i) => s + i.price * i.qty, 0);
+  const envio = envioDe(store.config);
   // Con tipo de cliente mayorista/distribuidor los precios YA vienen con la lista
   // preferencial, asi que no se vuelve a aplicar el descuento por escalon de
   // subtotal (evita el doble descuento). Se conserva envio gratis a sucursal.
   const tier = isWholesaleClient(store.clientType)
     ? { id: store.clientType, name: null, discount: 0, freeShipping: false, freeToBranch: true, next: null }
-    : getPricingTier(subtotal);
+    : getPricingTier(subtotal, envio.gratisSucursalDesde);
   const tierDiscAmt = Math.round(subtotal * tier.discount);
   const afterTier = subtotal - tierDiscAmt;
 
@@ -1743,12 +1765,12 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   // (nivel mayorista de siempre, o el nuevo piso por subtotal). Domicilio además
   // varía por zona; sucursal es un monto plano en todo el país.
   // local: siempre gratis (retiro en local)
-  const isFreeSucursal  = isFreeShipping || tier.freeToBranch || subtotal >= FREE_SUCURSAL_FROM;
-  const isFreeDomicilio = isFreeShipping || subtotal >= FREE_DOMICILIO_FROM;
-  const zona = zonaEnvio(store.shipTo.zona);
+  const isFreeSucursal  = isFreeShipping || tier.freeToBranch || subtotal >= envio.gratisSucursalDesde;
+  const isFreeDomicilio = isFreeShipping || subtotal >= envio.gratisDomicilioDesde;
+  const zona = zonaEnvio(store.shipTo.zona, envio.zonas);
   let shippingCost = 0;
   if (deliveryType === "sucursal") {
-    shippingCost = isFreeSucursal ? 0 : SHIPPING_SUCURSAL;
+    shippingCost = isFreeSucursal ? 0 : envio.costoSucursal;
   } else if (deliveryType === "domicilio") {
     shippingCost = isFreeDomicilio ? 0 : zona.costo;
   }
@@ -1905,7 +1927,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                   >
                     <span className="shipping-opt-title">Sucursal Andreani</span>
                     <span className="shipping-opt-price">
-                      {isFreeSucursal ? "✓ Gratis" : fmtPrice(SHIPPING_SUCURSAL)}
+                      {isFreeSucursal ? "✓ Gratis" : fmtPrice(envio.costoSucursal)}
                     </span>
                   </button>
                   <button
@@ -1929,7 +1951,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                   <div className="shipping-zona-row">
                     <select value={store.shipTo.zona} onChange={(e) => store.setShipping({ zona: e.target.value })}>
                       <option value="">Elegí tu localidad</option>
-                      {ZONAS_ENVIO.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}
+                      {envio.zonas.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}
                     </select>
                     <input type="text" value={store.shipTo.cp}
                       onChange={(e) => store.setShipping({ cp: e.target.value })}
@@ -1978,7 +2000,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const subtotal = store.cart.reduce((s, i) => s + i.price * i.qty, 0);
   const tier = isWholesaleClient(store.clientType)
     ? { id: store.clientType, name: null, discount: 0, freeShipping: false, freeToBranch: true, next: null }
-    : getPricingTier(subtotal);
+    : getPricingTier(subtotal, envioDe(store.config).gratisSucursalDesde);
   const tierDiscAmt = Math.round(subtotal * tier.discount);
   const afterTier = subtotal - tierDiscAmt;
 
@@ -2454,7 +2476,7 @@ function PricingModeBar({ store }) {
 // EXPORT TO WINDOW
 // =====================================================================
 Object.assign(window, {
-  fmtPrice, slug, Icon, getPricingTier, parseVideoUrl,
+  fmtPrice, slug, Icon, getPricingTier, parseVideoUrl, envioDe, ENVIO_DEFAULT, zonaEnvio,
   useLocalState, useHashRoute, useStore, navigate,
   Header, BannerCarousel, ProductCard, HomePage, CatalogPage,
   ProductDetailPage, CartDrawer, WhatsAppCheckout, SearchModal, Footer,

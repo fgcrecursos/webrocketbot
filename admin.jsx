@@ -165,19 +165,19 @@ function cobrosDePedidos(orders) {
   return out.sort((a, b) => (b.ts - a.ts) || (b.tsPedido - a.tsPedido));
 }
 
-// Costos de envío por defecto para remitos (coinciden con la tienda / store.jsx).
-// Sucursal es un monto plano; domicilio ahora varía por zona, así que acá se
-// precarga con el costo de la zona "resto del país" (el más alto) y el admin
-// lo ajusta a mano según la localidad real del pedido.
-const REMITO_SHIP_SUCURSAL  = 7500;
-const REMITO_SHIP_DOMICILIO = 8800;
 // Tipos de entrega sin costo (retiro en local / en dietética).
 const isFreeDelivery = (tipo) => tipo === "local" || tipo === "dietetica";
-// Devuelve el costo por defecto según el tipo de entrega. Retiros (local/dietética) son gratis.
-const shippingDefaultFor = (tipo) =>
-  tipo === "domicilio" ? REMITO_SHIP_DOMICILIO
-  : tipo === "sucursal" ? REMITO_SHIP_SUCURSAL
-  : 0;
+// Costo de envío por defecto para remitos, con los mismos montos que la tienda
+// (config.envio, se editan en Descuentos → Envíos). Sucursal es un monto plano;
+// domicilio varía por zona, así que se precarga con la zona "resto del país"
+// (la más cara) y el admin lo ajusta a mano según la localidad real del pedido.
+// Retiros (local/dietética) son gratis.
+const shippingDefaultFor = (tipo, config) => {
+  const envio = envioDe(config);
+  return tipo === "domicilio" ? zonaEnvio("otra", envio.zonas).costo
+    : tipo === "sucursal" ? envio.costoSucursal
+    : 0;
+};
 
 // Tasa de descuento según el nombre del tramo. Se usa para RECALCULAR el monto del
 // descuento sobre el subtotal ACTUAL del remito. Antes el monto quedaba congelado del
@@ -2142,7 +2142,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const shippingFirstRun = React.useRef(true);
   useEffectA(() => {
     if (shippingFirstRun.current) { shippingFirstRun.current = false; return; }
-    setShippingCost(shippingDefaultFor(entregaTipo));
+    setShippingCost(shippingDefaultFor(entregaTipo, store.config));
   }, [entregaTipo]);
 
   // Crédito a favor del cliente (notas de crédito emitidas − ya gastado). Se descuenta
@@ -3423,7 +3423,10 @@ function AdminConfig({ store }) {
   const [form, setForm] = useStateA(store.config);
   const [saved, setSaved] = useStateA(false);
   const save = () => {
-    store.setConfig((prev) => ({ ...prev, ...form }));
+    // Los envíos se editan en Descuentos → Envíos: no pisarlos con la copia
+    // que quedó en este formulario al abrirlo.
+    const { envio, ...resto } = form;
+    store.setConfig((prev) => ({ ...prev, ...resto }));
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
@@ -3510,6 +3513,179 @@ function AdminConfig({ store }) {
           }}>Restablecer catálogo y banners</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// DESCUENTOS = códigos + envíos
+// =====================================================================
+function AdminDescuentos({ store }) {
+  const [vista, setVista] = useStateA("codigos");
+  return (
+    <div>
+      <div className="chip-row" style={{ marginBottom: 18 }}>
+        <button className={"chip" + (vista === "codigos" ? " is-active" : "")} onClick={() => setVista("codigos")}>Códigos de descuento</button>
+        <button className={"chip" + (vista === "envios" ? " is-active" : "")} onClick={() => setVista("envios")}>Envíos</button>
+      </div>
+      {vista === "codigos" ? <AdminDiscountCodes store={store}/> : <AdminEnvios store={store}/>}
+    </div>
+  );
+}
+
+// Montos de envío gratis y costos de envío de la tienda. Se guardan en
+// ss_store.config.envio; la tienda y los remitos los leen con envioDe().
+function AdminEnvios({ store }) {
+  const puedeEditar = store.can("descuentos.editar");
+  const actual = envioDe(store.config);
+  const aForm = (e) => ({
+    gratisSucursalDesde:  String(e.gratisSucursalDesde),
+    gratisDomicilioDesde: String(e.gratisDomicilioDesde),
+    costoSucursal:        String(e.costoSucursal),
+    zonas: e.zonas.map((z) => ({ ...z, costo: String(z.costo) })),
+  });
+  const [form, setForm] = useStateA(() => aForm(actual));
+  const [estado, setEstado] = useStateA(""); // "" | "guardado" | mensaje de error
+  const original = JSON.stringify(aForm(actual));
+  const cambiado = JSON.stringify(form) !== original;
+
+  const update = (k, v) => { setForm((f) => ({ ...f, [k]: v })); setEstado(""); };
+  const updateZona = (i, k, v) => {
+    setForm((f) => ({ ...f, zonas: f.zonas.map((z, j) => j === i ? { ...z, [k]: v } : z) }));
+    setEstado("");
+  };
+  const quitarZona = (i) => {
+    const z = form.zonas[i];
+    if (!confirm(`¿Quitar la zona "${z.label || "sin nombre"}"?`)) return;
+    setForm((f) => ({ ...f, zonas: f.zonas.filter((_, j) => j !== i) }));
+    setEstado("");
+  };
+  const agregarZona = () => {
+    // La nueva va antes de "Resto de la provincia / país", que queda siempre al final.
+    setForm((f) => {
+      const nueva = { id: "z-" + Date.now().toString(36), label: "", costo: "" };
+      const iOtra = f.zonas.findIndex((z) => z.id === "otra");
+      const zonas = [...f.zonas];
+      zonas.splice(iOtra >= 0 ? iOtra : zonas.length, 0, nueva);
+      return { ...f, zonas };
+    });
+    setEstado("");
+  };
+
+  const monto = (v) => { const n = Number(String(v).replace(/[^\d]/g, "")); return String(v).trim() !== "" && Number.isFinite(n) ? n : null; };
+  const guardar = () => {
+    const gs = monto(form.gratisSucursalDesde), gd = monto(form.gratisDomicilioDesde), cs = monto(form.costoSucursal);
+    if (gs == null || gd == null || cs == null) { setEstado("Completá los tres montos generales."); return; }
+    const zonas = [];
+    for (const z of form.zonas) {
+      const label = (z.label || "").trim(), costo = monto(z.costo);
+      if (!label) { setEstado("Hay una zona sin nombre."); return; }
+      if (costo == null) { setEstado(`Falta el costo de "${label}".`); return; }
+      zonas.push({ id: z.id, label, costo });
+    }
+    const envio = { gratisSucursalDesde: gs, gratisDomicilioDesde: gd, costoSucursal: cs, zonas };
+    store.setConfig((prev) => ({ ...prev, envio }));
+    setForm(aForm(envio));
+    setEstado("guardado");
+  };
+  const descartar = () => { setForm(aForm(actual)); setEstado(""); };
+
+  const inputMonto = (valor, onChange) => (
+    <div style={{ position: "relative" }}>
+      <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--ink-3)", fontSize: 13, pointerEvents: "none" }}>$</span>
+      <input type="text" inputMode="numeric" value={valor === "" ? "" : Number(valor).toLocaleString("es-AR")} disabled={!puedeEditar}
+        onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ""))}
+        style={{ paddingLeft: 24 }} className="mono"/>
+    </div>
+  );
+
+  return (
+    <div>
+      <div className="admin-head">
+        <div>
+          <h1>Envíos</h1>
+          <div className="sub">Desde qué monto el envío es gratis y cuánto cuesta cada tipo de envío. Los cambios se ven en la tienda apenas se guardan.</div>
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-head"><h3>Envío gratis</h3></div>
+        <div className="panel-body">
+          <div className="field-row">
+            <div className="field">
+              <label>Sucursal Andreani gratis desde</label>
+              {inputMonto(form.gratisSucursalDesde, (v) => update("gratisSucursalDesde", v))}
+            </div>
+            <div className="field">
+              <label>A domicilio gratis desde</label>
+              {inputMonto(form.gratisDomicilioDesde, (v) => update("gratisDomicilioDesde", v))}
+            </div>
+          </div>
+          <p style={{ fontSize: 12, color: "var(--ink-3)", margin: 0, lineHeight: 1.5 }}>
+            Se compara con el subtotal del carrito. Los perfiles Mayorista y Distribuidor siguen con envío gratis
+            a sucursal siempre, y los códigos de descuento marcados con “Envío” lo siguen haciendo gratis a cualquier monto.
+          </p>
+        </div>
+      </div>
+
+      <div className="spacer-md"></div>
+
+      <div className="panel">
+        <div className="panel-head"><h3>Costos de envío</h3></div>
+        <div className="panel-body">
+          <div className="field" style={{ maxWidth: 280 }}>
+            <label>Sucursal Andreani (todo el país)</label>
+            {inputMonto(form.costoSucursal, (v) => update("costoSucursal", v))}
+          </div>
+          <label style={{ display: "block", fontSize: 12, fontWeight: 700, margin: "18px 0 8px" }}>A domicilio, por zona</label>
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead>
+                <tr><th>Zona</th><th style={{ width: 160 }}>Costo</th>{puedeEditar && <th style={{ width: 90 }}></th>}</tr>
+              </thead>
+              <tbody>
+                {form.zonas.map((z, i) => (
+                  <tr key={z.id}>
+                    <td>
+                      <input type="text" value={z.label} disabled={!puedeEditar} placeholder="Nombre de la zona"
+                        onChange={(e) => updateZona(i, "label", e.target.value)} style={{ width: "100%" }}/>
+                    </td>
+                    <td>{inputMonto(z.costo, (v) => updateZona(i, "costo", v))}</td>
+                    {puedeEditar && (
+                      <td>
+                        <div className="tbl-actions">
+                          {z.id === "otra"
+                            ? <span style={{ fontSize: 11, color: "var(--ink-3)" }}>Fija</span>
+                            : <button className="danger" onClick={() => quitarZona(i)}>Quitar</button>}
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {puedeEditar && (
+            <button className="btn-ghost" onClick={agregarZona} style={{ marginTop: 12 }}>
+              <Icon.plus width="12" height="12"/> Agregar zona
+            </button>
+          )}
+          <p style={{ fontSize: 12, color: "var(--ink-3)", margin: "12px 0 0", lineHeight: 1.5 }}>
+            “Resto de la provincia / país” no se puede quitar: es la que se usa cuando la clienta no encuentra su zona,
+            y la que precarga el remito para envíos a domicilio.
+          </p>
+        </div>
+      </div>
+
+      {puedeEditar && (
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 18, flexWrap: "wrap" }}>
+          <button className="btn-primary" onClick={guardar} disabled={!cambiado}>
+            {estado === "guardado" && !cambiado ? "✓ Guardado" : "Guardar cambios"}
+          </button>
+          {cambiado && <button className="btn-ghost" onClick={descartar}>Descartar</button>}
+          {estado && estado !== "guardado" && <span style={{ fontSize: 13, color: "#c0392b" }}>{estado}</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -9837,7 +10013,7 @@ function AdminShell({ store, section }) {
   else if (sec === "facturacion") content = <AdminFacturacion store={store}/>;
   else if (sec === "clientes")    content = <AdminClientes store={store}/>;
   else if (sec === "cuenta")      content = <AdminCuentaCorriente store={store}/>;
-  else if (sec === "descuentos")  content = <AdminDiscountCodes store={store}/>;
+  else if (sec === "descuentos")  content = <AdminDescuentos store={store}/>;
   else if (sec === "usuarios")    content = <AdminUsuarios store={store}/>;
   else if (sec === "config")      content = <AdminConfig store={store}/>;
   else content = <AdminDashboard store={store}/>;
@@ -9906,7 +10082,7 @@ Object.assign(window, {
   AdminBanners, BannerEditor, AdminOrders, AdminConfig,
   AdminVentas, AdminFacturacion, FacturacionResumen, FacturacionCobros, RegistrarCobroModal,
   BotonDescarga, descargarExcel, facturacionExcel, cobrosExcel,
-  AdminDiscountCodes, DiscountCodeEditor, AdminShell,
+  AdminDiscountCodes, DiscountCodeEditor, AdminDescuentos, AdminEnvios, AdminShell,
   AdminUsuarios, UserEditor, PermisosPicker,
   AdminClientes, ClienteDetail, ClienteEditor, ClienteNotas, ClienteSearchSelect,
 });
