@@ -1034,7 +1034,13 @@ function Header({ store, currentRoute, onCartOpen, onSearchOpen }) {
             </nav>
             {mobileMenuOpen && <div className="mobile-nav-overlay" onClick={() => setMobileMenuOpen(false)}/>}
             <div className="header-actions">
-              <button className="icon-btn" aria-label="Buscar" onClick={onSearchOpen}><Icon.search width="18" height="18"/></button>
+              {/* Antes era un ícono suelto de 18px y los clientes no lo encontraban
+                  (pedido de Frani, 26-09-2026): ahora se ve como un campo de
+                  búsqueda, con borde, fondo blanco y la palabra "Buscar". */}
+              <button className="search-pill" aria-label="Buscar productos" onClick={onSearchOpen}>
+                <Icon.search width="18" height="18" strokeWidth="2.2"/>
+                <span className="search-pill-label">Buscar<span className="search-pill-more"> productos</span></span>
+              </button>
               <button className="cart-pill" onClick={onCartOpen}>
                 <Icon.bag width="16" height="16"/>
                 <span className="cart-label">Carrito</span> <span className="count">({itemCount})</span>

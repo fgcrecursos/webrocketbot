@@ -286,6 +286,44 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 }
 .icon-btn:hover { background: var(--bg-2); color: var(--primary); }
 
+/* Buscador del header: se presenta como un campo (borde, fondo blanco, texto)
+   y no como un ícono suelto, porque así pasaba desapercibido. */
+.search-pill {
+  display: inline-flex; align-items: center; gap: 10px;
+  height: 42px;
+  min-width: 210px;
+  padding: 0 18px 0 14px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1.5px solid var(--line-2);
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color .15s, box-shadow .15s, color .15s;
+}
+.search-pill svg { color: var(--primary); flex-shrink: 0; }
+.search-pill:hover,
+.search-pill:focus-visible {
+  border-color: var(--primary);
+  color: var(--ink);
+  box-shadow: 0 0 0 4px var(--primary-soft);
+  outline: none;
+}
+@media (max-width: 1180px) {
+  .search-pill      { min-width: 0; }
+  .search-pill-more { display: none; }
+}
+@media (max-width: 880px) {
+  .search-pill { height: 38px; padding: 0 14px 0 12px; gap: 6px; font-size: 13px; }
+}
+@media (max-width: 359px) {
+  .search-pill-label { display: none; }
+  .search-pill       { width: 38px; padding: 0; justify-content: center; }
+}
+
 .cart-pill {
   display: inline-flex; align-items: center; gap: 8px;
   padding: 10px 16px 10px 14px;
