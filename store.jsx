@@ -156,6 +156,56 @@ function zonaEnvio(zonaId, zonas = ENVIO_DEFAULT.zonas) {
   return zonas.find((z) => z.id === zonaId) || zonas.find((z) => z.id === "otra");
 }
 
+// ---------- Datos para despachar con Andreani ----------
+// Andreani pide la dirección en partes (calle, número, piso/depto, localidad,
+// provincia, CP), un teléfono del destinatario y el peso y las medidas del bulto.
+// El pedido guarda las partes sueltas (calle, numero, pisoDepto, provincia,
+// telefono) y además `domicilio` armado en una línea, que es lo que ya leen el
+// remito, la ficha del cliente y los mails.
+const PROVINCIAS_AR = [
+  "Buenos Aires", "Ciudad Autónoma de Buenos Aires", "Catamarca", "Chaco", "Chubut",
+  "Córdoba", "Corrientes", "Entre Ríos", "Formosa", "Jujuy", "La Pampa", "La Rioja",
+  "Mendoza", "Misiones", "Neuquén", "Río Negro", "Salta", "San Juan", "San Luis",
+  "Santa Cruz", "Santa Fe", "Santiago del Estero", "Tierra del Fuego", "Tucumán",
+];
+function armarDomicilio({ calle, numero, pisoDepto }) {
+  const linea = [String(calle || "").trim(), String(numero || "").trim()].filter(Boolean).join(" ");
+  const piso = String(pisoDepto || "").trim();
+  return piso ? `${linea}, ${piso}` : linea;
+}
+// CP de 4 dígitos (5500) o CPA completo (M5500ABC).
+const cpValido = (cp) => /^\d{4}$/.test(String(cp || "").trim()) || /^[a-z]\d{4}[a-z]{3}$/i.test(String(cp || "").trim());
+// Un teléfono argentino tiene 10 dígitos sin el 0 ni el 15; con prefijos
+// (+54 9, 0, 15) llega a 13. Menos de 8 no alcanza para llamar a nadie.
+const telefonoValido = (t) => { const d = String(t || "").replace(/\D/g, ""); return d.length >= 8 && d.length <= 13; };
+// Solo sucursal y domicilio salen por Andreani; el retiro en local o en dietética no.
+const seDespachaPorAndreani = (entregaTipo) => entregaTipo === "sucursal" || entregaTipo === "domicilio";
+// Peso (g) y medidas (cm) de una presentación, tal como están en el catálogo.
+function bultoDe(products, productId, presId) {
+  const prod = (products || []).find((p) => p.id === productId);
+  const pres = prod && (prod.presentations || []).find((x) => x.id === presId);
+  const n = (v) => (Number(v) > 0 ? Number(v) : null);
+  return { pesoG: n(pres?.pesoG), altoCm: n(pres?.altoCm), anchoCm: n(pres?.anchoCm), largoCm: n(pres?.largoCm) };
+}
+// Qué le falta a un pedido para poder generar el envío en Andreani. Lista vacía =
+// está completo. El peso se toma del ítem (se copia al comprar) o, para pedidos
+// viejos o manuales, del catálogo actual.
+function faltantesEnvio(order, products) {
+  if (!order || !seDespachaPorAndreani(order.entregaTipo)) return [];
+  const f = [];
+  if (order.entregaTipo === "domicilio") {
+    if (!String(order.calle || "").trim()) f.push("calle");
+    if (!String(order.numero || "").trim()) f.push("número");
+  }
+  if (!String(order.city || "").trim()) f.push("localidad");
+  if (!String(order.provincia || "").trim()) f.push("provincia");
+  if (!cpValido(order.postalCode)) f.push("código postal");
+  if (!telefonoValido(order.telefono)) f.push("teléfono");
+  const sinPeso = (order.items || []).filter((i) => !(Number(i.pesoG) > 0) && !bultoDe(products, i.productId, i.presId).pesoG);
+  if (sinPeso.length) f.push(`peso de ${sinPeso.length === 1 ? "1 producto" : sinPeso.length + " productos"}`);
+  return f;
+}
+
 function getPricingTier(subtotal, gratisSucursalDesde = ENVIO_DEFAULT.gratisSucursalDesde) {
   const T_MINORISTA = gratisSucursalDesde;
   if (subtotal >= T_DISTRIBUIDOR) {
@@ -1990,12 +2040,17 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const [name, setName] = useState("");
   const [dni, setDni] = useState("");
   const [email, setEmail] = useState("");
-  const [domicilio, setDomicilio] = useState("");
+  const [calle, setCalle] = useState("");
+  const [numero, setNumero] = useState("");
+  const [pisoDepto, setPisoDepto] = useState("");
   const [city, setCity] = useState("");
+  const [provincia, setProvincia] = useState("Mendoza");
   const [postalCode, setPostalCode] = useState("");
   const [contactType, setContactType] = useState("whatsapp");
   const [contact, setContact] = useState("");
+  const [telefonoEnvio, setTelefonoEnvio] = useState("");
   const [notes, setNotes] = useState("");
+  const domicilio = armarDomicilio({ calle, numero, pisoDepto });
 
   // Trae el CP que la clienta ya cargó en el carrito, sin pisar lo que haya escrito acá.
   useEffect(() => {
@@ -2024,6 +2079,12 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const total          = cartSummary?.total ?? (afterTier - couponDiscAmt);
 
   const contactLabel = { whatsapp: "WhatsApp", telefono: "Teléfono", email: "Email", instagram: "Instagram" }[contactType];
+  // Andreani necesita un teléfono del destinatario. Si la clienta eligió que la
+  // contactemos por WhatsApp o teléfono, ese número sirve; si eligió email o
+  // Instagram, se lo pedimos aparte (solo cuando el pedido se despacha).
+  const contactoEsTelefono = contactType === "whatsapp" || contactType === "telefono";
+  const despacha = seDespachaPorAndreani(deliveryType);
+  const telefono = contactoEsTelefono ? contact : telefonoEnvio;
 
   const message = useMemo(() => {
     const lines = [
@@ -2037,8 +2098,9 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       `*DNI:* ${dni || "—"}`,
       `*Email:* ${email || "—"}`,
       `*Domicilio:* ${domicilio || "—"}`,
-      `*Localidad:* ${city || "—"}`,
+      `*Localidad:* ${[city, provincia].filter(Boolean).join(", ") || "—"}`,
       postalCode ? `*Código postal:* ${postalCode}` : null,
+      despacha && !contactoEsTelefono && telefonoEnvio ? `*Teléfono para el envío:* ${telefonoEnvio}` : null,
       `*Entrega:* ${deliveryType === "local" ? "Retiro en local" : deliveryType === "domicilio" ? "A domicilio" : "Retiro en sucursal Andreani más cercana"}`,
       `*Contacto (${contactLabel}):* ${contact || "—"}`,
       "",
@@ -2060,7 +2122,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     if (notes.trim()) lines.push("", `*Notas:* ${notes}`);
     lines.push("", "_Pedido generado desde la web somossetas.com.ar_");
     return lines.join("\n");
-  }, [name, dni, email, domicilio, city, postalCode, deliveryType, zonaLabel, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total, store.clientType, reg]);
+  }, [name, dni, email, domicilio, city, provincia, postalCode, telefonoEnvio, contactoEsTelefono, despacha, deliveryType, zonaLabel, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total, store.clientType, reg]);
 
   if (!open) return null;
 
@@ -2071,7 +2133,13 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     instagram: "Ej. @usuario",
   }[contactType];
 
-  const canSend = name.trim() && dni.trim() && email.trim() && domicilio.trim() && city.trim() && contact.trim();
+  // El CP y el teléfono solo son obligatorios si el pedido sale por Andreani; para
+  // retirar en el local alcanza con lo de siempre.
+  const cpMal  = postalCode.trim() !== "" && !cpValido(postalCode);
+  const telMal = telefono.trim() !== "" && !telefonoValido(telefono);
+  const canSend = name.trim() && dni.trim() && email.trim() && calle.trim() && numero.trim()
+    && city.trim() && provincia && contact.trim() && !cpMal
+    && (!despacha || (cpValido(postalCode) && telefonoValido(telefono)));
 
   // URL de WhatsApp — se calcula en cada render con el mensaje actual.
   const waUrl = `https://wa.me/${store.config.whatsapp}?text=${encodeURIComponent(message)}`;
@@ -2085,12 +2153,16 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     store.addOrder({
       id: "ORD-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
       ts: Date.now(),
-      name, dni, email, domicilio, city, postalCode,
+      name, dni, email, domicilio, city, postalCode: postalCode.trim(),
+      calle: calle.trim(), numero: numero.trim(), pisoDepto: pisoDepto.trim(), provincia,
+      telefono: despacha || contactoEsTelefono ? telefono.trim() : "",
       clientType: store.clientType || null,
       clientReg: isWholesaleClient(store.clientType) ? (store.clientReg || null) : null,
       entregaTipo: deliveryType, zonaEnvio: zonaLabel,
       contact: `${contactLabel}: ${contact}`, notes,
-      items: store.cart,
+      // Cada ítem se lleva el peso y las medidas de su presentación al momento de
+      // comprar: si después se corrige el catálogo, el bulto ya despachado no cambia.
+      items: store.cart.map((i) => ({ ...i, ...bultoDe(store.products, i.productId, i.presId) })),
       subtotal, tierDiscAmt, tierName: tier.name,
       couponCode: appliedCode?.code || null, couponDiscAmt,
       shippingCost,
@@ -2130,24 +2202,39 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
               <input type="text" value={dni} onChange={(e) => setDni(e.target.value)} placeholder="Ej. 30.123.456" required/>
             </div>
           </div>
-          <div className="field-row">
+          <div className="field">
+            <label>Email <span style={{color:"var(--primary)"}}>*</span></label>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Ej. nombre@email.com" required/>
+          </div>
+          <div className="field-row-3 wa-dir">
             <div className="field">
-              <label>Email <span style={{color:"var(--primary)"}}>*</span></label>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Ej. nombre@email.com" required/>
+              <label>Calle <span style={{color:"var(--primary)"}}>*</span></label>
+              <input type="text" value={calle} onChange={(e) => setCalle(e.target.value)} placeholder="Ej. San Martín" autoComplete="address-line1" required/>
             </div>
             <div className="field">
-              <label>Domicilio <span style={{color:"var(--primary)"}}>*</span></label>
-              <input type="text" value={domicilio} onChange={(e) => setDomicilio(e.target.value)} placeholder="Ej. San Martín 1234, Piso 2" required/>
+              <label>Número <span style={{color:"var(--primary)"}}>*</span></label>
+              <input type="text" inputMode="numeric" value={numero} onChange={(e) => setNumero(e.target.value)} placeholder="Ej. 1234" required/>
+            </div>
+            <div className="field">
+              <label>Piso / depto</label>
+              <input type="text" value={pisoDepto} onChange={(e) => setPisoDepto(e.target.value)} placeholder="Ej. 2° B" autoComplete="address-line2"/>
             </div>
           </div>
-          <div className="field-row">
+          <div className="field-row-3">
             <div className="field">
               <label>Localidad <span style={{color:"var(--primary)"}}>*</span></label>
-              <input type="text" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Ej. Godoy Cruz, Mendoza" required/>
+              <input type="text" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Ej. Godoy Cruz" autoComplete="address-level2" required/>
             </div>
             <div className="field">
-              <label>Código postal</label>
-              <input type="text" value={postalCode} onChange={(e) => setPostalCode(e.target.value)} placeholder="Ej. 5500"/>
+              <label>Provincia <span style={{color:"var(--primary)"}}>*</span></label>
+              <select value={provincia} onChange={(e) => setProvincia(e.target.value)} autoComplete="address-level1">
+                {PROVINCIAS_AR.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label>Código postal {despacha && <span style={{color:"var(--primary)"}}>*</span>}</label>
+              <input type="text" value={postalCode} onChange={(e) => setPostalCode(e.target.value)} placeholder="Ej. 5500" autoComplete="postal-code"/>
+              {cpMal && <span className="field-error">Son 4 números (ej. 5500) o el CP completo (ej. M5500ABC).</span>}
             </div>
           </div>
           <div className="field-row">
@@ -2174,9 +2261,18 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
                 </button>
               ))}
             </div>
-            <input type={contactType === "email" ? "email" : "text"} value={contact}
+            <input type={contactType === "email" ? "email" : contactoEsTelefono ? "tel" : "text"} value={contact}
               onChange={(e) => setContact(e.target.value)} placeholder={contactPlaceholder}/>
+            {contactoEsTelefono && telMal && <span className="field-error">Revisá el número: tiene que tener la característica, ej. 261 555-0000.</span>}
           </div>
+          {despacha && !contactoEsTelefono && (
+            <div className="field">
+              <label>Teléfono para el envío <span style={{color:"var(--primary)"}}>*</span></label>
+              <input type="tel" value={telefonoEnvio} onChange={(e) => setTelefonoEnvio(e.target.value)} placeholder="Ej. +54 261 555-0000" autoComplete="tel"/>
+              <span className="field-hint">Andreani lo usa para avisarte cuando llega tu pedido.</span>
+              {telMal && <span className="field-error">Revisá el número: tiene que tener la característica, ej. 261 555-0000.</span>}
+            </div>
+          )}
           <div className="field">
             <label>Notas (opcional)</label>
             <textarea rows="2" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Alergias, preferencias, horario de entrega…"></textarea>

@@ -898,7 +898,9 @@ function ProductEditor({ store, productId, onClose }) {
   });
   const updatePres = (i, k, v) => setForm((f) => {
     const presentations = [...f.presentations];
-    presentations[i] = { ...presentations[i], [k]: (k === "price" || k === "priceMayorista") ? Number(v) : v };
+    const valor = (k === "price" || k === "priceMayorista") ? Number(v)
+      : CAMPOS_BULTO.includes(k) ? (v === "" ? null : Number(v)) : v;
+    presentations[i] = { ...presentations[i], [k]: valor };
     return { ...f, presentations };
   });
   const removePres = (i) => setForm((f) => ({ ...f, presentations: f.presentations.filter((_, idx) => idx !== i) }));
@@ -1056,6 +1058,24 @@ function ProductEditor({ store, productId, onClose }) {
             </div>
             <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>El precio minorista es el que se muestra en la tienda. El mayorista solo se usa en los remitos manuales; si lo dejás vacío se toma el minorista.</p>
             <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>Para sumar una presentación, dala de alta en Stock y publicala con <b>Publicar desde Stock</b>: así nace vinculada y sus ventas descuentan stock.</p>
+          </div>
+
+          <div className="field">
+            <label>Peso y medidas para el envío</label>
+            <div style={{display: "grid", gap: 8}}>
+              <div style={{display: "grid", gridTemplateColumns: "1fr 90px 80px 80px 80px", gap: 8, fontSize: 11, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 700}}>
+                <span>Presentación</span><span>Peso (g)</span><span>Alto (cm)</span><span>Ancho (cm)</span><span>Largo (cm)</span>
+              </div>
+              {form.presentations.map((p, i) => (
+                <div key={i} style={{display: "grid", gridTemplateColumns: "1fr 90px 80px 80px 80px", gap: 8, alignItems: "center"}}>
+                  <span style={{fontSize: 13, color: "var(--ink-2)"}}>{p.label || p.id || "—"}</span>
+                  {CAMPOS_BULTO.map((k) => (
+                    <input key={k} type="number" min="0" value={p[k] ?? ""} onChange={(e) => updatePres(i, k, e.target.value)}/>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>Con el envase puesto, como se despacha. Andreani los pide para cotizar y generar la etiqueta. Para cargar todo el catálogo de una vez: Descuentos → Envíos.</p>
           </div>
 
           <div className="field" style={{display: "flex", alignItems: "center", gap: 12}}>
@@ -2163,7 +2183,11 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     // El domicilio de entrega solo se pisa si el cliente tiene uno cargado.
     const dom = [c.domicilio, c.city, c.postalCode].filter(Boolean).join(", ");
     if (dom) setDomicilioEntrega(dom);
+    datosEnvioClienteRef.current = { calle: c.calle, numero: c.numero, pisoDepto: c.pisoDepto, provincia: c.provincia, telefono: c.telefono, dom };
   };
+  // Lo que Andreani necesita del cliente elegido (dirección en partes, provincia,
+  // teléfono) para que el pedido manual nazca listo para despachar.
+  const datosEnvioClienteRef = useRefA(null);
 
   const creditPool = useMemoA(() => {
     // Crédito del cliente (agrupado por datos repetidos) + lo que este remito ya
@@ -2363,6 +2387,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
         // es el domicilio del cliente: en ese caso no lo guardamos como tal.
         domicilio: entregaTipo === "local" ? "" : domicilioEntrega,
         city: ciudad, postalCode: cp,
+        ...datosEnvioDeCliente(datosEnvioClienteRef.current, entregaTipo === "local" ? "" : domicilioEntrega),
         entregaTipo, contact: contacto, notes: "",
         items: orderItemsFromRemito(),
         subtotal: cleanSubtotal(),
@@ -3027,6 +3052,30 @@ function AvisosModal({ store, order, onClose }) {
 // =====================================================================
 // ORDERS
 // =====================================================================
+// Datos de envío de un cliente elegido en el remito manual. La calle y el número
+// solo se copian si el domicilio de entrega sigue siendo el del cliente: si se
+// escribió otro a mano, las partes ya no le corresponden.
+function datosEnvioDeCliente(c, domicilioEntrega) {
+  if (!c) return {};
+  const out = { provincia: c.provincia || "", telefono: c.telefono || "" };
+  if (domicilioEntrega && domicilioEntrega === c.dom) Object.assign(out, { calle: c.calle || "", numero: c.numero || "", pisoDepto: c.pisoDepto || "" });
+  return out;
+}
+
+// Aviso en la fila de un pedido que sale por Andreani y todavía no tiene todo lo
+// que Andreani pide para generar la etiqueta. Solo mientras no se despachó.
+function FaltaParaEnvio({ order, products }) {
+  if (!["nuevo", "confirmado", "preparacion"].includes(order.status || "nuevo")) return null;
+  const faltan = faltantesEnvio(order, products);
+  if (!faltan.length) return null;
+  return (
+    <div title={"Para despachar con Andreani falta: " + faltan.join(", ")}
+      style={{ display: "inline-block", marginTop: 4, padding: "1px 7px", borderRadius: 4, background: "#fdf1e3", color: "#9a5a12", fontSize: 10.5, fontWeight: 600 }}>
+      Falta para el envío: {faltan.join(", ")}
+    </div>
+  );
+}
+
 function AdminOrders({ store }) {
   const [filter, setFilter] = useStateA("todos");
   // Filtro de tiempo: el mismo del resto del panel. Acá arranca en "todo"
@@ -3311,7 +3360,10 @@ function AdminOrders({ store }) {
                     <div style={{ fontSize: 9, color: "var(--ink-3)" }}>{o.id}</div>
                   </td>
                   <td style={{ fontSize: 12 }}>{new Date(o.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}</td>
-                  <td>{o.name || "—"}<div style={{ fontSize: 11, color: "var(--ink-3)" }}>{o.city}{o.dni ? ` · DNI ${o.dni}` : ""}</div></td>
+                  <td>
+                    {o.name || "—"}<div style={{ fontSize: 11, color: "var(--ink-3)" }}>{o.city}{o.dni ? ` · DNI ${o.dni}` : ""}</div>
+                    <FaltaParaEnvio order={o} products={store.products}/>
+                  </td>
                   <td>{o.items?.length || 0} líneas / {(o.items || []).reduce((s, i) => s + i.qty, 0)} u.</td>
                   <td className="mono">{fmtPrice(o.total)}</td>
                   <td>
@@ -3535,6 +3587,9 @@ function AdminDescuentos({ store }) {
 
 // Montos de envío gratis y costos de envío de la tienda. Se guardan en
 // ss_store.config.envio; la tienda y los remitos los leen con envioDe().
+// Peso (g) y medidas (cm) de cada presentación, para despachar con Andreani.
+const CAMPOS_BULTO = ["pesoG", "altoCm", "anchoCm", "largoCm"];
+
 function AdminEnvios({ store }) {
   const puedeEditar = store.can("descuentos.editar");
   const actual = envioDe(store.config);
@@ -3686,6 +3741,99 @@ function AdminEnvios({ store }) {
           {estado && estado !== "guardado" && <span style={{ fontSize: 13, color: "#c0392b" }}>{estado}</span>}
         </div>
       )}
+
+      <div className="spacer-md"></div>
+      <PesosYMedidas store={store}/>
+    </div>
+  );
+}
+
+// Peso y medidas de todo el catálogo en una sola tabla, para no tener que abrir
+// producto por producto. Guarda solo las celdas que cambiaron, sobre el catálogo
+// fresco del servidor (setProducts con updater), así no pisa otra edición.
+function PesosYMedidas({ store }) {
+  const puedeEditar = store.can("productos.editar");
+  const [cambios, setCambios] = useStateA({}); // "productId|presId" → { pesoG: "..." }
+  const [soloFaltantes, setSoloFaltantes] = useStateA(false);
+  const [estado, setEstado] = useStateA("");
+  const filas = [];
+  store.products.forEach((p) => (p.presentations || []).forEach((pr) => filas.push({ p, pr, key: p.id + "|" + pr.id })));
+  const valor = (f, k) => { const c = cambios[f.key]; return c && k in c ? c[k] : (f.pr[k] ?? ""); };
+  const faltan = filas.filter((f) => !(Number(valor(f, "pesoG")) > 0)).length;
+  const visibles = soloFaltantes ? filas.filter((f) => !(Number(f.pr.pesoG) > 0) || cambios[f.key]) : filas;
+  const hayCambios = Object.keys(cambios).length > 0;
+
+  const editar = (key, k, v) => {
+    setCambios((c) => ({ ...c, [key]: { ...(c[key] || {}), [k]: v.replace(/[^\d.,]/g, "").replace(",", ".") } }));
+    setEstado("");
+  };
+  const guardar = () => {
+    const aplicar = cambios;
+    store.setProducts((prev) => prev.map((p) => {
+      if (!(p.presentations || []).some((pr) => aplicar[p.id + "|" + pr.id])) return p;
+      return { ...p, presentations: p.presentations.map((pr) => {
+        const c = aplicar[p.id + "|" + pr.id];
+        if (!c) return pr;
+        const out = { ...pr };
+        CAMPOS_BULTO.forEach((k) => { if (k in c) out[k] = c[k] === "" ? null : Number(c[k]); });
+        return out;
+      }) };
+    }));
+    setCambios({});
+    setEstado("guardado");
+  };
+
+  return (
+    <div className="panel">
+      <div className="panel-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <h3>Peso y medidas de los productos</h3>
+        <span style={{ fontSize: 12, color: faltan ? "#9a5a12" : "#2a7a47", fontWeight: 600 }}>
+          {faltan ? `${faltan} de ${filas.length} presentaciones sin peso` : "Todas las presentaciones tienen peso"}
+        </span>
+      </div>
+      <div className="panel-body">
+        <p style={{ fontSize: 12, color: "var(--ink-3)", margin: "0 0 12px", lineHeight: 1.5 }}>
+          Andreani los pide para cotizar y generar la etiqueta. Cargalos con el envase puesto, tal como se despacha:
+          peso en gramos y medidas en centímetros. Las medidas son opcionales; el peso no.
+        </p>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer", marginBottom: 12 }}>
+          <input type="checkbox" checked={soloFaltantes} onChange={(e) => setSoloFaltantes(e.target.checked)} style={{ width: "auto" }}/>
+          Mostrar solo las que no tienen peso
+        </label>
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead>
+              <tr><th>Producto</th><th>Presentación</th><th style={{ width: 100 }}>Peso (g)</th><th style={{ width: 90 }}>Alto (cm)</th><th style={{ width: 90 }}>Ancho (cm)</th><th style={{ width: 90 }}>Largo (cm)</th></tr>
+            </thead>
+            <tbody>
+              {visibles.map((f) => (
+                <tr key={f.key}>
+                  <td>{f.p.name}</td>
+                  <td style={{ fontSize: 12, color: "var(--ink-2)" }}>{f.pr.label}</td>
+                  {CAMPOS_BULTO.map((k) => (
+                    <td key={k}>
+                      <input type="text" inputMode="decimal" className="mono" value={valor(f, k)} disabled={!puedeEditar}
+                        onChange={(e) => editar(f.key, k, e.target.value)}
+                        style={{ width: "100%", borderColor: k === "pesoG" && !(Number(valor(f, k)) > 0) ? "#e8b77a" : undefined }}/>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+              {!visibles.length && (
+                <tr><td colSpan="6" style={{ textAlign: "center", color: "var(--ink-3)", padding: 20 }}>No hay presentaciones sin peso.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        {puedeEditar && (
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 14, flexWrap: "wrap" }}>
+            <button className="btn-primary" onClick={guardar} disabled={!hayCambios}>
+              {estado === "guardado" && !hayCambios ? "✓ Guardado" : "Guardar pesos y medidas"}
+            </button>
+            {hayCambios && <button className="btn-ghost" onClick={() => setCambios({})}>Descartar</button>}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -4031,6 +4179,11 @@ function cumpleInfo(iso) {
 // nombre unen salvo que los dos grupos ya tengan DNIs distintos (dos personas que
 // comparten nombre/mail pero son distintas). Así, aunque un pedido traiga el DNI con
 // puntos y otro solo el nombre, todos caen en el MISMO control de pagos.
+function direccionEnPartes(pedidosRecientesPrimero) {
+  const o = pedidosRecientesPrimero.find((x) => String(x.domicilio || "").trim() || String(x.calle || "").trim());
+  return { calle: o?.calle || "", numero: o?.numero || "", pisoDepto: o?.pisoDepto || "" };
+}
+
 function groupCustomersFromOrders(orders) {
   // Solo pedidos vigentes y con al menos un dato identificatorio (los anulados y los
   // pedidos sin nombre/DNI/email no entran al control de pagos).
@@ -4111,6 +4264,10 @@ function groupCustomersFromOrders(orders) {
     customers.push({
       key, name, dni, email, ...ficha,
       contact: pick("contact"), domicilio: pick("domicilio"), city: pick("city"), postalCode: pick("postalCode"),
+      // La dirección en partes viaja junta, del mismo pedido que dio el domicilio:
+      // mezclar la calle de un pedido con el número de otro armaría una dirección falsa.
+      ...direccionEnPartes(sorted),
+      telefono: pick("telefono"),
       notasCliente: pick("notasCliente"),
       tags: normTags(pick("tags")),
       notasLog: normNotasLog(pick("notasLog")),
@@ -4180,6 +4337,7 @@ function exportCustomersAsExcel(customers, filename = "clientes.xls") {
     ["Estado",          (c) => (c.activo ? "Activo" : "Inactivo")],
     ["Email",           (c) => c.email],
     ["Contacto",        (c) => c.contact],
+    ["Teléfono",        (c) => c.telefono],
     ["Instagram",       (c) => c.instagram],
     ["Cómo nos conoció",(c) => c.canal],
     ["Cumpleaños",      (c) => (cumpleInfo(c.cumple) ? cumpleInfo(c.cumple).label : "")],
@@ -4248,7 +4406,12 @@ function ClienteEditor({ customer, store, onClose, onSaved }) {
     dni: customer.dni || "",
     email: customer.email || "",
     contact: customer.contact || "",
-    domicilio: customer.domicilio || "",
+    telefono: customer.telefono || "",
+    // Un cliente cargado antes de separar la dirección tiene todo en `domicilio`:
+    // arranca en "Calle" para que no se pierda y se pueda partir a mano.
+    calle: customer.calle || (customer.numero ? "" : customer.domicilio || ""),
+    numero: customer.numero || "",
+    pisoDepto: customer.pisoDepto || "",
     city: customer.city || "",
     postalCode: customer.postalCode || "",
     notasCliente: customer.notasCliente || "",
@@ -4290,7 +4453,11 @@ function ClienteEditor({ customer, store, onClose, onSaved }) {
       dni: form.dni.trim(),
       email: form.email.trim(),
       contact: form.contact.trim(),
-      domicilio: form.domicilio.trim(),
+      telefono: form.telefono.trim(),
+      calle: form.calle.trim(),
+      numero: form.numero.trim(),
+      pisoDepto: form.pisoDepto.trim(),
+      domicilio: armarDomicilio(form),
       city: form.city.trim(),
       postalCode: form.postalCode.trim(),
       notasCliente: form.notasCliente.trim(),
@@ -4348,10 +4515,33 @@ function ClienteEditor({ customer, store, onClose, onSaved }) {
             </div>
           </div>
 
-          <div className="field">
-            <label>Domicilio</label>
-            <input type="text" value={form.domicilio} onChange={(e) => upd("domicilio", e.target.value)} placeholder="Calle, número, piso, depto"/>
+          <div className="field" style={{ maxWidth: "calc(50% - 5px)" }}>
+            <label>Teléfono para envíos</label>
+            <input type="tel" value={form.telefono} onChange={(e) => upd("telefono", e.target.value)} placeholder="Ej. 261 555-1234"/>
+            {form.telefono.trim() && !telefonoValido(form.telefono) && (
+              <div style={{ fontSize: 11, color: "#B33A2C", marginTop: 6 }}>Revisá el número: tiene que tener la característica.</div>
+            )}
           </div>
+
+          <div className="field-row-3" style={{ gap: 10, gridTemplateColumns: "2fr 1fr 1fr" }}>
+            <div className="field">
+              <label>Calle</label>
+              <input type="text" value={form.calle} onChange={(e) => upd("calle", e.target.value)} placeholder="Ej. San Martín"/>
+            </div>
+            <div className="field">
+              <label>Número</label>
+              <input type="text" value={form.numero} onChange={(e) => upd("numero", e.target.value)} placeholder="1234"/>
+            </div>
+            <div className="field">
+              <label>Piso / depto</label>
+              <input type="text" value={form.pisoDepto} onChange={(e) => upd("pisoDepto", e.target.value)} placeholder="2° B"/>
+            </div>
+          </div>
+          {!customer.calle && !customer.numero && customer.domicilio && (
+            <div style={{ margin: "-8px 0 14px", fontSize: 11, color: "var(--ink-3)", lineHeight: 1.5 }}>
+              El domicilio se había cargado en una sola línea ({customer.domicilio}). Separá calle y número para poder despachar con Andreani.
+            </div>
+          )}
 
           <div className="field-row-3" style={{ gap: 10 }}>
             <div className="field">
@@ -4360,7 +4550,12 @@ function ClienteEditor({ customer, store, onClose, onSaved }) {
             </div>
             <div className="field">
               <label>Provincia</label>
-              <input type="text" value={form.provincia} onChange={(e) => upd("provincia", e.target.value)} placeholder="Ej. Mendoza"/>
+              <select value={form.provincia} onChange={(e) => upd("provincia", e.target.value)}>
+                <option value="">Sin especificar</option>
+                {/* Una provincia cargada a mano antes de la lista se conserva como opción. */}
+                {form.provincia && !PROVINCIAS_AR.includes(form.provincia) && <option value={form.provincia}>{form.provincia}</option>}
+                {PROVINCIAS_AR.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
             </div>
             <div className="field">
               <label>Código postal</label>
