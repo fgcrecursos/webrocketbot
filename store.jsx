@@ -201,6 +201,7 @@ function faltantesEnvio(order, products) {
   if (!String(order.provincia || "").trim()) f.push("provincia");
   if (!cpValido(order.postalCode)) f.push("código postal");
   if (!telefonoValido(order.telefono)) f.push("teléfono");
+  if (order.entregaTipo === "sucursal" && !order.sucursalAndreani) f.push("sucursal");
   const sinPeso = (order.items || []).filter((i) => !(Number(i.pesoG) > 0) && !bultoDe(products, i.productId, i.presId).pesoG);
   if (sinPeso.length) f.push(`peso de ${sinPeso.length === 1 ? "1 producto" : sinPeso.length + " productos"}`);
   return f;
@@ -2034,6 +2035,83 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
 }
 
 // =====================================================================
+// SELECTOR DE SUCURSAL ANDREANI
+// =====================================================================
+// Con el CP de la clienta sugiere la sucursal que Andreani le asigna y ofrece
+// las más cercanas. Si Andreani no responde, avisa y deja seguir: la sucursal
+// se coordina por WhatsApp (onEstado("error")), nunca se bloquea la venta.
+function SelectorSucursal({ cp, value, onChange, onEstado }) {
+  const [estado, setEstado] = useState("idle"); // idle | cargando | ok | error | cp-invalido | cp-inexistente
+  const [lista, setLista] = useState([]);
+  const [sugeridaId, setSugeridaId] = useState(null);
+  const [verMas, setVerMas] = useState(false);
+  const [reintento, setReintento] = useState(0);
+
+  useEffect(() => {
+    const api = window.AndreaniSucursales;
+    const c = api && api.cp4(cp);
+    if (!api || !c) { setEstado(String(cp || "").trim() ? "cp-invalido" : "idle"); setLista([]); onChange(null); return; }
+    let vivo = true;
+    setEstado("cargando");
+    // Espera a que termine de escribir el CP antes de consultar.
+    const t = setTimeout(() => {
+      api.paraCP(c, 6).then((r) => {
+        if (!vivo) return;
+        setEstado(r.estado);
+        setLista(r.sucursales);
+        setSugeridaId(r.sugeridaId);
+        setVerMas(false);
+        // Conserva la elegida si sigue en la lista; si no, propone la sugerida.
+        const sigue = value && r.sucursales.find((s) => s.id === value.id);
+        onChange(sigue || r.sucursales[0] || null);
+      }).catch(() => { if (vivo) { setEstado("error"); setLista([]); onChange(null); } });
+    }, 400);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [cp, reintento]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { onEstado && onEstado(estado); }, [estado]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (estado === "idle") return <p className="suc-nota">Completá el código postal y te mostramos las sucursales más cercanas.</p>;
+  if (estado === "cp-invalido") return null; // el campo de CP ya muestra el error
+  if (estado === "cp-inexistente") return <p className="suc-nota suc-nota--error">Andreani no reconoce ese código postal. Revisalo.</p>;
+  if (estado === "cargando") return <p className="suc-nota">Buscando sucursales…</p>;
+  if (estado === "error") return (
+    <p className="suc-nota">
+      No pudimos consultar las sucursales de Andreani. Podés seguir igual: la coordinamos por WhatsApp.{" "}
+      <button type="button" className="suc-link" onClick={() => setReintento((n) => n + 1)}>Reintentar</button>
+    </p>
+  );
+
+  const visibles = verMas ? lista : lista.slice(0, 3);
+  return (
+    <div className="suc-list" role="radiogroup" aria-label="Sucursal Andreani">
+      {visibles.map((s) => {
+        const activa = value && value.id === s.id;
+        return (
+          <button type="button" key={s.id} role="radio" aria-checked={!!activa}
+            className={"suc-opt" + (activa ? " is-active" : "")} onClick={() => onChange(s)}>
+            <span className="suc-radio" aria-hidden="true"></span>
+            <span className="suc-body">
+              <span className="suc-nombre">
+                {s.nombre}
+                {s.id === sugeridaId && <span className="suc-badge">Sugerida para tu CP</span>}
+              </span>
+              <span className="suc-dir">{[s.calle, s.localidad, s.provincia].filter(Boolean).join(", ")}</span>
+              {s.horario && <span className="suc-horario">{s.horario}</span>}
+            </span>
+          </button>
+        );
+      })}
+      {lista.length > 3 && (
+        <button type="button" className="suc-link" onClick={() => setVerMas((v) => !v)}>
+          {verMas ? "Ver menos" : `Ver ${lista.length - 3} sucursales más`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// =====================================================================
 // WHATSAPP CHECKOUT MODAL
 // =====================================================================
 function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
@@ -2050,6 +2128,8 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const [contact, setContact] = useState("");
   const [telefonoEnvio, setTelefonoEnvio] = useState("");
   const [notes, setNotes] = useState("");
+  const [sucursal, setSucursal] = useState(null);
+  const [sucursalEstado, setSucursalEstado] = useState("idle");
   const domicilio = armarDomicilio({ calle, numero, pisoDepto });
 
   // Trae el CP que la clienta ya cargó en el carrito, sin pisar lo que haya escrito acá.
@@ -2101,7 +2181,8 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       `*Localidad:* ${[city, provincia].filter(Boolean).join(", ") || "—"}`,
       postalCode ? `*Código postal:* ${postalCode}` : null,
       despacha && !contactoEsTelefono && telefonoEnvio ? `*Teléfono para el envío:* ${telefonoEnvio}` : null,
-      `*Entrega:* ${deliveryType === "local" ? "Retiro en local" : deliveryType === "domicilio" ? "A domicilio" : "Retiro en sucursal Andreani más cercana"}`,
+      `*Entrega:* ${deliveryType === "local" ? "Retiro en local" : deliveryType === "domicilio" ? "A domicilio"
+        : sucursal ? `Retiro en sucursal Andreani ${window.AndreaniSucursales.texto(sucursal)}` : "Retiro en sucursal Andreani (a coordinar)"}`,
       `*Contacto (${contactLabel}):* ${contact || "—"}`,
       "",
       "*Productos:*",
@@ -2122,7 +2203,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     if (notes.trim()) lines.push("", `*Notas:* ${notes}`);
     lines.push("", "_Pedido generado desde la web somossetas.com.ar_");
     return lines.join("\n");
-  }, [name, dni, email, domicilio, city, provincia, postalCode, telefonoEnvio, contactoEsTelefono, despacha, deliveryType, zonaLabel, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total, store.clientType, reg]);
+  }, [name, dni, email, domicilio, city, provincia, postalCode, telefonoEnvio, sucursal, contactoEsTelefono, despacha, deliveryType, zonaLabel, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total, store.clientType, reg]);
 
   if (!open) return null;
 
@@ -2139,7 +2220,10 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const telMal = telefono.trim() !== "" && !telefonoValido(telefono);
   const canSend = name.trim() && dni.trim() && email.trim() && calle.trim() && numero.trim()
     && city.trim() && provincia && contact.trim() && !cpMal
-    && (!despacha || (cpValido(postalCode) && telefonoValido(telefono)));
+    && (!despacha || (cpValido(postalCode) && telefonoValido(telefono)))
+    // A sucursal hay que elegir una, salvo que Andreani no haya respondido: ahí
+    // se deja seguir y la sucursal se coordina por WhatsApp.
+    && (deliveryType !== "sucursal" || !!sucursal || sucursalEstado === "error");
 
   // URL de WhatsApp — se calcula en cada render con el mensaje actual.
   const waUrl = `https://wa.me/${store.config.whatsapp}?text=${encodeURIComponent(message)}`;
@@ -2159,6 +2243,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       clientType: store.clientType || null,
       clientReg: isWholesaleClient(store.clientType) ? (store.clientReg || null) : null,
       entregaTipo: deliveryType, zonaEnvio: zonaLabel,
+      sucursalAndreani: deliveryType === "sucursal" && sucursal ? window.AndreaniSucursales.paraPedido(sucursal) : null,
       contact: `${contactLabel}: ${contact}`, notes,
       // Cada ítem se lleva el peso y las medidas de su presentación al momento de
       // comprar: si después se corrige el catálogo, el bulto ya despachado no cambia.
@@ -2247,6 +2332,12 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
               </div>
             </div>
           </div>
+          {deliveryType === "sucursal" && (
+            <div className="field">
+              <label>Sucursal Andreani donde retirás <span style={{color:"var(--primary)"}}>*</span></label>
+              <SelectorSucursal cp={postalCode} value={sucursal} onChange={setSucursal} onEstado={setSucursalEstado}/>
+            </div>
+          )}
           <div className="field">
             <label>Medio de contacto <span style={{color:"var(--primary)"}}>*</span></label>
             <div style={{display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap"}}>

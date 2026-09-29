@@ -1537,7 +1537,7 @@ function buildRemitoFromOrder(order, allOrders) {
   const fecha  = today.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
   const numero = genRemitoNumero(order, allOrders);
   const domicilioParts = [order.domicilio, order.city, order.postalCode].filter(Boolean);
-  const domicilioEntregaAuto = domicilioParts.join(", ");
+  const domicilioEntregaAuto = entregaSucursalTexto(order) || domicilioParts.join(", ");
 
   // Items SIEMPRE desde los del pedido original (precios reales pagados)
   const items = (order.items || []).map((i, idx) => ({
@@ -2069,6 +2069,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const [datosDespacho, setDatosDespacho]         = useStateA(order?.remito?.datosDespacho || "DESPACHO PRODUCTO FINAL  R-DPF-BPN.01");
   const [domicilioEntrega, setDomicilioEntrega]   = useStateA(
     order?.remito?.domicilioEntrega ||
+    entregaSucursalTexto(order) ||
     [order?.domicilio, order?.city, order?.postalCode].filter(Boolean).join(", ") ||
     ""
   );
@@ -3062,6 +3063,58 @@ function datosEnvioDeCliente(c, domicilioEntrega) {
   return out;
 }
 
+// Sucursal Andreani que eligió la clienta, en el formato del remito.
+function entregaSucursalTexto(order) {
+  const s = order && order.entregaTipo === "sucursal" && order.sucursalAndreani;
+  if (!s) return "";
+  return `Sucursal Andreani ${s.nombre} (N° ${s.numero}) — ${[s.calle, s.localidad, s.provincia].filter(Boolean).join(", ")}${s.cp ? ` (CP ${s.cp})` : ""}`;
+}
+
+// La sucursal se puede elegir o cambiar mientras el pedido no salió.
+const puedeElegirSucursal = (o) => ["nuevo", "confirmado", "preparacion"].includes(o.status || "nuevo");
+
+// Elegir o cambiar la sucursal Andreani de un pedido desde el panel: para los
+// pedidos que entraron cuando Andreani no respondía, o cuando la clienta pide
+// otra por WhatsApp. Usa el mismo selector que el checkout.
+function SucursalModal({ store, order, onClose }) {
+  const [cp, setCp] = useStateA(order?.postalCode || "");
+  const [sucursal, setSucursal] = useStateA(order?.sucursalAndreani || null);
+  if (!order) return null;
+  const guardar = () => {
+    store.patchOrder(order.id, { sucursalAndreani: window.AndreaniSucursales.paraPedido(sucursal) });
+    onClose();
+  };
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
+        <div className="modal-head">
+          <h3>Sucursal Andreani — {order.name || order.id}</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <div className="field" style={{ maxWidth: 200 }}>
+            <label>Código postal</label>
+            <input type="text" value={cp} onChange={(e) => setCp(e.target.value)} placeholder="Ej. 5500"/>
+          </div>
+          <div className="field">
+            <label>Sucursal donde retira</label>
+            <SelectorSucursal cp={cp} value={sucursal} onChange={setSucursal}/>
+          </div>
+          {order.remito && (
+            <p style={{ fontSize: 12, color: "var(--ink-3)", margin: 0, lineHeight: 1.5 }}>
+              Este pedido ya tiene remito: si cambiás la sucursal, corregí también el domicilio de entrega del remito.
+            </p>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn-primary" onClick={guardar} disabled={!sucursal}>Guardar sucursal</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // Aviso en la fila de un pedido que sale por Andreani y todavía no tiene todo lo
 // que Andreani pide para generar la etiqueta. Solo mientras no se despachó.
 function FaltaParaEnvio({ order, products }) {
@@ -3090,6 +3143,7 @@ function AdminOrders({ store }) {
   // y pedido con el panel de avisos por mail abierto.
   const [envioPendiente, setEnvioPendiente] = useStateA(null); // { id, status }
   const [avisosOrderId, setAvisosOrderId] = useStateA(null);
+  const [sucursalOrderId, setSucursalOrderId] = useStateA(null);
 
   // Qué puede hacer este usuario con los pedidos (ver permissions.js).
   const canEstado    = store.can("pedidos.estado");
@@ -3362,6 +3416,17 @@ function AdminOrders({ store }) {
                   <td style={{ fontSize: 12 }}>{new Date(o.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}</td>
                   <td>
                     {o.name || "—"}<div style={{ fontSize: 11, color: "var(--ink-3)" }}>{o.city}{o.dni ? ` · DNI ${o.dni}` : ""}</div>
+                    {o.entregaTipo === "sucursal" && (o.sucursalAndreani || puedeElegirSucursal(o)) && (
+                      <div style={{ fontSize: 11, color: "var(--ink-2)", marginTop: 2 }} title={entregaSucursalTexto(o)}>
+                        {o.sucursalAndreani ? `Retira en Andreani ${o.sucursalAndreani.nombre}` : "Sin sucursal elegida"}
+                        {canEditar && puedeElegirSucursal(o) && (
+                          <button type="button" onClick={() => setSucursalOrderId(o.id)}
+                            style={{ marginLeft: 6, padding: 0, background: "none", border: 0, cursor: "pointer", color: "var(--primary)", fontSize: 11, fontWeight: 600, textDecoration: "underline" }}>
+                            {o.sucursalAndreani ? "Cambiar" : "Elegir"}
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <FaltaParaEnvio order={o} products={store.products}/>
                   </td>
                   <td>{o.items?.length || 0} líneas / {(o.items || []).reduce((s, i) => s + i.qty, 0)} u.</td>
@@ -3442,6 +3507,13 @@ function AdminOrders({ store }) {
           store={store}
           order={store.orders.find((o) => o.id === envioPendiente.id)}
           onClose={() => setEnvioPendiente(null)}
+        />
+      )}
+      {sucursalOrderId && (
+        <SucursalModal
+          store={store}
+          order={store.orders.find((o) => o.id === sucursalOrderId)}
+          onClose={() => setSucursalOrderId(null)}
         />
       )}
       {avisosOrderId && (
