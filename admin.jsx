@@ -103,11 +103,12 @@ const saldoDe = (o) => (Number(o.total) || 0) - pagadoDe(o);
  */
 const cobroAtrasado = (c, bounds) => !!bounds && c.tsPedido < bounds.from;
 
-// Los dos únicos medios de cobro que se administran. No hay más: lo que entra,
-// entra por transferencia o en efectivo, y los resúmenes se arman con eso.
+// Los medios de cobro que se administran: transferencia, efectivo y Mercado
+// Pago (desde el 30/09/2026 la tienda cobra online; esos cobros los registra
+// solo mp-webhook, pero también se pueden cargar a mano).
 // "Nota de crédito" no está acá a propósito — no es un medio de cobro que se
 // elija a mano, lo escribe el sistema al aplicar una nota (esCredito).
-const METODOS_PAGO = ["Transferencia", "Efectivo"];
+const METODOS_PAGO = ["Transferencia", "Efectivo", "Mercado Pago"];
 
 /**
  * Las opciones de cualquier selector de método de pago del panel.
@@ -3063,6 +3064,34 @@ function datosEnvioDeCliente(c, domicilioEntrega) {
   return out;
 }
 
+// Cómo va el cobro de un pedido que la clienta eligió pagar con Mercado Pago.
+// Lo escribe mp-webhook en order.mp; el cobro en sí queda en order.payments.
+const MP_ESTADOS = {
+  approved:     { label: "MP: pagado",            bg: "#e9f7ee", fg: "#2a7a47" },
+  pending:      { label: "MP: pago en proceso",   bg: "#fff4e0", fg: "#9a5a12" },
+  in_process:   { label: "MP: pago en proceso",   bg: "#fff4e0", fg: "#9a5a12" },
+  rejected:     { label: "MP: pago rechazado",    bg: "#fdecea", fg: "#B33A2C" },
+  cancelled:    { label: "MP: pago cancelado",    bg: "#fdecea", fg: "#B33A2C" },
+  refunded:     { label: "MP: pago devuelto",     bg: "#fdecea", fg: "#B33A2C" },
+  charged_back: { label: "MP: contracargo",       bg: "#fdecea", fg: "#B33A2C" },
+  pendiente:    { label: "MP: sin pagar todavía", bg: "var(--bg-2)", fg: "var(--ink-3)" },
+};
+function EstadoMercadoPago({ order }) {
+  if (order.pagoMetodo !== "mercadopago") return null;
+  const mp = order.mp || {};
+  let e = MP_ESTADOS[mp.estado] || MP_ESTADOS.pendiente;
+  let title = mp.paymentId ? `Pago ${mp.paymentId}${mp.detalle ? " · " + mp.detalle : ""}` : "La clienta todavía no completó el pago";
+  if (mp.estado === "approved" && mp.montoOk === false) {
+    e = { label: "MP: monto distinto, revisar", bg: "#fdecea", fg: "#B33A2C" };
+    title = `Mercado Pago cobró ${fmtPrice(mp.monto || 0)} y el pedido es de ${fmtPrice(order.total || 0)}. No se confirmó solo.`;
+  }
+  return (
+    <div title={title} style={{ display: "inline-block", marginTop: 4, padding: "1px 7px", borderRadius: 4, background: e.bg, color: e.fg, fontSize: 10.5, fontWeight: 700 }}>
+      {e.label}
+    </div>
+  );
+}
+
 // Sucursal Andreani que eligió la clienta, en el formato del remito.
 function entregaSucursalTexto(order) {
   const s = order && order.entregaTipo === "sucursal" && order.sucursalAndreani;
@@ -3457,6 +3486,7 @@ function AdminOrders({ store }) {
                     {!esAnulado && (
                       <div style={{ marginTop: 4 }}><AvisoTag store={store} order={o} /></div>
                     )}
+                    <EstadoMercadoPago order={o} />
                   </td>
                   <td>
                     <div className="tbl-actions">
@@ -3588,6 +3618,32 @@ function AdminConfig({ store }) {
             </div>
           </div>
           <button className="btn-primary" onClick={save}>{saved ? "✓ Guardado" : "Guardar cambios"}</button>
+        </div>
+      </div>
+
+      <div className="spacer-md"></div>
+
+      {/* Cobro con Mercado Pago — apagado hasta que las funciones estén deployadas */}
+      <div className="panel">
+        <div className="panel-head"><h3>Cobrar con Mercado Pago</h3></div>
+        <div className="panel-body">
+          <p style={{fontSize: 13, color: "var(--ink-3)", margin: "0 0 14px"}}>
+            Con esto encendido, al finalizar la compra aparece <strong>“Pagar con Mercado Pago”</strong> al
+            lado de “Enviar por WhatsApp”. Cuando el pago se acredita, el cobro queda registrado
+            solo en el pedido y el pedido pasa a <strong>confirmado</strong>.
+            <br/><br/>
+            <strong>Encendelo recién cuando estén deployadas las funciones mp-crear-pago y mp-webhook</strong> con
+            el token de Mercado Pago (ver MERCADOPAGO.md). Si no, la clienta toca el botón y le da error.
+          </p>
+          <label style={{display: "flex", alignItems: "center", gap: 10, cursor: "pointer", fontSize: 13, fontWeight: 700}}>
+            <input
+              type="checkbox"
+              checked={!!form.mercadoPagoActivo}
+              onChange={(e) => { const v = e.target.checked; update("mercadoPagoActivo", v); store.setConfig((prev) => ({ ...prev, mercadoPagoActivo: v })); }}
+              style={{cursor: "pointer"}}
+            />
+            {form.mercadoPagoActivo ? "Encendido: la tienda cobra con Mercado Pago" : "Apagado: los pedidos se coordinan solo por WhatsApp"}
+          </label>
         </div>
       </div>
 

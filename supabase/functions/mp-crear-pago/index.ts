@@ -1,0 +1,141 @@
+// =====================================================================
+// SOMOS SETAS — Edge Function: iniciar el cobro de un pedido con Mercado Pago
+// =====================================================================
+// La tienda guarda el pedido (pagoMetodo: "mercadopago") y llama a esta función
+// con { orderId }. Acá se RECALCULA el total con el catálogo, los cupones y los
+// envíos reales de la base: el pedido lo arma el navegador y cualquiera podría
+// mandarlo con otro total. Si no coincide, no se cobra.
+//
+// Con el total verificado se crea una preferencia de Checkout Pro y se devuelve
+// la URL de pago. La acreditación la registra mp-webhook.
+//
+// Deploy (sin verificación de JWT: la tienda llama con la publishable key, que
+// no es un JWT; la función solo actúa sobre pedidos nuevos sin pagar):
+//   supabase functions deploy mp-crear-pago --no-verify-jwt
+// Secretos:
+//   supabase secrets set MP_ACCESS_TOKEN=APP_USR-…   (o TEST-… para probar)
+// =====================================================================
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import "../_shared/precios.js";
+
+// deno-lint-ignore no-explicit-any
+const P = globalThis as any;
+
+const SITIOS = ["https://somossetas.com.ar", "https://www.somossetas.com.ar"];
+const SITIO_DEFAULT = SITIOS[0];
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+// A dónde vuelve la clienta después de pagar: el sitio desde el que compró, si
+// es uno de los nuestros (o localhost, para probar); si no, el sitio oficial.
+function sitioDe(req: Request) {
+  const origen = req.headers.get("Origin") || "";
+  if (SITIOS.includes(origen) || /^http:\/\/localhost(:\d+)?$/.test(origen)) return origen;
+  return SITIO_DEFAULT;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (req.method !== "POST") return json({ error: "Usá POST." }, 405);
+
+  const TOKEN = Deno.env.get("MP_ACCESS_TOKEN");
+  if (!TOKEN) return json({ error: "Falta configurar Mercado Pago (MP_ACCESS_TOKEN)." }, 500);
+  const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+  const db = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+
+  let orderId = "";
+  try { orderId = String((await req.json()).orderId || ""); } catch { /* cuerpo inválido */ }
+  if (!/^ORD-[A-Z0-9-]{4,40}$/.test(orderId)) return json({ error: "Pedido inválido." }, 400);
+
+  // --- 1. El pedido, tal como quedó guardado -----------------------------
+  const { data: fila, error: errPedido } = await db.from("ss_orders").select("id, status, data").eq("id", orderId).maybeSingle();
+  if (errPedido) return json({ error: "No se pudo leer el pedido." }, 500);
+  if (!fila) return json({ error: "No encontramos el pedido." }, 404);
+  const o = fila.data || {};
+  if (o.pagoMetodo !== "mercadopago") return json({ error: "Este pedido no es para pagar con Mercado Pago." }, 400);
+  if (fila.status !== "nuevo" || (o.payments || []).length || o.mp?.estado === "approved") {
+    return json({ error: "Este pedido ya tiene un pago registrado." }, 409);
+  }
+
+  // --- 2. El total, recalculado con los datos reales ---------------------
+  const { data: tienda, error: errTienda } = await db.from("ss_store").select("products, config, discount_codes").eq("id", 1).single();
+  if (errTienda || !tienda) return json({ error: "No se pudo leer el catálogo." }, 500);
+
+  let subtotal = 0;
+  const detalle: string[] = [];
+  for (const item of o.items || []) {
+    const prod = (tienda.products || []).find((p: { id: string }) => p.id === item.productId);
+    const pres = prod && (prod.presentations || []).find((x: { id: string }) => x.id === item.presId);
+    if (!pres || prod.visible === false) {
+      return json({ error: `"${item.productName || item.productId}" ya no está disponible. Actualizá el carrito.` }, 409);
+    }
+    const qty = Math.floor(Number(item.qty));
+    if (!(qty >= 1 && qty <= 999)) return json({ error: "Cantidad inválida en el pedido." }, 400);
+    subtotal += P.priceForClient(pres, o.clientType) * qty;
+    detalle.push(`${qty}× ${prod.name} ${pres.label}`);
+  }
+  if (!detalle.length) return json({ error: "El pedido no tiene productos." }, 400);
+
+  let cupon = null;
+  if (o.couponCode) {
+    cupon = (tienda.discount_codes || []).find((c: { code: string }) => String(c.code).toUpperCase() === String(o.couponCode).toUpperCase()) || null;
+    const motivo = P.motivoCuponInvalido(cupon, subtotal);
+    if (motivo) return json({ error: `Cupón ${o.couponCode}: ${motivo}.` }, 409);
+  }
+
+  const calc = P.calcularPedido({
+    subtotal, clientType: o.clientType, cupon,
+    entregaTipo: o.entregaTipo, zonaId: o.zonaId, config: tienda.config,
+  });
+  if (calc.belowMin) return json({ error: "El pedido no llega al mínimo de compra de tu perfil." }, 409);
+  if (!(calc.total > 0)) return json({ error: "El total del pedido es inválido." }, 400);
+  if (Math.abs(calc.total - Number(o.total)) > 1) {
+    return json({ error: "Los precios cambiaron desde que armaste el carrito. Recargá la página y volvé a intentar.", total: calc.total }, 409);
+  }
+
+  // --- 3. Preferencia de Checkout Pro ------------------------------------
+  // Un solo renglón por el total: los descuentos y el envío ya están adentro y
+  // así el monto cobrado es exactamente el del pedido.
+  const sitio = sitioDe(req);
+  const vuelta = `${sitio}/?pago=${encodeURIComponent(orderId)}`;
+  const preferencia = {
+    items: [{
+      id: orderId,
+      title: `Somos Setas — pedido ${orderId}`,
+      description: detalle.join(", ").slice(0, 250),
+      quantity: 1,
+      currency_id: "ARS",
+      unit_price: calc.total,
+    }],
+    payer: { name: o.name || undefined, email: o.email || undefined },
+    external_reference: `ss:${orderId}`,
+    notification_url: `${SUPABASE_URL}/functions/v1/mp-webhook`,
+    back_urls: { success: vuelta, pending: vuelta, failure: vuelta },
+    auto_return: "approved",
+    statement_descriptor: "SOMOS SETAS",
+    metadata: { tienda: "somos-setas", order_id: orderId },
+  };
+  const r = await fetch("https://api.mercadopago.com/checkout/preferences", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(preferencia),
+  });
+  const pref = await r.json().catch(() => ({}));
+  if (!r.ok || !pref.init_point) {
+    console.error("Mercado Pago rechazó la preferencia", r.status, JSON.stringify(pref));
+    return json({ error: "Mercado Pago no respondió. Probá de nuevo en un rato o finalizá por WhatsApp." }, 502);
+  }
+
+  const mp = { preferenceId: pref.id, estado: "pendiente", total: calc.total, creado: new Date().toISOString() };
+  const { error: errGuardar } = await db.from("ss_orders").update({ data: { ...o, mp } }).eq("id", orderId);
+  if (errGuardar) console.error("No se pudo guardar la preferencia en el pedido", errGuardar.message);
+
+  return json({ url: pref.init_point });
+});

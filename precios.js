@@ -1,0 +1,154 @@
+/* =====================================================================
+   SOMOS SETAS — Reglas de precio del pedido
+   ---------------------------------------------------------------------
+   Lo usan la tienda (se carga antes de store.jsx y deja estas funciones como
+   globales) y la Edge Function de Mercado Pago (supabase/functions/_shared/
+   precios.js es una COPIA IDÉNTICA de este archivo), que recalcula el total en
+   el servidor antes de cobrar: el pedido lo arma el navegador y no se puede
+   confiar en el total que manda.
+
+   Si cambiás una regla acá, copiá el archivo a supabase/functions/_shared/ y
+   volvé a deployar mp-crear-pago. Si quedan distintos, el servidor rechaza el
+   pago con "los precios cambiaron" (falla del lado seguro: no cobra de menos).
+   ===================================================================== */
+(function (g) {
+  // ---------- Pricing tiers ----------
+  // Minorista: subtotal >= envio.gratisSucursalDesde \u2192 env\u00edo gratis a sucursal, sin descuento
+  //   (el monto se edita desde el panel, Descuentos \u2192 Env\u00edos; ver ENVIO_DEFAULT)
+  // T_MAYORISTA: total pagado >= $280k con \u221230% \u2192 subtotal >= $280k / 0.70 = $400.000
+  // T_DISTRIBUIDOR: total pagado >= $500k con \u221240% \u2192 subtotal >= $500k / 0.60 \u2248 $833.334
+  const T_MAYORISTA    = Math.ceil(280000 / 0.70); // 400000 \u2192 paga $280k con \u221230%
+  const T_DISTRIBUIDOR = Math.ceil(500000 / 0.60); // 833334 \u2192 paga $500k con \u221240%
+
+  // ---------- Env\u00edo ----------
+  // Montos de env\u00edo y de env\u00edo gratis. Viven en ss_store.config.envio y se editan
+  // desde el panel (Descuentos \u2192 Env\u00edos); esto es solo el valor de f\u00e1brica, que
+  // se usa mientras la config guardada no tenga el dato. Sucursal Andreani es un
+  // monto plano; a domicilio var\u00eda por zona. La zona "otra" no se puede borrar:
+  // es a la que cae cualquier zona que ya no exista.
+  const ENVIO_DEFAULT = {
+    gratisSucursalDesde:  180000,
+    gratisDomicilioDesde: 280000,
+    costoSucursal:        7500,
+    zonas: [
+      { id: "mendoza-ciudad",        label: "Ciudad de Mendoza",                                          costo: 3000 },
+      { id: "godoy-cruz",            label: "Godoy Cruz",                                                 costo: 3000 },
+      { id: "las-heras",             label: "Las Heras (Centro y El Plumerillo)",                         costo: 3500 },
+      { id: "las-heras-algarrobal",  label: "Las Heras (Algarrobal, Panquegua, Borboll\u00f3n)",                costo: 4000 },
+      { id: "guaymallen",            label: "Guaymall\u00e9n (Centro y Villanueva)",                           costo: 3500 },
+      { id: "guaymallen-corralitos", label: "Guaymall\u00e9n (Corralitos, Rodeo de la Cruz, Corralitos)",       costo: 4000 },
+      { id: "guaymallen-el-sauce",   label: "Guaymall\u00e9n (El Sauce)",                                       costo: 4500 },
+      { id: "maipu",                 label: "Maip\u00fa (Centro)",                                              costo: 3500 },
+      { id: "maipu-gutierrez",       label: "Maip\u00fa (Guti\u00e9rrez)",                                           costo: 3500 },
+      { id: "maipu-barrancas",       label: "Maip\u00fa (Barrancas)",                                           costo: 4000 },
+      { id: "maipu-coquimbito",      label: "Maip\u00fa (Coquimbito)",                                          costo: 4000 },
+      { id: "lujan",                 label: "Luj\u00e1n de Cuyo (Centro)",                                     costo: 4000 },
+      { id: "lujan-carrodilla",      label: "Luj\u00e1n de Cuyo (Carrodilla)",                                 costo: 3500 },
+      { id: "lujan-chacras",         label: "Luj\u00e1n de Cuyo (Chacras)",                                    costo: 4000 },
+      { id: "lujan-vistalba",        label: "Luj\u00e1n de Cuyo (Vistalba, Mayor Drummond)",                   costo: 4500 },
+      { id: "perdriel",              label: "Perdriel",                                                    costo: 4500 },
+      { id: "otra",                  label: "Resto de la provincia / pa\u00eds",                                costo: 8800 },
+    ],
+  };
+  // Config de env\u00edo efectiva: lo guardado en el panel, completado con los
+  // valores de f\u00e1brica para lo que falte.
+  function envioDe(config) {
+    const e = (config && config.envio) || {};
+    const num = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d);
+    const zonas = Array.isArray(e.zonas) && e.zonas.length ? e.zonas : ENVIO_DEFAULT.zonas;
+    return {
+      gratisSucursalDesde:  num(e.gratisSucursalDesde,  ENVIO_DEFAULT.gratisSucursalDesde),
+      gratisDomicilioDesde: num(e.gratisDomicilioDesde, ENVIO_DEFAULT.gratisDomicilioDesde),
+      costoSucursal:        num(e.costoSucursal,        ENVIO_DEFAULT.costoSucursal),
+      zonas: zonas.some((z) => z.id === "otra") ? zonas : [...zonas, ENVIO_DEFAULT.zonas.find((z) => z.id === "otra")],
+    };
+  }
+  function zonaEnvio(zonaId, zonas = ENVIO_DEFAULT.zonas) {
+    return zonas.find((z) => z.id === zonaId) || zonas.find((z) => z.id === "otra");
+  }
+
+  function getPricingTier(subtotal, gratisSucursalDesde = ENVIO_DEFAULT.gratisSucursalDesde) {
+    const T_MINORISTA = gratisSucursalDesde;
+    if (subtotal >= T_DISTRIBUIDOR) {
+      return { id: "distribuidor", name: "Distribuidor", discount: 0.40, freeShipping: true, freeToBranch: true, next: null };
+    }
+    if (subtotal >= T_MAYORISTA) {
+      return { id: "mayorista", name: "Mayorista", discount: 0.30, freeShipping: false, freeToBranch: true,
+        next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \u221240% + env\u00edo gratis \ud83c\udfc6" } };
+    }
+    if (subtotal >= T_MINORISTA) {
+      return { id: "minorista", name: null, discount: 0, freeShipping: false, freeToBranch: true,
+        next: { name: "Mayorista", threshold: T_MAYORISTA, label: "precio Mayorista \u221230% \ud83c\udf89" } };
+    }
+    return { id: null, name: null, discount: 0, freeShipping: false, freeToBranch: false,
+      next: { name: "Env\u00edo gratis a sucursal", threshold: T_MINORISTA, label: "env\u00edo gratis a sucursal \ud83d\ude9a" } };
+  }
+
+  const MIN_PEDIDO = { minorista: 0, mayorista: 280000, distribuidor: 500000 };
+  const DESC_PCT   = { minorista: 0, mayorista: 30,     distribuidor: 40 };
+
+  const isWholesaleClient = (id) => id === "mayorista" || id === "distribuidor";
+
+  // Precio de una presentacion segun el tipo de cliente elegido.
+  function priceForClient(pres, clientType) {
+    if (!pres) return 0;
+    if (isWholesaleClient(clientType)) return pres.priceMayorista ?? pres.price ?? 0;
+    return pres.price ?? 0;
+  }
+
+  // ---------- Cupón ----------
+  // Por qué no sirve un código, o null si sirve. Mismas reglas que el carrito.
+  function motivoCuponInvalido(dc, subtotal, ahora) {
+    if (!dc) return "Código no válido";
+    if (!dc.active) return "Este código no está activo";
+    const now = ahora || new Date();
+    if (dc.startsAt && new Date(dc.startsAt) > now) return "Este código aún no está vigente";
+    if (dc.expiresAt && new Date(dc.expiresAt) < now) return "Este código expiró";
+    if (dc.maxUses && dc.usedCount >= dc.maxUses) return "Este código alcanzó su límite de usos";
+    if (dc.minSubtotal && subtotal < dc.minSubtotal) return "Monto mínimo: $" + Number(dc.minSubtotal).toLocaleString("es-AR");
+    return null;
+  }
+
+  // ---------- Total del pedido ----------
+  // La cuenta completa del carrito: descuento por escalón, cupón, envío y total.
+  // subtotal = suma de precio × cantidad con la lista del tipo de cliente.
+  function calcularPedido({ subtotal, clientType, cupon, entregaTipo, zonaId, config }) {
+    const envio = envioDe(config);
+    // Con tipo de cliente mayorista/distribuidor los precios YA vienen con la lista
+    // preferencial, asi que no se vuelve a aplicar el descuento por escalon de
+    // subtotal (evita el doble descuento). Se conserva envio gratis a sucursal.
+    const tier = isWholesaleClient(clientType)
+      ? { id: clientType, name: null, discount: 0, freeShipping: false, freeToBranch: true, next: null }
+      : getPricingTier(subtotal, envio.gratisSucursalDesde);
+    const tierDiscAmt = Math.round(subtotal * tier.discount);
+    const afterTier = subtotal - tierDiscAmt;
+    const couponDiscAmt = cupon
+      ? cupon.type === "fixed"
+        ? Math.min(cupon.value, afterTier)
+        : Math.round(afterTier * cupon.value / 100)
+      : 0;
+    const couponFreeShipping = (cupon && cupon.appliesToShipping) || false;
+    const isFreeShipping = tier.freeShipping || couponFreeShipping;
+    // Sucursal y domicilio se evalúan cada uno por su cuenta, gratis si se cumple
+    // CUALQUIERA de sus condiciones (nivel mayorista, o el piso por subtotal).
+    // Domicilio varía por zona; sucursal es un monto plano. Local: siempre gratis.
+    const isFreeSucursal  = isFreeShipping || tier.freeToBranch || subtotal >= envio.gratisSucursalDesde;
+    const isFreeDomicilio = isFreeShipping || subtotal >= envio.gratisDomicilioDesde;
+    const zona = zonaEnvio(zonaId, envio.zonas);
+    let shippingCost = 0;
+    if (entregaTipo === "sucursal") shippingCost = isFreeSucursal ? 0 : envio.costoSucursal;
+    else if (entregaTipo === "domicilio") shippingCost = isFreeDomicilio ? 0 : zona.costo;
+    const total = afterTier - couponDiscAmt + shippingCost;
+    const minPedido = isWholesaleClient(clientType) ? (MIN_PEDIDO[clientType] || 0) : 0;
+    return {
+      envio, tier, tierDiscAmt, afterTier, couponDiscAmt, couponFreeShipping, isFreeShipping,
+      isFreeSucursal, isFreeDomicilio, zona, shippingCost, total,
+      minPedido, belowMin: minPedido > 0 && subtotal < minPedido,
+    };
+  }
+
+  Object.assign(g, {
+    T_MAYORISTA, T_DISTRIBUIDOR, ENVIO_DEFAULT, envioDe, zonaEnvio, getPricingTier,
+    MIN_PEDIDO, DESC_PCT, isWholesaleClient, priceForClient, motivoCuponInvalido, calcularPedido,
+  });
+})(typeof window !== "undefined" ? window : globalThis);

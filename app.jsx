@@ -107,6 +107,7 @@ function App() {
       {(!store.clientType || store.ctModal) && <ClientTypeModal store={store}/>}
       <CartDrawer open={cartOpen} store={store} onClose={() => setCartOpen(false)} onCheckout={handleCheckout}/>
       <WhatsAppCheckout open={waOpen} store={store} onClose={() => setWaOpen(false)} cartSummary={cartSummary}/>
+      <PagoResultado store={store}/>
       <SearchModal open={searchOpen} store={store} onClose={() => setSearchOpen(false)}/>
       {/* Botón flotante de WhatsApp */}
       <a

@@ -2431,6 +2431,26 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .field-hint  { color: var(--ink-3); }
 .field-error { color: #B33A2C; }
 
+/* Pago con Mercado Pago (checkout) */
+.checkout-foot { flex-wrap: wrap; }
+.btn-mp {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 12px 18px; border: 0; border-radius: 6px; cursor: pointer;
+  background: #009EE3; color: white; font-family: var(--sans); font-size: 12px;
+  font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+}
+.btn-mp:hover:not(:disabled) { background: #0089c6; }
+.btn-mp:disabled { background: var(--line); color: var(--ink-3); cursor: not-allowed; }
+.pago-error {
+  margin: 0 24px 12px; padding: 10px 12px; border-radius: 6px;
+  background: rgba(179, 58, 44, 0.08); color: #B33A2C; font-size: 13px; line-height: 1.45;
+}
+.pago-resultado { max-width: 480px; }
+.pago-resultado-num { font-size: 12.5px; color: var(--ink-3); margin-top: 8px; }
+@media (max-width: 520px) {
+  .checkout-foot > * { flex: 1 1 100%; justify-content: center; }
+}
+
 /* Selector de sucursal Andreani (checkout) */
 .suc-list { display: grid; gap: 8px; }
 .suc-opt {

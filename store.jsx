@@ -101,60 +101,10 @@ function parseVideoUrl(raw) {
 const CATALOG_PDF_URL  = "assets/catalogo-somos-setas-2026.pdf";
 const CATALOG_PDF_NAME = "Catalogo-Somos-Setas-2026.pdf";
 
-// ---------- Pricing tiers ----------
-// Minorista: subtotal >= envio.gratisSucursalDesde \u2192 env\u00edo gratis a sucursal, sin descuento
-//   (el monto se edita desde el panel, Descuentos \u2192 Env\u00edos; ver ENVIO_DEFAULT)
-// T_MAYORISTA: total pagado >= $280k con \u221230% \u2192 subtotal >= $280k / 0.70 = $400.000
-// T_DISTRIBUIDOR: total pagado >= $500k con \u221240% \u2192 subtotal >= $500k / 0.60 \u2248 $833.334
-const T_MAYORISTA    = Math.ceil(280000 / 0.70); // 400000 \u2192 paga $280k con \u221230%
-const T_DISTRIBUIDOR = Math.ceil(500000 / 0.60); // 833334 \u2192 paga $500k con \u221240%
-
-// ---------- Env\u00edo ----------
-// Montos de env\u00edo y de env\u00edo gratis. Viven en ss_store.config.envio y se editan
-// desde el panel (Descuentos \u2192 Env\u00edos); esto es solo el valor de f\u00e1brica, que
-// se usa mientras la config guardada no tenga el dato. Sucursal Andreani es un
-// monto plano; a domicilio var\u00eda por zona. La zona "otra" no se puede borrar:
-// es a la que cae cualquier zona que ya no exista.
-const ENVIO_DEFAULT = {
-  gratisSucursalDesde:  180000,
-  gratisDomicilioDesde: 280000,
-  costoSucursal:        7500,
-  zonas: [
-    { id: "mendoza-ciudad",        label: "Ciudad de Mendoza",                                          costo: 3000 },
-    { id: "godoy-cruz",            label: "Godoy Cruz",                                                 costo: 3000 },
-    { id: "las-heras",             label: "Las Heras (Centro y El Plumerillo)",                         costo: 3500 },
-    { id: "las-heras-algarrobal",  label: "Las Heras (Algarrobal, Panquegua, Borboll\u00f3n)",                costo: 4000 },
-    { id: "guaymallen",            label: "Guaymall\u00e9n (Centro y Villanueva)",                           costo: 3500 },
-    { id: "guaymallen-corralitos", label: "Guaymall\u00e9n (Corralitos, Rodeo de la Cruz, Corralitos)",       costo: 4000 },
-    { id: "guaymallen-el-sauce",   label: "Guaymall\u00e9n (El Sauce)",                                       costo: 4500 },
-    { id: "maipu",                 label: "Maip\u00fa (Centro)",                                              costo: 3500 },
-    { id: "maipu-gutierrez",       label: "Maip\u00fa (Guti\u00e9rrez)",                                           costo: 3500 },
-    { id: "maipu-barrancas",       label: "Maip\u00fa (Barrancas)",                                           costo: 4000 },
-    { id: "maipu-coquimbito",      label: "Maip\u00fa (Coquimbito)",                                          costo: 4000 },
-    { id: "lujan",                 label: "Luj\u00e1n de Cuyo (Centro)",                                     costo: 4000 },
-    { id: "lujan-carrodilla",      label: "Luj\u00e1n de Cuyo (Carrodilla)",                                 costo: 3500 },
-    { id: "lujan-chacras",         label: "Luj\u00e1n de Cuyo (Chacras)",                                    costo: 4000 },
-    { id: "lujan-vistalba",        label: "Luj\u00e1n de Cuyo (Vistalba, Mayor Drummond)",                   costo: 4500 },
-    { id: "perdriel",              label: "Perdriel",                                                    costo: 4500 },
-    { id: "otra",                  label: "Resto de la provincia / pa\u00eds",                                costo: 8800 },
-  ],
-};
-// Config de env\u00edo efectiva: lo guardado en el panel, completado con los
-// valores de f\u00e1brica para lo que falte.
-function envioDe(config) {
-  const e = (config && config.envio) || {};
-  const num = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d);
-  const zonas = Array.isArray(e.zonas) && e.zonas.length ? e.zonas : ENVIO_DEFAULT.zonas;
-  return {
-    gratisSucursalDesde:  num(e.gratisSucursalDesde,  ENVIO_DEFAULT.gratisSucursalDesde),
-    gratisDomicilioDesde: num(e.gratisDomicilioDesde, ENVIO_DEFAULT.gratisDomicilioDesde),
-    costoSucursal:        num(e.costoSucursal,        ENVIO_DEFAULT.costoSucursal),
-    zonas: zonas.some((z) => z.id === "otra") ? zonas : [...zonas, ENVIO_DEFAULT.zonas.find((z) => z.id === "otra")],
-  };
-}
-function zonaEnvio(zonaId, zonas = ENVIO_DEFAULT.zonas) {
-  return zonas.find((z) => z.id === zonaId) || zonas.find((z) => z.id === "otra");
-}
+// ---------- Precios y envío ----------
+// Escalones de precio, montos de envío (ENVIO_DEFAULT, envioDe, zonaEnvio) y la
+// cuenta del pedido viven en precios.js, que se carga antes que este archivo y
+// es el mismo que usa el servidor para cobrar por Mercado Pago.
 
 // ---------- Datos para despachar con Andreani ----------
 // Andreani pide la dirección en partes (calle, número, piso/depto, localidad,
@@ -207,22 +157,7 @@ function faltantesEnvio(order, products) {
   return f;
 }
 
-function getPricingTier(subtotal, gratisSucursalDesde = ENVIO_DEFAULT.gratisSucursalDesde) {
-  const T_MINORISTA = gratisSucursalDesde;
-  if (subtotal >= T_DISTRIBUIDOR) {
-    return { id: "distribuidor", name: "Distribuidor", discount: 0.40, freeShipping: true, freeToBranch: true, next: null };
-  }
-  if (subtotal >= T_MAYORISTA) {
-    return { id: "mayorista", name: "Mayorista", discount: 0.30, freeShipping: false, freeToBranch: true,
-      next: { name: "Distribuidor", threshold: T_DISTRIBUIDOR, label: "precio Distribuidor \u221240% + env\u00edo gratis \ud83c\udfc6" } };
-  }
-  if (subtotal >= T_MINORISTA) {
-    return { id: "minorista", name: null, discount: 0, freeShipping: false, freeToBranch: true,
-      next: { name: "Mayorista", threshold: T_MAYORISTA, label: "precio Mayorista \u221230% \ud83c\udf89" } };
-  }
-  return { id: null, name: null, discount: 0, freeShipping: false, freeToBranch: false,
-    next: { name: "Env\u00edo gratis a sucursal", threshold: T_MINORISTA, label: "env\u00edo gratis a sucursal \ud83d\ude9a" } };
-}
+// getPricingTier vive en precios.js (lo comparte con el cobro por Mercado Pago).
 
 // ---------- Tipo de cliente (Minorista / Mayorista / Distribuidor) ----------
 // PROTOTIPO: al entrar a la web se elige el tipo de cliente y toda la tienda
@@ -231,8 +166,7 @@ function getPricingTier(subtotal, gratisSucursalDesde = ENVIO_DEFAULT.gratisSucu
 // comparte la lista Mayorista hasta que exista una lista propia.
 // Monto minimo a PAGAR por pedido y descuento sobre la lista minorista de cada
 // perfil (los mismos numeros que muestran las tarjetas "Beneficios por volumen").
-const MIN_PEDIDO = { minorista: 0, mayorista: 280000, distribuidor: 500000 };
-const DESC_PCT   = { minorista: 0, mayorista: 30,     distribuidor: 40 };
+// MIN_PEDIDO y DESC_PCT viven en precios.js.
 const minPedidoLabel = (id) => MIN_PEDIDO[id] ? `Compra mínima ${fmtPrice(MIN_PEDIDO[id])}` : "Sin compra mínima";
 const descuentoLabel = (id) => DESC_PCT[id] ? `${DESC_PCT[id]}% de descuento` : "Precios de lista";
 
@@ -245,14 +179,7 @@ const CLIENT_TYPES = [
     desc: "El mejor precio y acompanamiento comercial en tu zona.", needsReg: true },
 ];
 const clientTypeInfo = (id) => CLIENT_TYPES.find((t) => t.id === id) || null;
-const isWholesaleClient = (id) => id === "mayorista" || id === "distribuidor";
-
-// Precio de una presentacion segun el tipo de cliente elegido.
-function priceForClient(pres, clientType) {
-  if (!pres) return 0;
-  if (isWholesaleClient(clientType)) return pres.priceMayorista ?? pres.price ?? 0;
-  return pres.price ?? 0;
-}
+// isWholesaleClient y priceForClient viven en precios.js.
 
 // ---------- Inline SVG icons (minimal line set) ----------
 const Icon = {
@@ -844,11 +771,14 @@ function useStore() {
   // se perdía (quedaba solo en el localStorage del teléfono del cliente, nunca llegaba
   // al panel). keepalive le dice al navegador que mantenga viva la petición aunque la
   // página se descargue, garantizando que el pedido llegue a la base.
-  const addOrder = useCallback((order) => {
+  // Devuelve una promesa con { ok }: el pago con Mercado Pago necesita saber que
+  // el pedido llegó a la base antes de pedir el cobro. `avisar: false` deja el
+  // aviso del error a quien llama.
+  const addOrder = useCallback((order, { avisar = true } = {}) => {
     const normalized = { ...order, status: order.status || "nuevo" };
     commitOrders([normalized, ...ordersRef.current]);
     const row = { id: normalized.id, ts: normalized.ts, status: normalized.status, data: normalized };
-    fetch(`${window.SB_URL}/rest/v1/ss_orders`, {
+    return fetch(`${window.SB_URL}/rest/v1/ss_orders`, {
       method: "POST",
       keepalive: true,
       headers: {
@@ -860,13 +790,14 @@ function useStore() {
       body: JSON.stringify(row),
     })
       .then((res) => {
-        if (res.ok) { console.log("✅ Pedido guardado:", normalized.id); return; }
+        if (res.ok) { console.log("✅ Pedido guardado:", normalized.id); return { ok: true }; }
         console.error("❌ Error guardando pedido:", res.status);
-        alert("⚠️ No se pudo guardar el pedido en el servidor. Quedó una copia local. Revisá tu conexión y volvé a intentarlo.");
+        if (avisar) alert("⚠️ No se pudo guardar el pedido en el servidor. Quedó una copia local. Revisá tu conexión y volvé a intentarlo.");
+        return { ok: false };
       })
       // Con keepalive la promesa puede rechazar al descargarse la página aunque el
       // servidor SÍ reciba el insert; por eso acá solo logueamos, no alertamos.
-      .catch((err) => { console.warn("Aviso: la respuesta del guardado no se pudo confirmar (posible navegación):", err?.message || err); });
+      .catch((err) => { console.warn("Aviso: la respuesta del guardado no se pudo confirmar (posible navegación):", err?.message || err); return { ok: false }; });
   }, []);
 
   // updateOrderStatus: actualiza el estado de un pedido específico (columna + data.status)
@@ -1798,41 +1729,13 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   const removeCode = () => { setAppliedCode(null); setCodeError(""); setCodeInput(""); };
 
   const subtotal = store.cart.reduce((s, i) => s + i.price * i.qty, 0);
-  const envio = envioDe(store.config);
-  // Con tipo de cliente mayorista/distribuidor los precios YA vienen con la lista
-  // preferencial, asi que no se vuelve a aplicar el descuento por escalon de
-  // subtotal (evita el doble descuento). Se conserva envio gratis a sucursal.
-  const tier = isWholesaleClient(store.clientType)
-    ? { id: store.clientType, name: null, discount: 0, freeShipping: false, freeToBranch: true, next: null }
-    : getPricingTier(subtotal, envio.gratisSucursalDesde);
-  const tierDiscAmt = Math.round(subtotal * tier.discount);
-  const afterTier = subtotal - tierDiscAmt;
-
-  // Descuento por código
-  const couponDiscAmt = appliedCode
-    ? appliedCode.type === "fixed"
-      ? Math.min(appliedCode.value, afterTier)
-      : Math.round(afterTier * appliedCode.value / 100)
-    : 0;
-  const couponFreeShipping = appliedCode?.appliesToShipping || false;
-  const isFreeShipping = tier.freeShipping || couponFreeShipping;
-
-  // Costo de envío según tipo de entrega: sucursal y domicilio ahora se evalúan
-  // cada uno por su cuenta, gratis si se cumple CUALQUIERA de sus dos condiciones
-  // (nivel mayorista de siempre, o el nuevo piso por subtotal). Domicilio además
-  // varía por zona; sucursal es un monto plano en todo el país.
-  // local: siempre gratis (retiro en local)
-  const isFreeSucursal  = isFreeShipping || tier.freeToBranch || subtotal >= envio.gratisSucursalDesde;
-  const isFreeDomicilio = isFreeShipping || subtotal >= envio.gratisDomicilioDesde;
-  const zona = zonaEnvio(store.shipTo.zona, envio.zonas);
-  let shippingCost = 0;
-  if (deliveryType === "sucursal") {
-    shippingCost = isFreeSucursal ? 0 : envio.costoSucursal;
-  } else if (deliveryType === "domicilio") {
-    shippingCost = isFreeDomicilio ? 0 : zona.costo;
-  }
-
-  const total = afterTier - couponDiscAmt + shippingCost;
+  // La cuenta del pedido sale de precios.js: la misma que rehace el servidor
+  // antes de cobrar por Mercado Pago.
+  const calc = calcularPedido({
+    subtotal, clientType: store.clientType, cupon: appliedCode,
+    entregaTipo: deliveryType, zonaId: store.shipTo.zona, config: store.config,
+  });
+  const { envio, tier, tierDiscAmt, couponDiscAmt, couponFreeShipping, isFreeSucursal, isFreeDomicilio, zona, shippingCost, total } = calc;
   const discountAmt = tierDiscAmt;
   const nextThreshold = tier.next ? tier.next.threshold : null;
   const progress = nextThreshold ? Math.min(subtotal / nextThreshold, 1) : 1;
@@ -1841,8 +1744,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   // Mínimo a pagar según el perfil mayorista/distribuidor elegido. Si el pedido
   // no lo alcanza se bloquea el checkout y se ofrece cambiar de modo de compra o
   // cancelar el pedido (vaciar el carrito).
-  const minPedido = isWholesaleClient(store.clientType) ? (MIN_PEDIDO[store.clientType] || 0) : 0;
-  const belowMin = minPedido > 0 && subtotal < minPedido;
+  const { minPedido, belowMin } = calc;
   const faltaMin = Math.max(minPedido - subtotal, 0);
   const cancelarPedido = () => { store.clearCart(); onClose(); };
 
@@ -2023,8 +1925,8 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
               </div>
               <button className="btn-checkout" disabled={belowMin}
                 onClick={() => { if (belowMin) return; onCheckout({ appliedCode, couponDiscAmt, couponFreeShipping, deliveryType, shippingCost, zona: zona.id, zonaLabel: zona.label, total }); }}>
-                <img src="assets/whatsapp-logo.png" alt="" style={{width:22,height:22,display:"block"}}/>
-                {belowMin ? "Falta llegar al mínimo" : "Finalizar por WhatsApp"}
+                <Icon.bag width="20" height="20"/>
+                {belowMin ? "Falta llegar al mínimo" : "Finalizar compra"}
               </button>
             </div>
           </React.Fragment>
@@ -2130,6 +2032,14 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const [notes, setNotes] = useState("");
   const [sucursal, setSucursal] = useState(null);
   const [sucursalEstado, setSucursalEstado] = useState("idle");
+  const [pagando, setPagando] = useState(false);
+  const [errorPago, setErrorPago] = useState("");
+  // Si el cobro falla después de guardar el pedido, reintentar usa el mismo
+  // pedido en vez de crear otro.
+  const pedidoMpRef = useRef(null);
+  // Se enciende desde el panel (Configuración) cuando las funciones de cobro
+  // están deployadas; apagado, el checkout es el de siempre por WhatsApp.
+  const mpActivo = !!store.config.mercadoPagoActivo;
   const domicilio = armarDomicilio({ calle, numero, pisoDepto });
 
   // Trae el CP que la clienta ya cargó en el carrito, sin pisar lo que haya escrito acá.
@@ -2231,10 +2141,8 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   // El botón es un <a href={waUrl}>: la apertura de WhatsApp la hace el navegador
   // de forma nativa (acción directa del usuario), evitando que los bloqueadores de
   // pop-ups móviles la cancelen — que era la causa de pedidos que no llegaban a WhatsApp.
-  const handleSendClick = (e) => {
-    if (!canSend) { e.preventDefault(); return; }
-    // 1. Guardar el pedido SIEMPRE (independiente de si WhatsApp abre o no)
-    store.addOrder({
+  // El pedido tal como se guarda, para WhatsApp o para Mercado Pago.
+  const armarPedido = (extra = {}) => ({
       id: "ORD-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
       ts: Date.now(),
       name, dni, email, domicilio, city, postalCode: postalCode.trim(),
@@ -2242,7 +2150,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       telefono: despacha || contactoEsTelefono ? telefono.trim() : "",
       clientType: store.clientType || null,
       clientReg: isWholesaleClient(store.clientType) ? (store.clientReg || null) : null,
-      entregaTipo: deliveryType, zonaEnvio: zonaLabel,
+      entregaTipo: deliveryType, zonaEnvio: zonaLabel, zonaId: cartSummary?.zona || "",
       sucursalAndreani: deliveryType === "sucursal" && sucursal ? window.AndreaniSucursales.paraPedido(sucursal) : null,
       contact: `${contactLabel}: ${contact}`, notes,
       // Cada ítem se lleva el peso y las medidas de su presentación al momento de
@@ -2253,16 +2161,51 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       shippingCost,
       total,
       status: "nuevo",
-    });
+      ...extra,
+  });
+
+  const sumarUsoCupon = () => {
+    if (!appliedCode) return;
+    window.sb.rpc("increment_coupon_use", { p_code: appliedCode.code })
+      .then(({ error }) => { if (error) console.error("Error incrementando uso de cupón:", error.message); });
+  };
+
+  // Pagar con Mercado Pago: se guarda el pedido, el servidor recalcula el total
+  // y crea el cobro, y la clienta sigue en el checkout de Mercado Pago. Cuando
+  // el pago se acredita, mp-webhook lo registra en el pedido y lo confirma.
+  const pagarConMP = async () => {
+    if (!canSend || pagando) return;
+    setPagando(true); setErrorPago("");
+    let pedido = pedidoMpRef.current;
+    if (!pedido) {
+      pedido = armarPedido({ pagoMetodo: "mercadopago", payments: [], paymentStatus: "pendiente" });
+      const { ok } = await store.addOrder(pedido, { avisar: false });
+      if (!ok) { setErrorPago("No pudimos guardar el pedido. Revisá tu conexión y volvé a intentar."); setPagando(false); return; }
+      pedidoMpRef.current = pedido;
+    }
+    const { data, error } = await window.sb.functions.invoke("mp-crear-pago", { body: { orderId: pedido.id } });
+    if (error || !data?.url) {
+      let msg = "No pudimos conectar con Mercado Pago. Probá de nuevo o finalizá por WhatsApp.";
+      try { const j = await error?.context?.json(); if (j?.error) msg = j.error; } catch {}
+      setErrorPago(msg); setPagando(false); return;
+    }
+    // El cupón se cuenta recién ahora: el servidor lo valida antes de cobrar, y
+    // contarlo antes podía dejarlo "sin usos" para el mismo pedido.
+    sumarUsoCupon();
+    store.clearCart();
+    window.location.href = data.url;
+  };
+
+  const handleSendClick = (e) => {
+    if (!canSend) { e.preventDefault(); return; }
+    // 1. Guardar el pedido SIEMPRE (independiente de si WhatsApp abre o no)
+    store.addOrder(armarPedido());
     // 2. Incrementar contador de usos del cupón de forma ATÓMICA en el servidor.
     //    Antes se reescribía todo el array de cupones desde el navegador del cliente,
     //    lo que (a) fallaba en silencio por RLS y (b) permitía que dos compras
     //    simultáneas se pisaran. La RPC hace usedCount = usedCount + 1 del lado del
     //    servidor, sin importar cuántas compras ocurran a la vez.
-    if (appliedCode) {
-      window.sb.rpc("increment_coupon_use", { p_code: appliedCode.code })
-        .then(({ error }) => { if (error) console.error("Error incrementando uso de cupón:", error.message); });
-    }
+    sumarUsoCupon();
     // 3. Limpiar carrito y cerrar el modal DESPUÉS de que el navegador inicie la
     //    navegación al link (target=_blank). Se difiere para no interferir con la apertura.
     setTimeout(() => { store.clearCart(); onClose(); }, 250);
@@ -2272,11 +2215,13 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h3>Finalizar pedido por WhatsApp</h3>
+          <h3>Finalizar pedido</h3>
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
         </div>
         <div className="modal-body wa-modal-body">
-          <p>Completá tus datos y revisamos el pedido. Al confirmar, se abrirá WhatsApp con el mensaje listo para enviarnos.</p>
+          <p>{mpActivo
+            ? "Completá tus datos y elegí cómo seguir: pagá ahora con Mercado Pago, o envianos el pedido por WhatsApp y coordinamos el pago (transferencia o efectivo)."
+            : "Completá tus datos y revisamos el pedido. Al confirmar, se abrirá WhatsApp con el mensaje listo para enviarnos."}</p>
           <div className="field-row">
             <div className="field">
               <label>Nombre completo <span style={{color:"var(--primary)"}}>*</span></label>
@@ -2373,8 +2318,15 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
             <div className="wa-preview">{message}</div>
           </div>
         </div>
-        <div className="modal-foot">
+        {errorPago && <div className="pago-error" role="alert">{errorPago}</div>}
+        <div className="modal-foot checkout-foot">
           <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          {mpActivo && (
+            <button type="button" className="btn-mp" onClick={pagarConMP} disabled={!canSend || pagando}
+              title={!canSend ? "Completá los campos obligatorios (*)" : ""}>
+              {pagando ? "Conectando con Mercado Pago…" : "Pagar con Mercado Pago"}
+            </button>
+          )}
           <a
             href={waUrl}
             target="_blank"
@@ -2393,6 +2345,58 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
           >
             <img src="assets/whatsapp-logo.png" alt="" style={{width:16,height:16,display:"block"}}/> Enviar por WhatsApp
           </a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// VUELTA DE MERCADO PAGO
+// =====================================================================
+// Mercado Pago devuelve a la clienta a "/?pago=<pedido>&status=…". El estado de
+// la URL solo sirve para el mensaje: lo que vale es lo que registra mp-webhook
+// en el pedido (la clienta no puede leer pedidos desde la tienda).
+function PagoResultado({ store }) {
+  const [info, setInfo] = useState(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      const pedido = q.get("pago");
+      if (!pedido) return null;
+      return { pedido, estado: q.get("collection_status") || q.get("status") || "" };
+    } catch { return null; }
+  });
+  useEffect(() => {
+    if (!info) return;
+    // Limpia la URL para que recargar no vuelva a mostrar el cartel.
+    try { window.history.replaceState(null, "", window.location.pathname + window.location.hash); } catch {}
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!info) return null;
+  const aprobado = info.estado === "approved";
+  const pendiente = info.estado === "pending" || info.estado === "in_process";
+  const titulo = aprobado ? "¡Gracias! Tu pago fue aprobado" : pendiente ? "Tu pago está en proceso" : "El pago no se completó";
+  const texto = aprobado
+    ? "Ya estamos preparando tu pedido. Te avisamos cuando salga."
+    : pendiente
+      ? "Mercado Pago está terminando de procesarlo. Apenas se acredite, confirmamos tu pedido."
+      : "No se hizo ningún cobro. Si querés, escribinos por WhatsApp y lo resolvemos.";
+  return (
+    <div className="modal-overlay" onClick={() => setInfo(null)}>
+      <div className="modal pago-resultado" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>{titulo}</h3>
+          <button className="icon-btn" onClick={() => setInfo(null)}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <p>{texto}</p>
+          <p className="pago-resultado-num">Pedido <span className="mono">{info.pedido}</span></p>
+        </div>
+        <div className="modal-foot">
+          {!aprobado && !pendiente && (
+            <a className="btn-ghost" href={`https://wa.me/${store.config.whatsapp}?text=${encodeURIComponent(`Hola! Quise pagar el pedido ${info.pedido} con Mercado Pago y no se completó.`)}`}
+              target="_blank" rel="noopener noreferrer">Escribir por WhatsApp</a>
+          )}
+          <button className="btn-primary" onClick={() => setInfo(null)}>Seguir en la tienda</button>
         </div>
       </div>
     </div>
