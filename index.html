@@ -18,6 +18,10 @@
 <body>
   <div id="root"></div>
 
+  <!-- Meta Pixel (Facebook / Instagram). Sin ID no carga nada. -->
+  <script src="meta-pixel.js?v=20260930a"></script>
+  <script>MetaPixel.init("");</script>
+
   <!-- Supabase -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <script src="supabase-client.js?v=20260729a"></script>
@@ -38,8 +42,8 @@
   <script src="precios.js?v=20260930a"></script>
   <!-- Sucursales Andreani (API pública) para el selector del checkout -->
   <script src="andreani-sucursales.js?v=20260929a"></script>
-  <script type="text/babel" src="store.jsx?v=20260930a"></script>
+  <script type="text/babel" src="store.jsx?v=20260930b"></script>
   <script type="text/babel" src="admin.jsx?v=20260930a"></script>
-  <script type="text/babel" src="app.jsx?v=20260930a"></script>
+  <script type="text/babel" src="app.jsx?v=20260930b"></script>
 </body>
 </html>

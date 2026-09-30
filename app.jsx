@@ -36,6 +36,7 @@ function App() {
   };
 
   const handleCheckout = (summary) => {
+    window.MetaPixel?.track("InitiateCheckout", { ...pixelContenidos(store.cart), value: summary.total });
     setCartSummary(summary);
     setCartOpen(false);
     setWaOpen(true);

@@ -229,6 +229,14 @@ function useHashRoute() {
 
 const navigate = (h) => { window.location.hash = h; };
 
+// Meta Pixel: el carrito en el formato que piden los eventos de compra.
+const pixelContenidos = (items) => ({
+  content_type: "product",
+  content_ids: [...new Set(items.map((i) => i.productId))],
+  contents: items.map((i) => ({ id: i.productId, quantity: i.qty, item_price: i.price })),
+  num_items: items.reduce((s, i) => s + i.qty, 0),
+});
+
 // ---------- App-wide stores ----------
 function useStore() {
   const [products,       setProductsState]       = useState(normalizeProducts(window.SS_PRODUCTS));
@@ -919,6 +927,13 @@ function useStore() {
   }, [persistStoreField]);
 
   const addToCart = useCallback((product, presId, qty = 1) => {
+    const presPx = product.presentations.find((p) => p.id === presId);
+    const precioPx = priceForClient(presPx, clientType);
+    window.MetaPixel?.track("AddToCart", {
+      content_type: "product", content_ids: [product.id], content_name: product.name,
+      contents: [{ id: product.id, quantity: qty, item_price: precioPx }],
+      value: precioPx * qty,
+    });
     setCart((prev) => {
       const idx = prev.findIndex((i) => i.productId === product.id && i.presId === presId);
       if (idx >= 0) {
@@ -1479,6 +1494,17 @@ function ProductDetailPage({ store, productId, initialPres }) {
       setSelections({});
     }
   }, [productId, initialPres]);
+
+  // Meta Pixel: una vista por producto (no por cada re-render ni recarga del catálogo).
+  const productoVisto = !!product;
+  useEffect(() => {
+    if (!product) return;
+    const precios = (product.presentations || []).map((p) => priceForClient(p, store.clientType)).filter((n) => n > 0);
+    window.MetaPixel?.track("ViewContent", {
+      content_type: "product", content_ids: [product.id], content_name: product.name,
+      content_category: product.category, value: precios.length ? Math.min(...precios) : undefined,
+    });
+  }, [productId, productoVisto]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!product) {
     return (
@@ -2189,6 +2215,10 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       try { const j = await error?.context?.json(); if (j?.error) msg = j.error; } catch {}
       setErrorPago(msg); setPagando(false); return;
     }
+    // Meta Pixel: la compra se cuenta cuando Mercado Pago la devuelve aprobada
+    // (PagoResultado); acá se guarda lo necesario para armar ese evento.
+    window.MetaPixel?.track("AddPaymentInfo", { ...pixelContenidos(pedido.items), value: pedido.total }, { eventID: pedido.id + "-pago" });
+    try { localStorage.setItem("ss_pixel_mp", JSON.stringify({ id: pedido.id, value: pedido.total, ...pixelContenidos(pedido.items) })); } catch {}
     // El cupón se cuenta recién ahora: el servidor lo valida antes de cobrar, y
     // contarlo antes podía dejarlo "sin usos" para el mismo pedido.
     sumarUsoCupon();
@@ -2199,7 +2229,12 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const handleSendClick = (e) => {
     if (!canSend) { e.preventDefault(); return; }
     // 1. Guardar el pedido SIEMPRE (independiente de si WhatsApp abre o no)
-    store.addOrder(armarPedido());
+    const pedido = armarPedido();
+    store.addOrder(pedido);
+    // Meta Pixel: el pedido enviado por WhatsApp cuenta como compra (el pago se
+    // coordina después). El eventID es el número de pedido del panel.
+    window.MetaPixel?.identificar({ email, telefono: telefono || (contactoEsTelefono ? contact : "") });
+    window.MetaPixel?.track("Purchase", { ...pixelContenidos(pedido.items), value: pedido.total }, { eventID: pedido.id });
     // 2. Incrementar contador de usos del cupón de forma ATÓMICA en el servidor.
     //    Antes se reescribía todo el array de cupones desde el navegador del cliente,
     //    lo que (a) fallaba en silencio por RLS y (b) permitía que dos compras
@@ -2368,6 +2403,17 @@ function PagoResultado({ store }) {
   });
   useEffect(() => {
     if (!info) return;
+    // Meta Pixel: la compra con Mercado Pago se cuenta al volver aprobada, una sola vez.
+    if (info.estado === "approved") {
+      try {
+        const px = JSON.parse(localStorage.getItem("ss_pixel_mp") || "null");
+        if (px && px.id === info.pedido) {
+          const { id, ...datos } = px;
+          window.MetaPixel?.track("Purchase", datos, { eventID: id });
+          localStorage.removeItem("ss_pixel_mp");
+        }
+      } catch {}
+    }
     // Limpia la URL para que recargar no vuelva a mostrar el cartel.
     try { window.history.replaceState(null, "", window.location.pathname + window.location.hash); } catch {}
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
