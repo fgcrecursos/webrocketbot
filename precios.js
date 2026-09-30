@@ -147,7 +147,22 @@
     };
   }
 
+  // ---------- Medios de pago ----------
+  // Los que ofrece el checkout. `mp: true` se cobra con Mercado Pago (Checkout
+  // Pro, limitado a ese medio) y se confirma solo; la transferencia va a la
+  // cuenta de la tienda y el cobro se registra a mano, como siempre.
+  const MEDIOS_PAGO = [
+    { id: "tarjeta",       label: "Tarjeta de crédito o débito",        mp: true },
+    { id: "transferencia", label: "Transferencia bancaria",             mp: false },
+    { id: "efectivo",      label: "Efectivo",                           mp: true, detalle: "En Rapipago o Pago Fácil" },
+    { id: "mercadopago",   label: "Mercado Pago",                       mp: true },
+    { id: "cuotas",        label: "Cuotas sin Tarjeta de Mercado Pago", mp: true },
+  ];
+  const cobraPorMP = (id) => MEDIOS_PAGO.some((m) => m.id === id && m.mp);
+  const medioLabel = (id) => (MEDIOS_PAGO.find((m) => m.id === id) || {}).label || "";
+
   Object.assign(g, {
+    MEDIOS_PAGO, cobraPorMP, medioLabel,
     T_MAYORISTA, T_DISTRIBUIDOR, ENVIO_DEFAULT, envioDe, zonaEnvio, getPricingTier,
     MIN_PEDIDO, DESC_PCT, isWholesaleClient, priceForClient, motivoCuponInvalido, calcularPedido,
   });

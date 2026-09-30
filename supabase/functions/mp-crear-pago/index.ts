@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
   if (errPedido) return json({ error: "No se pudo leer el pedido." }, 500);
   if (!fila) return json({ error: "No encontramos el pedido." }, 404);
   const o = fila.data || {};
-  if (o.pagoMetodo !== "mercadopago") return json({ error: "Este pedido no es para pagar con Mercado Pago." }, 400);
+  if (!P.cobraPorMP(o.pagoMetodo)) return json({ error: "Este pedido no es para pagar con Mercado Pago." }, 400);
   if (fila.status !== "nuevo" || (o.payments || []).length || o.mp?.estado === "approved") {
     return json({ error: "Este pedido ya tiene un pago registrado." }, 409);
   }
@@ -103,6 +103,16 @@ Deno.serve(async (req) => {
   // --- 3. Preferencia de Checkout Pro ------------------------------------
   // Un solo renglón por el total: los descuentos y el envío ya están adentro y
   // así el monto cobrado es exactamente el del pedido.
+  // Cada opción del checkout abre Mercado Pago limitado a ese medio.
+  const TIPOS = ["credit_card", "debit_card", "prepaid_card", "ticket", "atm", "bank_transfer", "account_money", "digital_currency"];
+  const soloTipos = (permitidos: string[]) => ({ excluded_payment_types: TIPOS.filter((t) => !permitidos.includes(t)).map((id) => ({ id })) });
+  const medios: Record<string, Record<string, unknown>> = {
+    tarjeta:     { payment_methods: soloTipos(["credit_card", "debit_card", "prepaid_card"]) },
+    efectivo:    { payment_methods: soloTipos(["ticket"]) },          // Rapipago / Pago Fácil
+    mercadopago: {},                                                 // saldo y todo lo que ofrezca MP
+    cuotas:      { purpose: "onboarding_credits" },                  // Cuotas sin Tarjeta (Mercado Crédito)
+  };
+
   const sitio = sitioDe(req);
   const vuelta = `${sitio}/?pago=${encodeURIComponent(orderId)}`;
   const preferencia = {
@@ -120,7 +130,8 @@ Deno.serve(async (req) => {
     back_urls: { success: vuelta, pending: vuelta, failure: vuelta },
     auto_return: "approved",
     statement_descriptor: "SOMOS SETAS",
-    metadata: { tienda: "somos-setas", order_id: orderId },
+    metadata: { tienda: "somos-setas", order_id: orderId, medio: o.pagoMetodo },
+    ...medios[o.pagoMetodo],
   };
   const r = await fetch("https://api.mercadopago.com/checkout/preferences", {
     method: "POST",

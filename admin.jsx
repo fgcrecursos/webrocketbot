@@ -3077,10 +3077,23 @@ const MP_ESTADOS = {
   pendiente:    { label: "MP: sin pagar todavía", bg: "var(--bg-2)", fg: "var(--ink-3)" },
 };
 function EstadoMercadoPago({ order }) {
-  if (order.pagoMetodo !== "mercadopago") return null;
+  if (order.pagoMetodo === "transferencia") {
+    if ((order.payments || []).length || order.status === "anulado") return null;
+    return (
+      <div title="La clienta eligió transferencia: el cobro se registra a mano cuando manda el comprobante"
+        style={{ display: "inline-block", marginTop: 4, padding: "1px 7px", borderRadius: 4, background: "#fff4e0", color: "#9a5a12", fontSize: 10.5, fontWeight: 700 }}>
+        Transferencia: esperando comprobante
+      </div>
+    );
+  }
+  if (!cobraPorMP(order.pagoMetodo)) return null;
   const mp = order.mp || {};
   let e = MP_ESTADOS[mp.estado] || MP_ESTADOS.pendiente;
-  let title = mp.paymentId ? `Pago ${mp.paymentId}${mp.detalle ? " · " + mp.detalle : ""}` : "La clienta todavía no completó el pago";
+  let title = `${medioLabel(order.pagoMetodo)} · ` + (mp.paymentId ? `Pago ${mp.paymentId}${mp.detalle ? " · " + mp.detalle : ""}` : "La clienta todavía no completó el pago");
+  // Efectivo: el cupón de Rapipago/Pago Fácil queda pendiente hasta que lo paga.
+  if (order.pagoMetodo === "efectivo" && (mp.estado === "pending" || mp.estado === "in_process")) {
+    e = { label: "MP: cupón de efectivo sin pagar", bg: "#fff4e0", fg: "#9a5a12" };
+  }
   if (mp.estado === "approved" && mp.montoOk === false) {
     e = { label: "MP: monto distinto, revisar", bg: "#fdecea", fg: "#B33A2C" };
     title = `Mercado Pago cobró ${fmtPrice(mp.monto || 0)} y el pedido es de ${fmtPrice(order.total || 0)}. No se confirmó solo.`;
@@ -3623,14 +3636,47 @@ function AdminConfig({ store }) {
 
       <div className="spacer-md"></div>
 
+      {/* Datos que ve la clienta cuando elige pagar por transferencia */}
+      <div className="panel">
+        <div className="panel-head"><h3>Datos para transferencias</h3></div>
+        <div className="panel-body">
+          <p style={{fontSize: 13, color: "var(--ink-3)", margin: "0 0 14px"}}>
+            Se muestran al terminar un pedido con “Transferencia bancaria”, junto con el total a transferir.
+          </p>
+          <div className="field-row">
+            <div className="field">
+              <label>Alias</label>
+              <input type="text" value={form.transferAlias || ""} onChange={(e) => update("transferAlias", e.target.value)} placeholder="SOMOS.SETAS"/>
+            </div>
+            <div className="field">
+              <label>CBU / CVU</label>
+              <input type="text" value={form.transferCbu || ""} onChange={(e) => update("transferCbu", e.target.value)} placeholder="22 dígitos (opcional)"/>
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field">
+              <label>Titular</label>
+              <input type="text" value={form.transferTitular || ""} onChange={(e) => update("transferTitular", e.target.value)} placeholder="Opcional"/>
+            </div>
+            <div className="field">
+              <label>Banco</label>
+              <input type="text" value={form.transferBanco || ""} onChange={(e) => update("transferBanco", e.target.value)} placeholder="Opcional"/>
+            </div>
+          </div>
+          <button className="btn-primary" onClick={save}>{saved ? "✓ Guardado" : "Guardar datos"}</button>
+        </div>
+      </div>
+
+      <div className="spacer-md"></div>
+
       {/* Cobro con Mercado Pago — apagado hasta que las funciones estén deployadas */}
       <div className="panel">
         <div className="panel-head"><h3>Cobrar con Mercado Pago</h3></div>
         <div className="panel-body">
           <p style={{fontSize: 13, color: "var(--ink-3)", margin: "0 0 14px"}}>
-            Con esto encendido, al finalizar la compra aparece <strong>“Pagar con Mercado Pago”</strong> al
-            lado de “Enviar por WhatsApp”. Cuando el pago se acredita, el cobro queda registrado
-            solo en el pedido y el pedido pasa a <strong>confirmado</strong>.
+            Con esto encendido, el medio de pago ofrece <strong>tarjeta, efectivo (Rapipago / Pago Fácil),
+            Mercado Pago y Cuotas sin Tarjeta</strong>, además de la transferencia. Cuando el pago se acredita,
+            el cobro queda registrado solo en el pedido y el pedido pasa a <strong>confirmado</strong>.
             <br/><br/>
             <strong>Encendelo recién cuando estén deployadas las funciones mp-crear-pago y mp-webhook</strong> con
             el token de Mercado Pago (ver MERCADOPAGO.md). Si no, la clienta toca el botón y le da error.

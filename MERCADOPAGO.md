@@ -1,12 +1,24 @@
 # Cobro con Mercado Pago
 
-La tienda ofrece **Pagar con Mercado Pago** al lado de **Enviar por WhatsApp**. El botón
-aparece solo cuando se enciende en el panel (Configuración → Cobrar con Mercado Pago).
+Al finalizar la compra, la clienta elige el **medio de pago** y toca **Realizar pedido**
+(también puede seguir enviando el pedido por WhatsApp):
+
+| Medio | Cómo se cobra | Se confirma |
+|---|---|---|
+| Tarjeta de crédito o débito | Checkout de Mercado Pago, solo tarjetas | Solo |
+| Transferencia bancaria | Alias/CBU de la tienda (Configuración → Datos para transferencias); la clienta manda el comprobante por WhatsApp | A mano, en Control de pagos |
+| Efectivo | Cupón de Mercado Pago para Rapipago o Pago Fácil | Solo, cuando lo paga |
+| Mercado Pago | Checkout de Mercado Pago sin restricciones (saldo, etc.) | Solo |
+| Cuotas sin Tarjeta de Mercado Pago | Checkout de Mercado Pago con Mercado Crédito | Solo |
+
+Los cuatro medios de Mercado Pago aparecen solo cuando se enciende en el panel
+(Configuración → Cobrar con Mercado Pago). Apagado, queda solo la transferencia. La lista de
+medios vive en `precios.js` (`MEDIOS_PAGO`).
 
 ## Cómo funciona
 
-1. La clienta completa sus datos y toca **Pagar con Mercado Pago**.
-2. La tienda guarda el pedido (`pagoMetodo: "mercadopago"`, sin pagos) y llama a la función
+1. La clienta completa sus datos, elige un medio de Mercado Pago y toca **Realizar pedido**.
+2. La tienda guarda el pedido (`pagoMetodo`: tarjeta, efectivo, mercadopago o cuotas; sin pagos) y llama a la función
    `mp-crear-pago`.
 3. `mp-crear-pago` **recalcula el total** con el catálogo, los cupones y los envíos de la base
    (`precios.js`, el mismo que usa el carrito). Si no coincide con el pedido, no cobra. Si

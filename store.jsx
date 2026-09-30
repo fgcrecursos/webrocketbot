@@ -2063,9 +2063,17 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   // Si el cobro falla después de guardar el pedido, reintentar usa el mismo
   // pedido en vez de crear otro.
   const pedidoMpRef = useRef(null);
+  const [medioPago, setMedioPago] = useState("");
+  // Pedido por transferencia ya guardado: el modal pasa a mostrar los datos.
+  const [pedidoTransferencia, setPedidoTransferencia] = useState(null);
   // Se enciende desde el panel (Configuración) cuando las funciones de cobro
   // están deployadas; apagado, el checkout es el de siempre por WhatsApp.
   const mpActivo = !!store.config.mercadoPagoActivo;
+  const mediosVisibles = MEDIOS_PAGO.filter((m) => mpActivo || !m.mp);
+  const datosTransferencia = {
+    alias: store.config.transferAlias || "SOMOS.SETAS",
+    cbu: store.config.transferCbu || "", titular: store.config.transferTitular || "", banco: store.config.transferBanco || "",
+  };
   const domicilio = armarDomicilio({ calle, numero, pisoDepto });
 
   // Trae el CP que la clienta ya cargó en el carrito, sin pisar lo que haya escrito acá.
@@ -2120,6 +2128,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       `*Entrega:* ${deliveryType === "local" ? "Retiro en local" : deliveryType === "domicilio" ? "A domicilio"
         : sucursal ? `Retiro en sucursal Andreani ${window.AndreaniSucursales.texto(sucursal)}` : "Retiro en sucursal Andreani (a coordinar)"}`,
       `*Contacto (${contactLabel}):* ${contact || "—"}`,
+      medioPago ? `*Medio de pago:* ${medioLabel(medioPago)}` : null,
       "",
       "*Productos:*",
       ...store.cart.map((i) => `• ${i.qty}× ${i.productName} — ${i.presLabel}  (${fmtPrice(i.price * i.qty)})`),
@@ -2139,7 +2148,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     if (notes.trim()) lines.push("", `*Notas:* ${notes}`);
     lines.push("", "_Pedido generado desde la web somossetas.com.ar_");
     return lines.join("\n");
-  }, [name, dni, email, domicilio, city, provincia, postalCode, telefonoEnvio, sucursal, contactoEsTelefono, despacha, deliveryType, zonaLabel, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total, store.clientType, reg]);
+  }, [name, dni, email, domicilio, city, provincia, postalCode, telefonoEnvio, sucursal, medioPago, contactoEsTelefono, despacha, deliveryType, zonaLabel, contactType, contact, contactLabel, notes, store.cart, subtotal, tier, tierDiscAmt, couponDiscAmt, appliedCode, shippingCost, total, store.clientType, reg]);
 
   if (!open) return null;
 
@@ -2199,12 +2208,14 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   // Pagar con Mercado Pago: se guarda el pedido, el servidor recalcula el total
   // y crea el cobro, y la clienta sigue en el checkout de Mercado Pago. Cuando
   // el pago se acredita, mp-webhook lo registra en el pedido y lo confirma.
-  const pagarConMP = async () => {
+  const pagarConMP = async (medio) => {
     if (!canSend || pagando) return;
     setPagando(true); setErrorPago("");
     let pedido = pedidoMpRef.current;
+    // Si cambió de medio después de un intento fallido, es otro pedido.
+    if (pedido && pedido.pagoMetodo !== medio) pedido = null;
     if (!pedido) {
-      pedido = armarPedido({ pagoMetodo: "mercadopago", payments: [], paymentStatus: "pendiente" });
+      pedido = armarPedido({ pagoMetodo: medio, payments: [], paymentStatus: "pendiente" });
       const { ok } = await store.addOrder(pedido, { avisar: false });
       if (!ok) { setErrorPago("No pudimos guardar el pedido. Revisá tu conexión y volvé a intentar."); setPagando(false); return; }
       pedidoMpRef.current = pedido;
@@ -2226,10 +2237,35 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     window.location.href = data.url;
   };
 
+  // Transferencia: se guarda el pedido y se muestran los datos para transferir.
+  // El cobro se confirma a mano en Control de pagos cuando llega el comprobante.
+  const pedirConTransferencia = async () => {
+    if (!canSend || pagando) return;
+    setPagando(true); setErrorPago("");
+    const pedido = armarPedido({ pagoMetodo: "transferencia", payments: [], paymentStatus: "pendiente" });
+    const { ok } = await store.addOrder(pedido, { avisar: false });
+    setPagando(false);
+    if (!ok) { setErrorPago("No pudimos guardar el pedido. Revisá tu conexión y volvé a intentar."); return; }
+    sumarUsoCupon();
+    // Meta Pixel: como el pedido por WhatsApp, cuenta como compra al realizarlo.
+    window.MetaPixel?.identificar({ email, telefono: telefono || (contactoEsTelefono ? contact : "") });
+    window.MetaPixel?.track("Purchase", { ...pixelContenidos(pedido.items), value: pedido.total }, { eventID: pedido.id });
+    store.clearCart();
+    setPedidoTransferencia({ id: pedido.id, total: pedido.total, mensaje: message });
+  };
+
+  const realizarPedido = () => {
+    if (!medioPago) return;
+    if (medioPago === "transferencia") pedirConTransferencia();
+    else pagarConMP(medioPago);
+  };
+
+  const cerrarTransferencia = () => { setPedidoTransferencia(null); setMedioPago(""); onClose(); };
+
   const handleSendClick = (e) => {
     if (!canSend) { e.preventDefault(); return; }
     // 1. Guardar el pedido SIEMPRE (independiente de si WhatsApp abre o no)
-    const pedido = armarPedido();
+    const pedido = armarPedido({ pagoMetodo: medioPago || "" });
     store.addOrder(pedido);
     // Meta Pixel: el pedido enviado por WhatsApp cuenta como compra (el pago se
     // coordina después). El eventID es el número de pedido del panel.
@@ -2246,6 +2282,43 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     setTimeout(() => { store.clearCart(); onClose(); }, 250);
   };
 
+  if (pedidoTransferencia) {
+    const t = datosTransferencia;
+    const waComprobante = `https://wa.me/${store.config.whatsapp}?text=${encodeURIComponent(
+      `${pedidoTransferencia.mensaje}\n\n*Pago por transferencia* — pedido ${pedidoTransferencia.id}. Te adjunto el comprobante.`)}`;
+    const copiar = (v) => { try { navigator.clipboard.writeText(v); } catch {} };
+    return (
+      <div className="modal-overlay" onClick={cerrarTransferencia}>
+        <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>¡Pedido recibido!</h3>
+            <button className="icon-btn" onClick={cerrarTransferencia}><Icon.close width="18" height="18"/></button>
+          </div>
+          <div className="modal-body">
+            <p>Para confirmarlo, transferí el total y mandanos el comprobante por WhatsApp.</p>
+            <div className="transf-datos">
+              <div className="transf-fila transf-total"><span>Total a transferir</span><strong>{fmtPrice(pedidoTransferencia.total)}</strong></div>
+              <div className="transf-fila"><span>Alias</span><strong className="mono">{t.alias}</strong>
+                <button type="button" className="transf-copiar" onClick={() => copiar(t.alias)}>Copiar</button></div>
+              {t.cbu && <div className="transf-fila"><span>CBU / CVU</span><strong className="mono">{t.cbu}</strong>
+                <button type="button" className="transf-copiar" onClick={() => copiar(t.cbu)}>Copiar</button></div>}
+              {t.titular && <div className="transf-fila"><span>Titular</span><strong>{t.titular}</strong></div>}
+              {t.banco && <div className="transf-fila"><span>Banco</span><strong>{t.banco}</strong></div>}
+              <div className="transf-fila"><span>Pedido</span><strong className="mono">{pedidoTransferencia.id}</strong></div>
+            </div>
+          </div>
+          <div className="modal-foot">
+            <button className="btn-ghost" onClick={cerrarTransferencia}>Cerrar</button>
+            <a href={waComprobante} target="_blank" rel="noopener noreferrer" className="btn-primary"
+              style={{ background: "#25D366", display: "inline-flex", alignItems: "center", gap: 8, textDecoration: "none" }}>
+              <img src="assets/whatsapp-logo.png" alt="" style={{width:16,height:16,display:"block"}}/> Enviar comprobante
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -2254,9 +2327,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
         </div>
         <div className="modal-body wa-modal-body">
-          <p>{mpActivo
-            ? "Completá tus datos y elegí cómo seguir: pagá ahora con Mercado Pago, o envianos el pedido por WhatsApp y coordinamos el pago (transferencia o efectivo)."
-            : "Completá tus datos y revisamos el pedido. Al confirmar, se abrirá WhatsApp con el mensaje listo para enviarnos."}</p>
+          <p>Completá tus datos, elegí el medio de pago y realizá el pedido. Si preferís, también podés enviarnos el pedido por WhatsApp y lo coordinamos.</p>
           <div className="field-row">
             <div className="field">
               <label>Nombre completo <span style={{color:"var(--primary)"}}>*</span></label>
@@ -2349,6 +2420,23 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
             <textarea rows="2" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Alergias, preferencias, horario de entrega…"></textarea>
           </div>
           <div className="field">
+            <label>Medio de pago <span style={{color:"var(--primary)"}}>*</span></label>
+            <div className="medios-pago" role="radiogroup" aria-label="Medio de pago">
+              {mediosVisibles.map((m) => (
+                <button type="button" key={m.id} role="radio" aria-checked={medioPago === m.id}
+                  className={"medio-opt" + (medioPago === m.id ? " is-active" : "")}
+                  onClick={() => { setMedioPago(m.id); setErrorPago(""); }}>
+                  <span className="medio-radio" aria-hidden="true"></span>
+                  <span className="medio-txt">
+                    <span className="medio-label">{m.label}</span>
+                    {m.detalle && <span className="medio-detalle">{m.detalle}</span>}
+                  </span>
+                  <MedioIcono id={m.id}/>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="field">
             <label>Vista previa del mensaje</label>
             <div className="wa-preview">{message}</div>
           </div>
@@ -2356,12 +2444,10 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
         {errorPago && <div className="pago-error" role="alert">{errorPago}</div>}
         <div className="modal-foot checkout-foot">
           <button className="btn-ghost" onClick={onClose}>Cancelar</button>
-          {mpActivo && (
-            <button type="button" className="btn-mp" onClick={pagarConMP} disabled={!canSend || pagando}
-              title={!canSend ? "Completá los campos obligatorios (*)" : ""}>
-              {pagando ? "Conectando con Mercado Pago…" : "Pagar con Mercado Pago"}
-            </button>
-          )}
+          <button type="button" className="btn-primary btn-realizar" onClick={realizarPedido} disabled={!canSend || !medioPago || pagando}
+            title={!canSend ? "Completá los campos obligatorios (*)" : !medioPago ? "Elegí un medio de pago" : ""}>
+            {pagando ? (cobraPorMP(medioPago) ? "Conectando con Mercado Pago…" : "Guardando…") : "Realizar pedido"}
+          </button>
           <a
             href={waUrl}
             target="_blank"
@@ -2384,6 +2470,18 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       </div>
     </div>
   );
+}
+
+// Ícono de cada medio de pago, a la derecha de la opción (como el checkout de
+// Tiendanube). Mercado Pago lleva su isotipo oficial.
+function MedioIcono({ id }) {
+  const p = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.6, className: "medio-ico", "aria-hidden": true };
+  if (id === "tarjeta") return <svg {...p}><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 9.5h19M6 15h4"/></svg>;
+  if (id === "transferencia") return <svg {...p}><rect x="2.5" y="6" width="19" height="12" rx="1.5"/><path d="M12 9v6M13.8 10.2c-.4-.5-1-.7-1.8-.7-1 0-1.7.5-1.7 1.2 0 1.6 3.6.8 3.6 2.5 0 .7-.8 1.3-1.9 1.3-.8 0-1.5-.3-1.9-.8"/></svg>;
+  if (id === "efectivo") return <svg {...p} strokeWidth="2"><path d="M4 6v12M7 6v12M9.5 6v12M13 6v12M15.5 6v12M18 6v12M20.5 6v12"/></svg>;
+  if (id === "mercadopago") return <img src="assets/mercadopago.svg" alt="" className="medio-ico medio-ico--mp"/>;
+  if (id === "cuotas") return <svg {...p}><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>;
+  return null;
 }
 
 // =====================================================================
