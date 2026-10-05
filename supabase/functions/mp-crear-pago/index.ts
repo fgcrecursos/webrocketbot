@@ -204,7 +204,9 @@ Deno.serve(async (req) => {
   // Un solo renglón por el total: los descuentos y el envío ya están adentro y
   // así el monto cobrado es exactamente el del pedido.
   // Cada opción del checkout abre Mercado Pago limitado a ese medio.
-  const TIPOS = ["credit_card", "debit_card", "prepaid_card", "ticket", "atm", "bank_transfer", "account_money", "digital_currency"];
+  // account_money (saldo de Mercado Pago) no se puede excluir: Mercado Pago lo
+  // rechaza ("account_money cannot be excluded") y no crea el link de pago.
+  const TIPOS = ["credit_card", "debit_card", "prepaid_card", "ticket", "atm", "bank_transfer", "digital_currency"];
   const soloTipos = (permitidos: string[]) => ({ excluded_payment_types: TIPOS.filter((t) => !permitidos.includes(t)).map((id) => ({ id })) });
   const medios: Record<string, Record<string, unknown>> = {
     tarjeta:     { payment_methods: soloTipos(["credit_card", "debit_card", "prepaid_card"]) },
@@ -228,7 +230,8 @@ Deno.serve(async (req) => {
     external_reference: `ss:${orderId}`,
     notification_url: `${SUPABASE_URL}/functions/v1/mp-webhook`,
     back_urls: { success: vuelta, pending: vuelta, failure: vuelta },
-    auto_return: "approved",
+    // Mercado Pago solo acepta la vuelta automática a direcciones https (en local, no).
+    ...(sitio.startsWith("https://") ? { auto_return: "approved" } : {}),
     statement_descriptor: (dato(conf, "mp_descriptor") || "SOMOS SETAS").slice(0, 22),
     metadata: { tienda: "somos-setas", order_id: orderId, medio: o.pagoMetodo },
     ...medios[o.pagoMetodo],
