@@ -31,7 +31,11 @@
   try { if (pk) sessionStorage.setItem("ss_prueba_pk", pk); else pk = sessionStorage.getItem("ss_prueba_pk"); } catch (e) {}
 
   // ---------- Base y funciones simuladas ----------
-  var LECTURAS_RPC = ["ss_disponibilidad", "ss_integraciones_estado", "ss_integraciones_claves"];
+  // RPC que pasan a la base de verdad. ss_integraciones_guardar es la única
+  // escritura permitida: las credenciales viven en una sola base para los dos
+  // sitios, y guardarlas no cambia nada de lo que ven las clientas (el cobro con
+  // Mercado Pago se enciende aparte, en el interruptor del panel real).
+  var LECTURAS_RPC = ["ss_disponibilidad", "ss_integraciones_estado", "ss_integraciones_claves", "ss_integraciones_guardar"];
   var real = window.fetch.bind(window);
   var resp = function (body, status) {
     return Promise.resolve(new Response(body == null ? null : JSON.stringify(body),
