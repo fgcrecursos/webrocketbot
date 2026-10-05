@@ -2557,10 +2557,12 @@ function motivoRechazo(detalle) {
   return (m[detalle] || "La tarjeta fue rechazada.") + " Podés probar con otra o volver y elegir otro medio.";
 }
 
-// Formulario de tarjeta de Mercado Pago (Card Payment Brick) embebido en el
-// checkout. Los datos de la tarjeta se cargan en campos de Mercado Pago, que
-// devuelven un token de un solo uso; ese token es lo único que va a nuestro
-// servidor (mp-crear-pago), que cobra el total recalculado.
+// Formulario de tarjeta PROPIO, con el diseño de la tienda (como Tiendanube).
+// Número, vencimiento y código van en "campos seguros" de Mercado Pago (Secure
+// Fields): se ven como nuestros inputs pero el dato de la tarjeta nunca toca
+// Somos Setas. Con la tarjeta, Mercado Pago dice la marca, el banco y las
+// cuotas (con su interés); al pagar devuelve un token de un solo uso, que es lo
+// único que va a nuestro servidor (mp-crear-pago), que cobra el total recalculado.
 let sdkMP = null;
 const cargarSdkMP = () => sdkMP || (sdkMP = new Promise((ok, mal) => {
   const s = document.createElement("script");
@@ -2570,22 +2572,38 @@ const cargarSdkMP = () => sdkMP || (sdkMP = new Promise((ok, mal) => {
   document.head.appendChild(s);
 }));
 
+// Estilo de lo que se escribe dentro de los campos seguros (van en un iframe).
+const ESTILO_CAMPO = { height: "100%", padding: "0 13px", fontSize: "14px", fontFamily: "Bricolage Grotesque, Helvetica, Arial, sans-serif", color: "#2E2D2C", placeholderColor: "#9a9893" };
+// La letra de la tienda se carga adentro de los campos seguros (no heredan la de la página).
+const FUENTE_CAMPO = [{ src: "https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400&display=swap" }];
+
 function TarjetaMP({ publicKey, total, email, onPagar }) {
   const ref = useRef(null);
+  const mpRef = useRef(null);
   const [estado, setEstado] = useState("cargando"); // cargando | listo | error
   const [error, setError] = useState("");
+  const [marca, setMarca] = useState(null);         // { id, nombre, tipo, logo, issuerId }
+  const [cuotas, setCuotas] = useState([]);         // payer_costs de Mercado Pago
+  const [cuota, setCuota] = useState(1);
+  const [titular, setTitular] = useState("");
+  const [docTipo, setDocTipo] = useState("DNI");
+  const [docTipos, setDocTipos] = useState([{ id: "DNI", name: "DNI" }]);
+  const [doc, setDoc] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [intento, setIntento] = useState(false);
   const onPagarRef = useRef(onPagar);
   onPagarRef.current = onPagar;
+  const usaDemo = !!window.__demoTarjeta;
 
   useEffect(() => {
     let vivo = true, desmontar = null;
-    const enviar = async (form) => {
-      setError("");
-      try { await onPagarRef.current(form); }
-      catch (e) { if (vivo) setError(e.message || "No se pudo procesar el pago."); throw e; }
-    };
-    // Demo local (demo-pasarela.html): formulario simulado, sin Mercado Pago.
-    if (window.__demoTarjeta) {
+    // Servidor de pruebas / demo: formulario simulado, sin Mercado Pago.
+    if (usaDemo) {
+      const enviar = async (form) => {
+        setError("");
+        try { await onPagarRef.current(form); }
+        catch (e) { if (vivo) setError(e.message || "No se pudo procesar el pago."); throw e; }
+      };
       desmontar = window.__demoTarjeta(ref.current, { total, onSubmit: enviar });
       setEstado("listo");
       return () => { vivo = false; desmontar && desmontar(); };
@@ -2593,30 +2611,139 @@ function TarjetaMP({ publicKey, total, email, onPagar }) {
     cargarSdkMP().then(async (MercadoPago) => {
       if (!vivo) return;
       const mp = new MercadoPago(publicKey, { locale: "es-AR" });
-      const ctrl = await mp.bricks().create("cardPayment", ref.current.id, {
-        initialization: { amount: total, payer: { email: email || undefined } },
-        customization: {
-          visual: { style: { theme: "default", customVariables: { baseColor: "#ef7911", borderRadiusMedium: "6px" } } },
-          paymentMethods: { maxInstallments: 12 },
-        },
-        callbacks: {
-          onReady: () => vivo && setEstado("listo"),
-          onSubmit: (form) => enviar(form),
-          onError: (e) => { console.error("Mercado Pago:", e); if (vivo && e?.type === "critical") setEstado("error"); },
-        },
+      mpRef.current = mp;
+      const numero = mp.fields.create("cardNumber", { placeholder: "1234 1234 1234 1234", style: ESTILO_CAMPO, customFonts: FUENTE_CAMPO }).mount("ck-tj-numero");
+      const venc = mp.fields.create("expirationDate", { placeholder: "MM/AA", style: ESTILO_CAMPO, customFonts: FUENTE_CAMPO }).mount("ck-tj-venc");
+      const cvv = mp.fields.create("securityCode", { placeholder: "123", style: ESTILO_CAMPO, customFonts: FUENTE_CAMPO }).mount("ck-tj-cvv");
+      numero.on("ready", () => vivo && setEstado("listo"));
+
+      // Con los primeros 6 dígitos, Mercado Pago dice marca, banco y cuotas.
+      numero.on("binChange", async ({ bin }) => {
+        if (!vivo) return;
+        if (!bin) { setMarca(null); setCuotas([]); setCuota(1); return; }
+        try {
+          const { results } = await mp.getPaymentMethods({ bin });
+          const pm = results && results[0];
+          if (!pm) { setMarca({ desconocida: true }); setCuotas([]); return; }
+          let issuerId = pm.issuer && pm.issuer.id;
+          if ((pm.additional_info_needed || []).includes("issuer_id") || !issuerId) {
+            const bancos = await mp.getIssuers({ paymentMethodId: pm.id, bin }).catch(() => []);
+            if (bancos && bancos[0]) issuerId = bancos[0].id;
+          }
+          const largoCvv = pm.settings && pm.settings[0] && pm.settings[0].security_code && pm.settings[0].security_code.length;
+          if (largoCvv) cvv.update({ settings: pm.settings[0].security_code });
+          setMarca({ id: pm.id, nombre: pm.name, tipo: pm.payment_type_id, logo: pm.secure_thumbnail || pm.thumbnail, issuerId });
+          const inst = await mp.getInstallments({ amount: String(total), bin, paymentTypeId: pm.payment_type_id }).catch(() => []);
+          const costos = (inst && inst[0] && inst[0].payer_costs) || [];
+          if (!vivo) return;
+          setCuotas(costos);
+          setCuota(costos[0] ? costos[0].installments : 1);
+        } catch (e) { console.error("Mercado Pago (tarjeta):", e); }
       });
-      if (!vivo) ctrl.unmount(); else desmontar = () => ctrl.unmount();
+
+      mp.getIdentificationTypes().then((t) => { if (vivo && Array.isArray(t) && t.length) setDocTipos(t); }).catch(() => {});
+      desmontar = () => { try { numero.unmount(); venc.unmount(); cvv.unmount(); } catch {} };
     }).catch(() => vivo && setEstado("error"));
     return () => { vivo = false; desmontar && desmontar(); };
-  }, [publicKey, total, email]);
+  }, [publicKey, total, usaDemo]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const faltaTitular = !titular.trim();
+  const faltaDoc = doc.replace(/\D/g, "").length < 7;
+
+  const pagar = async (e) => {
+    e.preventDefault();
+    setIntento(true); setError("");
+    if (!marca || marca.desconocida) { setError("Revisá el número de la tarjeta."); return; }
+    if (faltaTitular || faltaDoc) return;
+    setEnviando(true);
+    try {
+      const token = await mpRef.current.fields.createCardToken({
+        cardholderName: titular.trim(), identificationType: docTipo, identificationNumber: doc.replace(/\D/g, ""),
+      });
+      await onPagarRef.current({
+        token: token.id, installments: Number(cuota) || 1, payment_method_id: marca.id, issuer_id: marca.issuerId,
+        payer: { email, identification: { type: docTipo, number: doc.replace(/\D/g, "") } },
+      });
+    } catch (err) {
+      // Errores de los campos (número incompleto, vencida, código) llegan como lista.
+      const campos = Array.isArray(err) ? err : (err && err.cause) || null;
+      setError(campos ? "Revisá el número, el vencimiento y el código de seguridad." : (err && err.message) || "No se pudo procesar el pago.");
+      setEnviando(false);
+    }
+  };
+
+  const cuotaSel = cuotas.find((c) => c.installments === Number(cuota));
+  const tipoTxt = marca && !marca.desconocida ? (marca.tipo === "debit_card" ? "Débito" : marca.tipo === "prepaid_card" ? "Prepaga" : "Crédito") : "";
+
+  if (usaDemo) {
+    return (
+      <div>
+        {error && <div className="pago-error" role="alert" style={{ margin: "0 0 12px" }}>{error}</div>}
+        <div ref={ref}></div>
+      </div>
+    );
+  }
   return (
-    <div>
-      {estado === "cargando" && <p className="tarjeta-cargando">Cargando el formulario de pago…</p>}
-      {estado === "error" && <div className="pago-error" style={{ margin: "0 0 12px" }}>No pudimos cargar el formulario de pago. Volvé y elegí otro medio, o finalizá por WhatsApp.</div>}
-      {error && <div className="pago-error" role="alert" style={{ margin: "0 0 12px" }}>{error}</div>}
-      <div id="ss-tarjeta-mp" ref={ref}></div>
-    </div>
+    <form className="ck-tj" onSubmit={pagar} noValidate ref={ref}>
+      {estado === "cargando" && <p className="tarjeta-cargando">Preparando el pago con tarjeta…</p>}
+      {estado === "error" && <div className="pago-error" style={{ margin: "0 0 12px" }}>No pudimos cargar el pago con tarjeta. Elegí otro medio o enviá el pedido por WhatsApp.</div>}
+      <div style={{ display: estado === "listo" ? "block" : "none" }}>
+        <div className="field">
+          <label>Número de tarjeta</label>
+          <div className="ck-tj-campo-fila">
+            <div id="ck-tj-numero" className="ck-tj-campo"></div>
+            {marca && marca.logo && <img className="ck-tj-marca" src={marca.logo} alt={marca.nombre}/>}
+          </div>
+          {marca && !marca.desconocida && <span className="field-hint">{marca.nombre} · {tipoTxt}</span>}
+          {marca && marca.desconocida && <span className="field-error">No reconocemos esta tarjeta. Revisá el número.</span>}
+        </div>
+        <div className="field-row">
+          <div className="field">
+            <label>Vencimiento</label>
+            <div id="ck-tj-venc" className="ck-tj-campo"></div>
+          </div>
+          <div className="field">
+            <label>Código de seguridad</label>
+            <div id="ck-tj-cvv" className="ck-tj-campo"></div>
+          </div>
+        </div>
+        <div className="field">
+          <label>Nombre del titular (como figura en la tarjeta)</label>
+          <input type="text" value={titular} onChange={(e) => setTitular(e.target.value)} placeholder="Ej. María González" autoComplete="cc-name"
+            className={intento && faltaTitular ? "ck-input-error" : ""}/>
+          {intento && faltaTitular && <span className="field-error">Falta el nombre del titular.</span>}
+        </div>
+        <div className="field-row">
+          <div className="field">
+            <label>Documento del titular</label>
+            <div className="ck-tj-doc">
+              <select value={docTipo} onChange={(e) => setDocTipo(e.target.value)}>
+                {docTipos.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+              <input type="text" inputMode="numeric" value={doc} onChange={(e) => setDoc(e.target.value)} placeholder="12345678"
+                className={intento && faltaDoc ? "ck-input-error" : ""}/>
+            </div>
+            {intento && faltaDoc && <span className="field-error">Revisá el número de documento.</span>}
+          </div>
+          <div className="field">
+            <label>Cuotas</label>
+            <select value={cuota} onChange={(e) => setCuota(Number(e.target.value))} disabled={!cuotas.length}>
+              {!cuotas.length && <option value="1">Ingresá la tarjeta para ver las cuotas</option>}
+              {cuotas.map((c) => <option key={c.installments} value={c.installments}>{c.recommended_message}</option>)}
+            </select>
+          </div>
+        </div>
+        {cuotaSel && cuotaSel.installments > 1 && (
+          <p className="field-hint" style={{ margin: "-8px 0 14px" }}>
+            Total en cuotas: {fmtPrice(cuotaSel.total_amount)}. El interés lo cobra el banco o Mercado Pago; Somos Setas recibe {fmtPrice(total)}.
+          </p>
+        )}
+        {error && <div className="pago-error" role="alert" style={{ margin: "0 0 12px" }}>{error}</div>}
+        <button type="submit" className="btn-primary ck-pagar" disabled={enviando || estado !== "listo"}>
+          {enviando ? "Procesando el pago…" : `Pagar ${fmtPrice(total)}`}
+        </button>
+      </div>
+    </form>
   );
 }
 
