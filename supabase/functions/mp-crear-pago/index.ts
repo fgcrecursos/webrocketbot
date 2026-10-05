@@ -50,9 +50,12 @@ const json = (body: unknown, status = 200) =>
 
 // A dónde vuelve la clienta después de pagar: el sitio desde el que compró, si
 // es uno de los nuestros (o localhost, para probar); si no, el sitio oficial.
+// Los sitios de prueba de Vercel de este proyecto también vuelven a sí mismos,
+// para que una compra de prueba no termine en la tienda real.
+const PREVIEW_VERCEL = /^https:\/\/somossetas-[a-z0-9-]+-franco-guinazus-projects\.vercel\.app$/;
 function sitioDe(req: Request) {
   const origen = req.headers.get("Origin") || "";
-  if (SITIOS.includes(origen) || /^http:\/\/localhost(:\d+)?$/.test(origen)) return origen;
+  if (SITIOS.includes(origen) || PREVIEW_VERCEL.test(origen) || /^http:\/\/localhost(:\d+)?$/.test(origen)) return origen;
   return SITIO_DEFAULT;
 }
 

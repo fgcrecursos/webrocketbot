@@ -44,6 +44,18 @@ export async function registrarPago(db: Db, orderId: string, pago: any): Promise
 
   const cambios: { status?: string; data: Record<string, unknown> } = { data: { ...o, mp } };
 
+  // Pedido de prueba (hecho desde el servidor de pruebas): solo se anota cómo
+  // terminó el pago. NO se confirma (no descuenta stock) y NO se registra el
+  // cobro (no suma en Facturación ni en Control de pagos). Si por algún motivo
+  // llegara plata real (live_mode), queda marcado para revisar.
+  if (o.prueba) {
+    cambios.data.mp = { ...mp, prueba: true, liveMode: pago.live_mode === true,
+      ...(pago.live_mode === true && pago.status === "approved" ? { revisar: "Pago REAL en un pedido de prueba" } : {}) };
+    const { error: errPrueba } = await db.from("ss_orders").update(cambios).eq("id", orderId);
+    if (errPrueba) { console.error("No se pudo actualizar el pedido de prueba", orderId, errPrueba.message); return errPrueba.message || "no se pudo actualizar"; }
+    return "";
+  }
+
   if (pago.status === "approved" && !yaRegistrado) {
     const aprobado = new Date(pago.date_approved || Date.now());
     const cobro = {

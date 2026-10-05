@@ -11,6 +11,13 @@
 //     cómo termina el pago. Con ?pk=TEST-… se dibuja el formulario real;
 //   - enciende el cobro con Mercado Pago y completa el alias si falta;
 //   - apaga el Meta Pixel y muestra una cinta "Servidor de pruebas".
+//
+// Mercado Pago REAL con la cuenta de prueba (botón en la cinta, o ?mpreal=1):
+// el pedido sí se guarda en la base, pero marcado data.prueba = true y con el
+// nombre "PRUEBA — …"; mp-crear-pago y el webhook hablan con Mercado Pago de
+// verdad, y el servidor NUNCA confirma un pedido de prueba ni registra su
+// cobro (no descuenta stock ni suma en Facturación). Se ven y se borran en
+// Configuración → Cobros y envíos → Pedidos de prueba.
 // En somossetas.com.ar no hace nada.
 // Tiene que cargarse ANTES que supabase-client.js (envuelve fetch).
 // =====================================================================
@@ -29,6 +36,15 @@
   window.__modoPrueba = true;
   var pk = q.get("pk");
   try { if (pk) sessionStorage.setItem("ss_prueba_pk", pk); else pk = sessionStorage.getItem("ss_prueba_pk"); } catch (e) {}
+  var mpReal = false;
+  try {
+    if (q.get("mpreal") === "1") sessionStorage.setItem("ss_prueba_mp", "real");
+    if (q.get("mpreal") === "0") sessionStorage.removeItem("ss_prueba_mp");
+    mpReal = sessionStorage.getItem("ss_prueba_mp") === "real";
+  } catch (e) {}
+  window.__modoPruebaMpReal = mpReal;
+  // Ids de pedidos de prueba que el panel puede borrar (los carga el panel).
+  window.__idsPrueba = window.__idsPrueba || new Set();
 
   // ---------- Base y funciones simuladas ----------
   // RPC que pasan a la base de verdad. ss_integraciones_guardar es la única
@@ -50,6 +66,12 @@
     var metodo = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
     var cuerpo = function () { try { return JSON.parse((init && init.body) || "{}"); } catch (e) { return {}; } };
 
+    // Borrar un pedido de prueba desde el panel: único borrado que pasa.
+    if (metodo === "DELETE" && url.indexOf("/rest/v1/ss_orders") >= 0) {
+      var idBorrar = decodeURIComponent((url.match(/[?&]id=eq\.([^&]+)/) || [])[1] || "");
+      if (idBorrar && window.__idsPrueba.has(idBorrar)) return real(input, init);
+    }
+
     if (url.indexOf("/rest/v1/") >= 0 && metodo !== "GET" && metodo !== "HEAD") {
       var rpc = (url.match(/\/rest\/v1\/rpc\/([\w]+)/) || [])[1];
       if (!rpc || LECTURAS_RPC.indexOf(rpc) < 0) {
@@ -69,6 +91,13 @@
         }
         if (url.indexOf("/rest/v1/ss_orders") >= 0) {
           var fila = cuerpo(); if (fila && fila.id) window.__pruebaPedidos[fila.id] = fila.data;
+          // Mercado Pago real: el pedido va a la base, marcado como de prueba.
+          if (mpReal && fila && fila.id && fila.data) {
+            fila.data.prueba = true;
+            fila.data.name = "PRUEBA — " + String(fila.data.name || "").replace(/^PRUEBA — /, "");
+            window.__pruebaLog.push({ pedidoDePrueba: fila.id });
+            return real(input, Object.assign({}, init, { body: JSON.stringify(fila) }));
+          }
         }
         window.__pruebaLog.push({ bloqueado: metodo + " " + url.replace(/^https?:\/\/[^/]+/, "") });
         return resp(null, metodo === "POST" ? 201 : 204);
@@ -77,6 +106,8 @@
 
     if (url.indexOf("/functions/v1/mp-crear-pago") >= 0) {
       var b = cuerpo();
+      // El estado (¿está deployada?, ¿acepta el token?) es solo lectura: siempre real.
+      if (mpReal || b.accion === "estado") return real(input, init);
       var pedido = window.__pruebaPedidos[b.orderId] || {};
       if (b.accion === "config") return demora({ publicKey: pk || "PRUEBA" }, 300);
       if (b.accion === "estado") return demora({ deployada: true, webhook: true, token: true, modo: "prueba", valido: true, cuenta: "SIMULADA" }, 300);
@@ -112,7 +143,7 @@
   };
 
   // ---------- Formulario de tarjeta simulado (sin ?pk=) ----------
-  if (!pk) {
+  if (!pk && !mpReal) {
     window.__demoTarjeta = function (el, opciones) {
       var total = opciones.total;
       var pesos = function (n) { return "$" + Math.round(n).toLocaleString("es-AR"); };
@@ -164,7 +195,7 @@
   // ---------- Cinta y pantalla que reemplaza al checkout de Mercado Pago ----------
   var css =
     ".prueba-cinta{position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#2b2420;color:#fff;font:600 12px/1.4 var(--sans,sans-serif);padding:7px 16px;text-align:center}" +
-    ".prueba-cinta b{color:#ffb067}.wa-fab{bottom:44px!important}" +
+    ".prueba-cinta b{color:#ffb067}.prueba-cinta a{color:#fff;text-decoration:underline;text-underline-offset:3px}.wa-fab{bottom:44px!important}" +
     ".prueba-etq{display:inline-block;font:700 10px var(--sans,sans-serif);letter-spacing:.16em;text-transform:uppercase;color:#9a5a12;background:rgba(239,121,17,.14);padding:4px 8px;border-radius:4px;margin-bottom:14px}" +
     ".prueba-sim{position:fixed;inset:0;z-index:99998;background:#f3efe9;display:grid;place-items:center;padding:24px 16px 60px;overflow:auto}" +
     ".prueba-sim-card{background:#fff;border:1px solid rgba(46,45,44,.24);border-radius:10px;max-width:460px;width:100%;padding:28px}" +
@@ -176,11 +207,16 @@
     var st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
     var cinta = document.createElement("div");
     cinta.className = "prueba-cinta";
-    cinta.innerHTML = "<b>Servidor de pruebas</b> · no se guardan pedidos ni cambios y Mercado Pago está simulado";
+    cinta.innerHTML = mpReal
+      ? "<b>Servidor de pruebas</b> · Mercado Pago REAL con la cuenta de prueba: los pedidos se guardan como PRUEBA y no descuentan stock · "
+        + '<a href="?mpreal=0">Volver a simulado</a>'
+      : "<b>Servidor de pruebas</b> · no se guardan pedidos ni cambios y Mercado Pago está simulado · "
+        + '<a href="?mpreal=1">Probar con Mercado Pago real (cuenta de prueba)</a>';
+    if (mpReal) cinta.style.background = "#5a2a8a";
     document.body.appendChild(cinta);
 
     var mp = q.get("mp");
-    if (mp) {
+    if (mp && !mpReal) {
       var id = mp.replace(/[^\w-]/g, ""), total = Number(q.get("total") || 0), medio = q.get("medio") || "";
       var efectivo = medio === "efectivo";
       var vuelta = function (estado) {

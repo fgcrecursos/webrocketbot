@@ -3888,6 +3888,8 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
         </div>
       </div>
 
+      {esSuper && <PedidosDePrueba store={store}/>}
+
       {esSuper && estado && (
         <>
           <div className="spacer-md"></div>
@@ -3980,6 +3982,68 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
         </>
       )}
     </div>
+  );
+}
+
+// Pedidos hechos desde el servidor de pruebas con Mercado Pago real (cuenta de
+// prueba): data.prueba = true. El servidor nunca los confirma ni registra su
+// cobro, así que no tocan stock ni Facturación; acá se ve cómo terminó cada
+// pago y se borran. Ver modo-prueba.js.
+const MP_ESTADO_TXT = {
+  approved: "Aprobado", pending: "Pendiente (cupón sin pagar)", in_process: "En proceso", authorized: "Autorizado",
+  rejected: "Rechazado", cancelled: "Cancelado", refunded: "Devuelto", charged_back: "Contracargo", pendiente: "Sin pagar todavía",
+};
+
+function PedidosDePrueba({ store }) {
+  const lista = (store.orders || []).filter((o) => o.prueba);
+  // El servidor de pruebas solo deja borrar pedidos que estén en esta lista.
+  if (window.__idsPrueba) lista.forEach((o) => window.__idsPrueba.add(o.id));
+  if (!lista.length && !window.__modoPrueba) return null;
+  const borrar = (o) => { if (confirm(`¿Borrar el pedido de prueba ${o.id}?`)) store.deleteOrder(o.id); };
+  const borrarTodos = () => { if (confirm(`¿Borrar los ${lista.length} pedidos de prueba?`)) lista.forEach((o) => store.deleteOrder(o.id)); };
+  return (
+    <>
+      <div className="spacer-md"></div>
+      <div className="panel">
+        <div className="panel-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <h3>Pedidos de prueba</h3>
+          {lista.length > 0 && <button className="btn-ghost btn-danger" onClick={borrarTodos}>Borrar todos</button>}
+        </div>
+        <div className="panel-body">
+          <p style={{ fontSize: 13, color: "var(--ink-3)", margin: "0 0 14px", lineHeight: 1.55 }}>
+            Los que se hacen desde el servidor de pruebas con Mercado Pago real (cuenta de prueba). Nunca se confirman
+            ni registran el cobro: no descuentan stock ni suman en Facturación. Acá se ve cómo terminó cada pago.
+          </p>
+          {!lista.length ? (
+            <p style={{ fontSize: 13, margin: 0 }}>Todavía no hay pedidos de prueba.</p>
+          ) : (
+            <div className="tbl-wrap">
+              <table className="tbl">
+                <thead><tr><th>Pedido</th><th>Fecha</th><th>Medio</th><th>Total</th><th>Mercado Pago</th><th style={{ width: 90 }}></th></tr></thead>
+                <tbody>
+                  {lista.map((o) => (
+                    <tr key={o.id}>
+                      <td className="mono" style={{ fontSize: 12 }}>{o.id}</td>
+                      <td style={{ fontSize: 12 }}>{new Date(o.ts).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}</td>
+                      <td style={{ fontSize: 12 }}>{medioLabel(o.pagoMetodo) || "—"}</td>
+                      <td className="mono">{fmtPrice(o.total || 0)}</td>
+                      <td style={{ fontSize: 12 }}>
+                        {o.mp?.estado
+                          ? <span className={"tag " + (o.mp.estado === "approved" ? "green" : o.mp.estado === "rejected" || o.mp.estado === "cancelled" ? "red" : "amber")}>{MP_ESTADO_TXT[o.mp.estado] || o.mp.estado}</span>
+                          : <span className="tag">Sin respuesta</span>}
+                        {o.mp?.detalle ? <div style={{ color: "var(--ink-3)", marginTop: 4 }}>{o.mp.detalle}{o.mp.monto ? ` · ${fmtPrice(o.mp.monto)}` : ""}</div> : null}
+                        {o.mp?.revisar ? <div style={{ color: "#B33A2C", fontWeight: 700, marginTop: 4 }}>{o.mp.revisar}</div> : null}
+                      </td>
+                      <td><div className="tbl-actions"><button className="danger" onClick={() => borrar(o)}>Borrar</button></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </>
   );
 }
 

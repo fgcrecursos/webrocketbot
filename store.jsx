@@ -816,6 +816,12 @@ function useStore() {
   const updateOrderStatus = useCallback((id, status, { avisar = true, tracking = "" } = {}) => {
     const base = ordersRef.current.find((o) => o.id === id);
     if (!base) return;
+    // Un pedido de prueba (servidor de pruebas) nunca avanza: confirmarlo
+    // descontaría stock de verdad. Se borra desde Configuración → Cobros y envíos.
+    if (base.prueba && status !== base.status) {
+      alert("Este es un pedido de PRUEBA: no se puede cambiar de estado. Borralo desde Configuración → Cobros y envíos → Pedidos de prueba.");
+      return;
+    }
     const updated = { ...base, status };
     commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
     persistOrder(updated, {
