@@ -164,17 +164,26 @@
     var mp = q.get("mp");
     if (mp) {
       var id = mp.replace(/[^\w-]/g, ""), total = Number(q.get("total") || 0), medio = q.get("medio") || "";
-      var vuelta = function (estado) { return location.pathname + "?pago=" + encodeURIComponent(id) + "&status=" + estado; };
+      var efectivo = medio === "efectivo";
+      var vuelta = function (estado) {
+        return location.pathname + "?pago=" + encodeURIComponent(id) + "&status=" + estado + (efectivo ? "&payment_type=ticket" : "");
+      };
       var sim = document.createElement("div");
       sim.className = "prueba-sim";
       sim.innerHTML = '<div class="prueba-sim-card"><span class="prueba-etq">Simulación</span>' +
-        '<h1>Acá se abre Mercado Pago</h1>' +
-        '<p>En la tienda real, la clienta sigue en Mercado Pago' + (medios[medio] ? ' con <strong>' + medios[medio] + '</strong>' : '') +
-        '. Elegí cómo termina el pago para ver qué ve al volver.</p>' +
+        (efectivo
+          ? '<h1>Acá se genera el cupón de pago</h1>' +
+            '<p>En la tienda real, Mercado Pago le muestra a la clienta el cupón con el código para pagar en efectivo en Rapipago o Pago Fácil. Elegí qué pasa para ver qué ve al volver.</p>'
+          : '<h1>Acá se abre Mercado Pago</h1>' +
+            '<p>En la tienda real, la clienta sigue en Mercado Pago' + (medios[medio] ? ' con <strong>' + medios[medio] + '</strong>' : '') +
+            '. Elegí cómo termina el pago para ver qué ve al volver.</p>') +
         '<div class="prueba-sim-total"><span>Pedido <span class="mono">' + id + '</span></span><strong>$' + Math.round(total).toLocaleString("es-AR") + '</strong></div>' +
-        '<div class="prueba-sim-btns"><a class="btn-primary" href="' + vuelta("approved") + '">Pago aprobado</a>' +
-        '<a class="btn-ghost" href="' + vuelta("in_process") + '">Pago en proceso (ej. efectivo sin pagar)</a>' +
-        '<a class="btn-ghost" href="' + vuelta("rejected") + '">Pago rechazado</a></div></div>';
+        (efectivo
+          ? '<div class="prueba-sim-btns"><a class="btn-primary" href="' + vuelta("pending") + '">Cupón generado (falta pagarlo)</a>' +
+            '<a class="btn-ghost" href="' + vuelta("approved") + '">Cupón ya pagado</a></div></div>'
+          : '<div class="prueba-sim-btns"><a class="btn-primary" href="' + vuelta("approved") + '">Pago aprobado</a>' +
+            '<a class="btn-ghost" href="' + vuelta("in_process") + '">Pago en proceso</a>' +
+            '<a class="btn-ghost" href="' + vuelta("rejected") + '">Pago rechazado</a></div></div>');
       document.body.appendChild(sim);
     }
   });

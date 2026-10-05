@@ -550,9 +550,25 @@ function PanelMedio({ medio, total, publicKey, email, transferencia, pagando, on
       );
     }
   }
+  // Efectivo se paga en la caja de Rapipago o Pago Fácil: Mercado Pago solo
+  // emite el cupón con el código. El texto y el botón lo dicen así.
+  if (medio === "efectivo") {
+    return (
+      <>
+        <p>
+          Pagás <strong>{fmtPrice(total)} en efectivo</strong> en cualquier sucursal de Rapipago o Pago Fácil.
+          Al confirmar te damos el cupón con el código de pago para mostrar en la caja.
+          Tu pedido se confirma cuando lo pagás.
+        </p>
+        <button type="button" className="btn-primary ck-pagar" disabled={pagando} onClick={onIrAMercadoPago}>
+          {pagando ? "Generando el cupón…" : "Generar cupón de pago en efectivo"}
+        </button>
+        <p className="tarjeta-seguro">El cupón lo emite Mercado Pago, que procesa los pagos de la tienda.</p>
+      </>
+    );
+  }
   const textos = {
     tarjeta: "Vas a cargar la tarjeta en Mercado Pago y volvés a la tienda al terminar.",
-    efectivo: "Mercado Pago te da un cupón para pagar en Rapipago o Pago Fácil. El pedido se confirma cuando lo pagás.",
     mercadopago: "Pagás con tu cuenta de Mercado Pago (dinero en cuenta o tarjetas guardadas).",
     cuotas: "Pagás en cuotas con tu línea de crédito de Mercado Pago, sin tarjeta.",
   };

@@ -2644,7 +2644,7 @@ function PagoResultado({ store }) {
       const q = new URLSearchParams(window.location.search);
       const pedido = q.get("pago");
       if (!pedido) return null;
-      return { pedido, estado: q.get("collection_status") || q.get("status") || "" };
+      return { pedido, estado: q.get("collection_status") || q.get("status") || "", efectivo: q.get("payment_type") === "ticket" };
     } catch { return null; }
   });
   useEffect(() => {
@@ -2666,12 +2666,15 @@ function PagoResultado({ store }) {
   if (!info) return null;
   const aprobado = info.estado === "approved";
   const pendiente = info.estado === "pending" || info.estado === "in_process";
-  const titulo = aprobado ? "¡Gracias! Tu pago fue aprobado" : pendiente ? "Tu pago está en proceso" : "El pago no se completó";
+  const cupon = pendiente && info.efectivo;
+  const titulo = aprobado ? "¡Gracias! Tu pago fue aprobado" : cupon ? "¡Listo! Ya tenés tu cupón de pago" : pendiente ? "Tu pago está en proceso" : "El pago no se completó";
   const texto = aprobado
     ? "Ya estamos preparando tu pedido. Te avisamos cuando salga."
-    : pendiente
-      ? "Mercado Pago está terminando de procesarlo. Apenas se acredite, confirmamos tu pedido."
-      : "No se hizo ningún cobro. Si querés, escribinos por WhatsApp y lo resolvemos.";
+    : cupon
+      ? "Pagalo en efectivo en cualquier Rapipago o Pago Fácil mostrando el código del cupón. Apenas se acredite, confirmamos tu pedido."
+      : pendiente
+        ? "Mercado Pago está terminando de procesarlo. Apenas se acredite, confirmamos tu pedido."
+        : "No se hizo ningún cobro. Si querés, escribinos por WhatsApp y lo resolvemos.";
   return (
     <div className="modal-overlay" onClick={() => setInfo(null)}>
       <div className="modal pago-resultado" onClick={(e) => e.stopPropagation()}>
