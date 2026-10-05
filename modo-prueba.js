@@ -49,6 +49,20 @@
     if (url.indexOf("/rest/v1/") >= 0 && metodo !== "GET" && metodo !== "HEAD") {
       var rpc = (url.match(/\/rest\/v1\/rpc\/([\w]+)/) || [])[1];
       if (!rpc || LECTURAS_RPC.indexOf(rpc) < 0) {
+        // Lo que hace la tienda (pedido, uso de cupón) se simula para poder
+        // recorrer el checkout. Cualquier otro guardado (panel: configuración,
+        // credenciales, catálogo…) falla con un aviso claro, para que nadie
+        // crea que se guardó algo que no se guardó.
+        // El alta de la tienda es un POST simple; las ediciones del panel son
+        // upsert (Prefer: resolution=merge-duplicates) o PATCH.
+        var h = (init && init.headers) || {};
+        var prefer = String((typeof h.get === "function" ? h.get("Prefer") : (h.Prefer || h.prefer)) || "");
+        var deLaTienda = url.indexOf("/rest/v1/ss_orders") >= 0 && metodo === "POST" && prefer.indexOf("merge-duplicates") < 0
+          || rpc === "increment_coupon_use";
+        if (!deLaTienda) {
+          window.__pruebaLog.push({ rechazado: metodo + " " + url.replace(/^https?:\/\/[^/]+/, "") });
+          return resp({ code: "PRUEBA", message: "En el servidor de pruebas no se guarda nada. Cargalo en el panel de www.somossetas.com.ar.", details: null, hint: null }, 403);
+        }
         if (url.indexOf("/rest/v1/ss_orders") >= 0) {
           var fila = cuerpo(); if (fila && fila.id) window.__pruebaPedidos[fila.id] = fila.data;
         }
