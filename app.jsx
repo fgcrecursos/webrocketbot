@@ -35,11 +35,18 @@ function App() {
     showToast(`${product.name} agregado al carrito`);
   };
 
+  // "Finalizar compra" lleva al checkout en página propia (checkout.jsx). Lo
+  // que la clienta eligió en el carrito (envío, cupón) arranca precargado.
   const handleCheckout = (summary) => {
     window.MetaPixel?.track("InitiateCheckout", { ...pixelContenidos(store.cart), value: summary.total });
     setCartSummary(summary);
+    try {
+      const prev = JSON.parse(sessionStorage.getItem("ss_checkout_v1") || "null") || {};
+      sessionStorage.setItem("ss_checkout_v1", JSON.stringify({ ...prev,
+        deliveryType: summary.deliveryType, couponCode: summary.appliedCode?.code || "", resultado: null }));
+    } catch {}
     setCartOpen(false);
-    setWaOpen(true);
+    navigate("#/checkout/entrega");
   };
 
   // ---------- Route resolution ----------
@@ -72,6 +79,18 @@ function App() {
     if (!store.me) return <AdminSinAcceso store={store}/>;
     const section = parts[1] || "dashboard";
     return <AdminShell store={store} section={section}/>;
+  }
+
+  // ===== CHECKOUT (página propia, sin el header de la tienda) =====
+  if (root === "checkout") {
+    const paso = ["entrega", "pago", "listo"].includes(parts[1]) ? parts[1] : "entrega";
+    return (
+      <React.Fragment>
+        <CheckoutPage key="checkout" store={store} paso={paso} cartSummary={cartSummary}
+          onVolverCarrito={() => { navigate("#/catalogo"); setCartOpen(true); }}/>
+        <CartDrawer open={cartOpen} store={store} onClose={() => setCartOpen(false)} onCheckout={handleCheckout}/>
+      </React.Fragment>
+    );
   }
 
   // ===== STOREFRONT ROUTES =====

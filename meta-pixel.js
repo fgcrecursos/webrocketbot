@@ -26,7 +26,8 @@
     if (!local) return false;
     try { return localStorage.getItem("pixelDebug") !== "1"; } catch (e) { return true; }
   }
-  function activo() { return !!pixelId && !esAdmin() && !esLocal(); }
+  // En el servidor de pruebas (modo-prueba.js) no se manda nada.
+  function activo() { return !!pixelId && !esAdmin() && !esLocal() && !window.__modoPrueba; }
 
   function cargar() {
     if (cargado || !activo()) return;

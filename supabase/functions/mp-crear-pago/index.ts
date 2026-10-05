@@ -82,6 +82,12 @@ Deno.serve(async (req) => {
     return json({ deployada: true, webhook, token: true, modo, valido: r.ok, cuenta: r.ok ? (yo.nickname || null) : null });
   }
 
+  // El checkout pide la Public Key para dibujar el formulario de tarjeta antes de
+  // guardar el pedido. Es pública por diseño (va en el navegador de todos modos).
+  if (cuerpo.accion === "config") {
+    return json({ publicKey: TOKEN ? (dato(conf, "mp_public_key", "MP_PUBLIC_KEY") || null) : null });
+  }
+
   if (!TOKEN) return json({ error: "Falta configurar Mercado Pago: cargá el token en el panel." }, 500);
   const orderId = String(cuerpo.orderId || "");
   if (!/^ORD-[A-Z0-9-]{4,40}$/.test(orderId)) return json({ error: "Pedido inválido." }, 400);
