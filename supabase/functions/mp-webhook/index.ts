@@ -15,13 +15,13 @@
 //
 // Deploy (Mercado Pago no manda JWT de Supabase):
 //   supabase functions deploy mp-webhook --no-verify-jwt
-// Secretos:
-//   supabase secrets set MP_ACCESS_TOKEN=APP_USR-…
-//   supabase secrets set MP_WEBHOOK_SECRET=…   (opcional: "Clave secreta" de
-//     Webhooks en el panel de la aplicación; si está, se valida la firma)
+// Token y clave secreta de webhooks (opcional: si está, se valida la firma):
+// se cargan en el panel (Configuración → Cobros y envíos). Si no están ahí, se
+// usan los secretos MP_ACCESS_TOKEN / MP_WEBHOOK_SECRET de la función.
 // =====================================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { dato, leerIntegraciones } from "../_shared/integraciones.ts";
 
 const ok = (texto = "ok") => new Response(texto, { status: 200 });
 
@@ -46,8 +46,10 @@ const fechaAR = (d: Date) =>
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return ok();
-  const TOKEN = Deno.env.get("MP_ACCESS_TOKEN");
-  if (!TOKEN) return new Response("Falta MP_ACCESS_TOKEN", { status: 500 });
+  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const conf = await leerIntegraciones(db);
+  const TOKEN = dato(conf, "mp_access_token", "MP_ACCESS_TOKEN");
+  if (!TOKEN) return new Response("Falta el token de Mercado Pago", { status: 500 });
 
   const url = new URL(req.url);
   // deno-lint-ignore no-explicit-any
@@ -57,7 +59,7 @@ Deno.serve(async (req) => {
   const pagoId = String(url.searchParams.get("data.id") || cuerpo?.data?.id || url.searchParams.get("id") || "");
   if (tipo !== "payment" || !/^\d+$/.test(pagoId)) return ok("ignorado");
 
-  const SECRETO = Deno.env.get("MP_WEBHOOK_SECRET");
+  const SECRETO = dato(conf, "mp_webhook_secret", "MP_WEBHOOK_SECRET");
   if (SECRETO && !(await firmaValida(req, pagoId, SECRETO))) return new Response("firma inválida", { status: 401 });
 
   // --- 1. El pago, consultado en Mercado Pago -----------------------------
@@ -72,7 +74,6 @@ Deno.serve(async (req) => {
   const orderId = ref.slice(3);
 
   // --- 2. El pedido ------------------------------------------------------
-  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const { data: fila, error } = await db.from("ss_orders").select("id, status, data").eq("id", orderId).maybeSingle();
   if (error) return new Response("reintentar", { status: 500 });
   if (!fila) { console.error("Pago de un pedido que no existe", orderId, pagoId); return ok("sin pedido"); }

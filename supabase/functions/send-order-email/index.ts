@@ -22,6 +22,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { plantilla, type Estado, type Pedido } from "./templates.ts";
+import { dato, leerIntegraciones } from "../_shared/integraciones.ts";
 
 const ESTADOS_CON_AVISO: Estado[] = ["confirmado", "preparacion", "enviado", "entregado"];
 
@@ -54,13 +55,17 @@ Deno.serve(async (req) => {
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
   const SERVICE_KEY  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const ANON_KEY     = Deno.env.get("SUPABASE_ANON_KEY")!;
-  const BREVO_KEY    = Deno.env.get("BREVO_API_KEY");
-  const FROM         = Deno.env.get("MAIL_FROM");
-  const FROM_NAME    = Deno.env.get("MAIL_FROM_NAME") || "Somos Setas";
-  const REPLY_TO     = Deno.env.get("MAIL_REPLY_TO") || FROM;
+  const db = createClient(SUPABASE_URL, SERVICE_KEY);
+
+  // Cargados en el panel (Configuración → Cobros y envíos) o, si no, secretos de la función.
+  const conf         = await leerIntegraciones(db);
+  const BREVO_KEY    = dato(conf, "brevo_api_key", "BREVO_API_KEY");
+  const FROM         = dato(conf, "mail_from", "MAIL_FROM");
+  const FROM_NAME    = dato(conf, "mail_from_name", "MAIL_FROM_NAME") || "Somos Setas";
+  const REPLY_TO     = dato(conf, "mail_reply_to", "MAIL_REPLY_TO") || FROM;
 
   if (!BREVO_KEY || !FROM) {
-    return json({ error: "Faltan los secretos BREVO_API_KEY y/o MAIL_FROM en la función." }, 500);
+    return json({ error: "Falta la clave de Brevo o el mail remitente: cargalos en el panel." }, 500);
   }
 
   // --- 1. Quién llama -------------------------------------------------
@@ -75,8 +80,6 @@ Deno.serve(async (req) => {
   const { data: userData, error: userErr } = await asUser.auth.getUser();
   const email = userData?.user?.email?.toLowerCase();
   if (userErr || !email) return json({ error: "Sesión inválida." }, 401);
-
-  const db = createClient(SUPABASE_URL, SERVICE_KEY);
 
   const { data: perfil } = await db
     .from("ss_users").select("rol, permisos, activo").eq("email", email).maybeSingle();

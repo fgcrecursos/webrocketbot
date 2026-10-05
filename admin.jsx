@@ -3586,53 +3586,247 @@ function AdminOrders({ store }) {
 // =====================================================================
 // CONFIG
 // =====================================================================
-function AdminConfig({ store }) {
-  const [form, setForm] = useStateA(store.config);
-  const [saved, setSaved] = useStateA(false);
-  const save = () => {
-    // Los envíos se editan en Descuentos → Envíos: no pisarlos con la copia
-    // que quedó en este formulario al abrirlo.
-    const { envio, ...resto } = form;
-    store.setConfig((prev) => ({ ...prev, ...resto }));
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+// =====================================================================
+// CONFIGURACIÓN → COBROS Y ENVÍOS
+// =====================================================================
+// Datos privados (tokens de Mercado Pago, Andreani y Brevo, remitente de los
+// envíos): viven en ss_integraciones, que solo se lee y escribe con las RPC
+// ss_integraciones_estado / ss_integraciones_guardar (superadmin). Los secretos
+// nunca vuelven al navegador: se ve si están cargados y sus últimos 4 caracteres.
+// Ver supabase/integraciones_schema.sql.
+const INTEG_SECRETOS = ["mp_access_token", "mp_webhook_secret", "andreani_password", "brevo_api_key"];
+const INTEG_MP       = ["mp_access_token", "mp_webhook_secret", "mp_descriptor"];
+const INTEG_ANDREANI = [
+  "andreani_usuario", "andreani_password", "andreani_cliente", "andreani_contrato_sucursal",
+  "andreani_contrato_domicilio", "andreani_entorno", "andreani_despacho", "andreani_sucursal_origen",
+  "rem_nombre", "rem_cuit", "rem_email", "rem_telefono", "rem_calle", "rem_numero", "rem_piso",
+  "rem_localidad", "rem_provincia", "rem_cp",
+  "caja_peso_g", "caja_alto_cm", "caja_ancho_cm", "caja_largo_cm",
+];
+const INTEG_MAILS = ["brevo_api_key", "mail_from", "mail_from_name", "mail_reply_to"];
+
+const integMailOk = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
+
+// Qué se revisa antes de guardar cada dato. Devuelve el error o "".
+function integValidar(k, v) {
+  if (!v) return "";
+  if (k === "mp_access_token" && !/^(APP_USR|TEST)-[\w-]{10,}$/.test(v)) return "El Access Token empieza con APP_USR- (o TEST- para pruebas).";
+  if (k === "rem_cuit" && !/^\d{11}$/.test(v.replace(/\D/g, ""))) return "El CUIT tiene 11 números.";
+  if (k === "rem_cp" && !/^\d{4}$/.test(v)) return "El código postal tiene 4 números.";
+  if (["rem_email", "mail_from", "mail_reply_to"].includes(k) && !integMailOk(v)) return "Revisá el mail.";
+  if (k.startsWith("caja_") && !(Number(v) > 0)) return "Tiene que ser un número mayor a cero.";
+  return "";
+}
+
+function CobrosYEnvios({ store, form, update, save, saved }) {
+  const esSuper = store.me?.rol === "superadmin";
+  const [estado, setEstado] = useStateA(null);      // lo que devuelve ss_integraciones_estado
+  const [errBase, setErrBase] = useStateA("");      // "sin-sql" | mensaje
+  const [valores, setValores] = useStateA({});      // lo que está escrito en los campos
+  const [msg, setMsg] = useStateA({});              // grupo → "guardado" | error
+  const [guardando, setGuardando] = useStateA("");
+  const [funciones, setFunciones] = useStateA(null); // { mp, webhook, mails } → true/false/null
+
+  const aValores = (est) => {
+    const v = {};
+    Object.keys(est || {}).forEach((k) => { if (!INTEG_SECRETOS.includes(k)) v[k] = est[k].valor || ""; });
+    return v;
   };
-  const update = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const cargar = async () => {
+    const { data, error } = await window.sb.rpc("ss_integraciones_estado");
+    if (error) {
+      const sinSql = error.code === "PGRST202" || error.code === "42883" || /could not find|does not exist/i.test(error.message || "");
+      setErrBase(sinSql ? "sin-sql" : (error.message || "No se pudieron leer los datos."));
+      return;
+    }
+    setErrBase("");
+    setEstado(data || {});
+    setValores(aValores(data || {}));
+  };
+
+  // ¿Están deployadas las funciones? Una función que no existe responde 404;
+  // cualquier otra respuesta (aunque sea un error de datos) quiere decir que está.
+  const revisarFunciones = async () => {
+    const probar = async (nombre, body) => {
+      try {
+        const { data, error } = await window.sb.functions.invoke(nombre, { body });
+        const status = error?.context?.status;
+        if (error && (status === 404 || status == null)) return { ok: false };
+        return { ok: true, data: error ? null : data };
+      } catch { return { ok: false }; }
+    };
+    // mp-webhook no se puede llamar desde el navegador: lo prueba mp-crear-pago.
+    const [mp, mails] = await Promise.all([
+      probar("mp-crear-pago", { accion: "estado" }),
+      probar("send-order-email", {}),
+    ]);
+    setFunciones({ mp: mp.ok, mpEstado: mp.data, webhook: !!mp.data?.webhook, mails: mails.ok });
+  };
+
+  useEffectA(() => { if (esSuper) { cargar(); revisarFunciones(); } }, [esSuper]);
+
+  const val = (k) => valores[k] ?? "";
+  const set = (k, v) => { setValores((x) => ({ ...x, [k]: v })); setMsg({}); };
+  const cargado = (k) => !!estado?.[k];
+  const original = (k) => INTEG_SECRETOS.includes(k) ? "" : (estado?.[k]?.valor || "");
+  const cambiadas = (claves) => claves.filter((k) => (val(k).trim()) !== original(k) && !(INTEG_SECRETOS.includes(k) && !val(k).trim()));
+
+  const guardar = async (grupo, claves, extra = {}) => {
+    const cambios = { ...extra };
+    for (const k of cambiadas(claves)) {
+      let v = val(k).trim();
+      if (k === "rem_cuit") v = v.replace(/\D/g, "");
+      const err = integValidar(k, v);
+      if (err) { setMsg({ [grupo]: err }); return; }
+      cambios[k] = v;
+    }
+    if (!Object.keys(cambios).length) return;
+    setGuardando(grupo);
+    const { data, error } = await window.sb.rpc("ss_integraciones_guardar", { cambios });
+    setGuardando("");
+    if (error) { setMsg({ [grupo]: "No se guardó: " + (error.message || "error de la base") }); return; }
+    setEstado(data || {});
+    setValores(aValores(data || {}));
+    setMsg({ [grupo]: "guardado" });
+    if (grupo === "mp" || grupo === "mails") revisarFunciones();
+  };
+  const borrarSecreto = (grupo, k, nombre) => {
+    if (!confirm(`¿Borrar ${nombre}? Lo que dependa de este dato deja de funcionar hasta que cargues otro.`)) return;
+    guardar(grupo, [], { [k]: "" });
+  };
+
+  // ---- Piezas de formulario ----
+  const fecha = (k) => {
+    const e = estado?.[k];
+    if (!e) return "";
+    const d = new Date(e.actualizado);
+    return `${d.toLocaleDateString("es-AR")}${e.actualizado_por ? " · " + e.actualizado_por : ""}`;
+  };
+  const campo = (k, label, { hint, ...props } = {}) => (
+    <div className="field" key={k}>
+      <label>{label}</label>
+      <input type="text" value={val(k)} onChange={(e) => set(k, e.target.value)} autoComplete="off" {...props}/>
+      {hint && <span className="field-hint">{hint}</span>}
+    </div>
+  );
+  const secreto = (grupo, k, label, hint) => (
+    <div className="field" key={k}>
+      <label>{label}</label>
+      <input type="password" value={val(k)} onChange={(e) => set(k, e.target.value)} autoComplete="new-password"
+        placeholder={cargado(k) ? "Cargado — escribí uno nuevo para reemplazarlo" : "Sin cargar"}/>
+      <span className="field-hint" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        {cargado(k)
+          ? <><span className="tag green">Cargado{estado[k].fin ? " ···" + estado[k].fin : ""}</span><span>{fecha(k)}</span>
+              <button type="button" className="link-btn" onClick={() => borrarSecreto(grupo, k, label)} style={{ background: "none", border: 0, padding: 0, color: "#B33A2C", cursor: "pointer", fontSize: 11.5 }}>Borrar</button></>
+          : <span className="tag amber">Sin cargar</span>}
+        {hint && <span>{hint}</span>}
+      </span>
+    </div>
+  );
+  const pieGuardar = (grupo, claves) => {
+    const n = cambiadas(claves).length;
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <button className="btn-primary" disabled={!n || guardando === grupo} onClick={() => guardar(grupo, claves)}>
+          {guardando === grupo ? "Guardando…" : msg[grupo] === "guardado" && !n ? "✓ Guardado" : "Guardar"}
+        </button>
+        {n > 0 && <button className="btn-ghost" onClick={() => { setValores(aValores(estado)); setMsg({}); }}>Descartar</button>}
+        {msg[grupo] && msg[grupo] !== "guardado" && <span style={{ fontSize: 13, color: "#B33A2C" }}>{msg[grupo]}</span>}
+      </div>
+    );
+  };
+  const nota = (children) => <p style={{ fontSize: 13, color: "var(--ink-3)", margin: "0 0 16px", lineHeight: 1.55 }}>{children}</p>;
+  const subtitulo = (t) => <label style={{ display: "block", fontSize: 12, fontWeight: 700, margin: "6px 0 12px" }}>{t}</label>;
+
+  // ---- Qué falta ----
+  const presentaciones = [];
+  store.products.forEach((p) => (p.presentations || []).forEach((pr) => presentaciones.push(pr)));
+  const conPeso = presentaciones.filter((pr) => Number(pr.pesoG) > 0).length;
+  const mpEst = funciones?.mpEstado;
+  const listo = (ok) => ok == null ? <span className="tag">Revisando…</span> : ok ? <span className="tag green">Listo</span> : <span className="tag amber">Falta</span>;
+  const pasos = esSuper && estado ? [
+    { grupo: "Mercado Pago", items: [
+      { ok: cargado("mp_access_token"), t: "Access Token cargado", d: "Abajo, en Mercado Pago." },
+      { ok: funciones ? funciones.mp && funciones.webhook : null, t: "Funciones mp-crear-pago y mp-webhook deployadas", d: "Se hace una vez desde la computadora (ver MERCADOPAGO.md). No se puede hacer desde el panel." },
+      { ok: funciones ? !!(mpEst && mpEst.valido) : null, t: "Mercado Pago acepta el token",
+        d: mpEst?.valido ? `Cuenta ${mpEst.cuenta || ""} · modo ${mpEst.modo === "prueba" ? "de prueba" : "producción"}` : "Se prueba solo cuando la función está deployada y el token cargado." },
+      { ok: !!(form.transferAlias || "").trim(), t: "Alias para transferencias", d: "Sin alias, la clienta que elige transferencia no sabe a dónde pagar." },
+      { ok: !!form.mercadoPagoActivo, t: "Cobro con Mercado Pago encendido", d: "El último paso, después de probar con un pedido chico." },
+    ]},
+    { grupo: "Envíos con Andreani", items: [
+      { ok: ["andreani_usuario", "andreani_password", "andreani_cliente"].every(cargado) && (cargado("andreani_contrato_sucursal") || cargado("andreani_contrato_domicilio")),
+        t: "Credenciales de la API y contratos", d: "Los da Andreani con la cuenta corporativa (o el intermediario, si se usa uno)." },
+      { ok: ["rem_nombre", "rem_cuit", "rem_calle", "rem_numero", "rem_localidad", "rem_provincia", "rem_cp"].every(cargado), t: "Datos del remitente", d: "Van impresos en la etiqueta." },
+      { ok: conPeso === presentaciones.length, t: "Peso de todas las presentaciones", d: `${conPeso} de ${presentaciones.length} con peso (Descuentos → Envíos). Hoy son pesos estimados, no de balanza.` },
+      { ok: false, t: "Conexión automática con Andreani", d: "Todavía no está programada: espera saber qué tipo de cuenta da Andreani. Con estos datos cargados, se conecta sin volver a pedirlos." },
+    ]},
+    { grupo: "Avisos por mail", items: [
+      { ok: cargado("brevo_api_key") && cargado("mail_from"), t: "Clave de Brevo y mail remitente", d: "Abajo, en Avisos por mail." },
+      { ok: funciones ? funciones.mails : null, t: "Función send-order-email deployada", d: "Más la tabla de supabase/emails_schema.sql y el dominio verificado en Brevo (ver MAILS-PEDIDOS.md)." },
+    ]},
+  ] : null;
+
+  const panelMpInterruptor = (
+    <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", fontSize: 13, fontWeight: 700 }}>
+      <input
+        type="checkbox"
+        checked={!!form.mercadoPagoActivo}
+        onChange={(e) => {
+          const v = e.target.checked;
+          if (v && esSuper && funciones && !(funciones.mp && funciones.webhook && mpEst?.valido)
+              && !confirm("Mercado Pago todavía no está listo (falta el token o deployar las funciones). Si lo encendés, la clienta que elija pagar con Mercado Pago va a ver un error. ¿Encenderlo igual?")) return;
+          update("mercadoPagoActivo", v); store.setConfig((prev) => ({ ...prev, mercadoPagoActivo: v }));
+        }}
+        style={{ cursor: "pointer", width: "auto" }}
+      />
+      {form.mercadoPagoActivo ? "Encendido: la tienda cobra con Mercado Pago" : "Apagado: los pedidos se coordinan solo por WhatsApp"}
+    </label>
+  );
+
   return (
     <div>
-      <div className="admin-head">
-        <div>
-          <h1>Configuración</h1>
-          <div className="sub">Datos generales del sitio.</div>
+      {!esSuper && (
+        <div className="panel"><div className="panel-body">
+          {nota(<>Los tokens y datos privados de Mercado Pago, Andreani y Brevo solo los ve y edita un <strong>superadmin</strong>.</>)}
+        </div></div>
+      )}
+
+      {esSuper && errBase === "sin-sql" && (
+        <div className="panel" style={{ borderColor: "rgba(239,121,17,.5)" }}><div className="panel-body">
+          {nota(<>Para guardar tokens y datos privados falta preparar la base: correr <strong>supabase/integraciones_schema.sql</strong> en
+            el editor SQL de Supabase (una sola vez). Hasta entonces, el alias y el interruptor de abajo funcionan igual.</>)}
+          <button className="btn-ghost" onClick={cargar}>Ya lo corrí, volver a revisar</button>
+        </div></div>
+      )}
+      {esSuper && errBase && errBase !== "sin-sql" && (
+        <div className="panel"><div className="panel-body">{nota(<span style={{ color: "#B33A2C" }}>{errBase}</span>)}</div></div>
+      )}
+
+      {pasos && (
+        <div className="panel">
+          <div className="panel-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <h3>Qué falta para cobrar y despachar solo</h3>
+            <button className="btn-ghost" onClick={() => { setFunciones(null); revisarFunciones(); }}>Volver a revisar</button>
+          </div>
+          <div className="panel-body">
+            {pasos.map((g) => (
+              <div key={g.grupo} style={{ marginBottom: 18 }}>
+                {subtitulo(g.grupo)}
+                {g.items.map((it) => (
+                  <div key={it.t} style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "8px 0", borderTop: "1px solid var(--line)" }}>
+                    <div style={{ width: 70, flexShrink: 0 }}>{listo(it.ok)}</div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600 }}>{it.t}</div>
+                      <div style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.5 }}>{it.d}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
-      <div className="panel">
-        <div className="panel-body">
-          <div className="field">
-            <label>Número de WhatsApp (formato internacional, sin +)</label>
-            <input type="text" value={form.whatsapp} onChange={(e) => update("whatsapp", e.target.value)} placeholder="5492615509004"/>
-          </div>
-          <div className="field">
-            <label>WhatsApp para mostrar al público</label>
-            <input type="text" value={form.whatsappDisplay} onChange={(e) => update("whatsappDisplay", e.target.value)}/>
-          </div>
-          <div className="field">
-            <label>Dirección</label>
-            <input type="text" value={form.address} onChange={(e) => update("address", e.target.value)}/>
-          </div>
-          <div className="field-row">
-            <div className="field">
-              <label>Instagram (usuario, sin @)</label>
-              <input type="text" value={form.instagram} onChange={(e) => update("instagram", e.target.value)}/>
-            </div>
-            <div className="field">
-              <label>Sitio web</label>
-              <input type="text" value={form.website} onChange={(e) => update("website", e.target.value)}/>
-            </div>
-          </div>
-          <button className="btn-primary" onClick={save}>{saved ? "✓ Guardado" : "Guardar cambios"}</button>
-        </div>
-      </div>
+      )}
 
       <div className="spacer-md"></div>
 
@@ -3640,9 +3834,7 @@ function AdminConfig({ store }) {
       <div className="panel">
         <div className="panel-head"><h3>Datos para transferencias</h3></div>
         <div className="panel-body">
-          <p style={{fontSize: 13, color: "var(--ink-3)", margin: "0 0 14px"}}>
-            Se muestran al terminar un pedido con “Transferencia bancaria”, junto con el total a transferir.
-          </p>
+          {nota(<>Se muestran al terminar un pedido con “Transferencia bancaria”, junto con el total a transferir.</>)}
           <div className="field-row">
             <div className="field">
               <label>Alias</label>
@@ -3669,27 +3861,175 @@ function AdminConfig({ store }) {
 
       <div className="spacer-md"></div>
 
-      {/* Cobro con Mercado Pago — apagado hasta que las funciones estén deployadas */}
       <div className="panel">
-        <div className="panel-head"><h3>Cobrar con Mercado Pago</h3></div>
+        <div className="panel-head"><h3>Mercado Pago</h3></div>
         <div className="panel-body">
-          <p style={{fontSize: 13, color: "var(--ink-3)", margin: "0 0 14px"}}>
-            Con esto encendido, el medio de pago ofrece <strong>tarjeta, efectivo (Rapipago / Pago Fácil),
-            Mercado Pago y Cuotas sin Tarjeta</strong>, además de la transferencia. Cuando el pago se acredita,
-            el cobro queda registrado solo en el pedido y el pedido pasa a <strong>confirmado</strong>.
-            <br/><br/>
-            <strong>Encendelo recién cuando estén deployadas las funciones mp-crear-pago y mp-webhook</strong> con
-            el token de Mercado Pago (ver MERCADOPAGO.md). Si no, la clienta toca el botón y le da error.
-          </p>
-          <label style={{display: "flex", alignItems: "center", gap: 10, cursor: "pointer", fontSize: 13, fontWeight: 700}}>
-            <input
-              type="checkbox"
-              checked={!!form.mercadoPagoActivo}
-              onChange={(e) => { const v = e.target.checked; update("mercadoPagoActivo", v); store.setConfig((prev) => ({ ...prev, mercadoPagoActivo: v })); }}
-              style={{cursor: "pointer"}}
-            />
-            {form.mercadoPagoActivo ? "Encendido: la tienda cobra con Mercado Pago" : "Apagado: los pedidos se coordinan solo por WhatsApp"}
-          </label>
+          {nota(<>Con el cobro encendido, el medio de pago ofrece <strong>tarjeta, efectivo (Rapipago / Pago Fácil),
+            Mercado Pago y Cuotas sin Tarjeta</strong>, además de la transferencia. Cuando el pago se acredita, el cobro
+            queda registrado solo en el pedido y el pedido pasa a <strong>confirmado</strong>. Somos Setas y Vcore usan la misma cuenta.</>)}
+          {esSuper && estado && (
+            <>
+              {secreto("mp", "mp_access_token", "Access Token de producción",
+                "En mercadopago.com.ar/developers → Tus integraciones → la aplicación → Credenciales de producción.")}
+              <div className="field-row">
+                {secreto("mp", "mp_webhook_secret", "Clave secreta de webhooks (opcional)", "Si está, se valida la firma de cada aviso de pago.")}
+                {campo("mp_descriptor", "Nombre en el resumen de la tarjeta", { placeholder: "SOMOS SETAS", maxLength: 22, hint: "Hasta 22 caracteres." })}
+              </div>
+              {pieGuardar("mp", INTEG_MP)}
+              <div style={{ height: 22 }}></div>
+            </>
+          )}
+          {subtitulo("Cobrar con Mercado Pago en la tienda")}
+          {panelMpInterruptor}
+        </div>
+      </div>
+
+      {esSuper && estado && (
+        <>
+          <div className="spacer-md"></div>
+          <div className="panel">
+            <div className="panel-head"><h3>Envíos con Andreani</h3></div>
+            <div className="panel-body">
+              {nota(<>Lo que hace falta para que, con el pago confirmado, el envío se cree solo en Andreani y quede la etiqueta
+                lista para imprimir. Los costos que paga la clienta se siguen editando en Descuentos → Envíos.</>)}
+
+              {subtitulo("Cuenta y API")}
+              <div className="field-row">
+                {campo("andreani_usuario", "Usuario de la API")}
+                {secreto("andreani", "andreani_password", "Contraseña de la API")}
+              </div>
+              <div className="field-row-3">
+                {campo("andreani_cliente", "Número de cliente")}
+                {campo("andreani_contrato_sucursal", "Contrato envío a sucursal")}
+                {campo("andreani_contrato_domicilio", "Contrato envío a domicilio")}
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Entorno</label>
+                  <select value={val("andreani_entorno") || "prueba"} onChange={(e) => set("andreani_entorno", e.target.value)}>
+                    <option value="prueba">Pruebas (QA de Andreani)</option>
+                    <option value="produccion">Producción</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Cómo le llegan los paquetes a Andreani</label>
+                  <select value={val("andreani_despacho") || "sucursal"} onChange={(e) => set("andreani_despacho", e.target.value)}>
+                    <option value="sucursal">Los llevamos a una sucursal</option>
+                    <option value="retiro">Andreani los retira</option>
+                  </select>
+                </div>
+              </div>
+              {(val("andreani_despacho") || "sucursal") === "sucursal" &&
+                campo("andreani_sucursal_origen", "Sucursal donde se despacha", { placeholder: "Código o nombre de la sucursal" })}
+
+              {subtitulo("Remitente (sale impreso en la etiqueta)")}
+              <div className="field-row">
+                {campo("rem_nombre", "Nombre o razón social", { placeholder: "Somos Setas" })}
+                {campo("rem_cuit", "CUIT", { placeholder: "11 números", inputMode: "numeric" })}
+              </div>
+              <div className="field-row">
+                {campo("rem_email", "Mail", { type: "email" })}
+                {campo("rem_telefono", "Teléfono")}
+              </div>
+              <div className="field-row-3 wa-dir">
+                {campo("rem_calle", "Calle")}
+                {campo("rem_numero", "Número")}
+                {campo("rem_piso", "Piso / depto", { placeholder: "Opcional" })}
+              </div>
+              <div className="field-row-3">
+                {campo("rem_localidad", "Localidad")}
+                {campo("rem_provincia", "Provincia", { placeholder: "Mendoza" })}
+                {campo("rem_cp", "Código postal", { inputMode: "numeric", maxLength: 4 })}
+              </div>
+
+              {subtitulo("Caja estándar")}
+              {nota(<>El peso de la caja y el relleno se suma al de los productos. Las medidas se usan para el peso
+                volumétrico mientras las presentaciones no tengan las suyas.</>)}
+              <div className="field-row">
+                {campo("caja_peso_g", "Peso de la caja vacía (g)", { inputMode: "numeric", placeholder: "Ej. 150" })}
+                <div className="field-row-3" style={{ gap: 10 }}>
+                  {campo("caja_alto_cm", "Alto (cm)", { inputMode: "decimal" })}
+                  {campo("caja_ancho_cm", "Ancho (cm)", { inputMode: "decimal" })}
+                  {campo("caja_largo_cm", "Largo (cm)", { inputMode: "decimal" })}
+                </div>
+              </div>
+              {pieGuardar("andreani", INTEG_ANDREANI)}
+            </div>
+          </div>
+
+          <div className="spacer-md"></div>
+          <div className="panel">
+            <div className="panel-head"><h3>Avisos por mail</h3></div>
+            <div className="panel-body">
+              {nota(<>Los mails a la clienta cuando el pedido se confirma, se prepara, sale y se entrega. Se mandan con Brevo
+                desde un mail del dominio, que tiene que estar verificado allá.</>)}
+              {secreto("mails", "brevo_api_key", "Clave de API de Brevo", "En Brevo → SMTP y API → Claves de API.")}
+              <div className="field-row">
+                {campo("mail_from", "Mail remitente", { type: "email", placeholder: "pedidos@somossetas.com.ar" })}
+                {campo("mail_from_name", "Nombre del remitente", { placeholder: "Somos Setas" })}
+              </div>
+              {campo("mail_reply_to", "Responder a (opcional)", { type: "email", placeholder: "Si se deja vacío, al mail remitente",
+                hint: "Los mails invitan a responder: tiene que ser una casilla que alguien lea." })}
+              {pieGuardar("mails", INTEG_MAILS)}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function AdminConfig({ store }) {
+  const [form, setForm] = useStateA(store.config);
+  const [saved, setSaved] = useStateA(false);
+  const [vista, setVista] = useStateA("general");
+  const save = () => {
+    // Los envíos se editan en Descuentos → Envíos: no pisarlos con la copia
+    // que quedó en este formulario al abrirlo.
+    const { envio, ...resto } = form;
+    store.setConfig((prev) => ({ ...prev, ...resto }));
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+  const update = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  return (
+    <div>
+      <div className="admin-head">
+        <div>
+          <h1>Configuración</h1>
+          <div className="sub">{vista === "general" ? "Datos generales del sitio." : "Cómo cobra la tienda, cómo despacha con Andreani y cómo avisa por mail."}</div>
+        </div>
+      </div>
+      <div className="chip-row" style={{ marginBottom: 18 }}>
+        <button className={"chip" + (vista === "general" ? " is-active" : "")} onClick={() => setVista("general")}>General</button>
+        <button className={"chip" + (vista === "cobros" ? " is-active" : "")} onClick={() => setVista("cobros")}>Cobros y envíos</button>
+      </div>
+      {vista === "cobros" ? <CobrosYEnvios store={store} form={form} update={update} save={save} saved={saved}/> : <>
+      <div className="panel">
+        <div className="panel-body">
+          <div className="field">
+            <label>Número de WhatsApp (formato internacional, sin +)</label>
+            <input type="text" value={form.whatsapp} onChange={(e) => update("whatsapp", e.target.value)} placeholder="5492615509004"/>
+          </div>
+          <div className="field">
+            <label>WhatsApp para mostrar al público</label>
+            <input type="text" value={form.whatsappDisplay} onChange={(e) => update("whatsappDisplay", e.target.value)}/>
+          </div>
+          <div className="field">
+            <label>Dirección</label>
+            <input type="text" value={form.address} onChange={(e) => update("address", e.target.value)}/>
+          </div>
+          <div className="field-row">
+            <div className="field">
+              <label>Instagram (usuario, sin @)</label>
+              <input type="text" value={form.instagram} onChange={(e) => update("instagram", e.target.value)}/>
+            </div>
+            <div className="field">
+              <label>Sitio web</label>
+              <input type="text" value={form.website} onChange={(e) => update("website", e.target.value)}/>
+            </div>
+          </div>
+          <button className="btn-primary" onClick={save}>{saved ? "✓ Guardado" : "Guardar cambios"}</button>
         </div>
       </div>
 
@@ -3739,6 +4079,7 @@ function AdminConfig({ store }) {
           }}>Restablecer catálogo y banners</button>
         </div>
       </div>
+      </>}
     </div>
   );
 }

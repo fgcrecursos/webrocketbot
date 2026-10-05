@@ -84,7 +84,9 @@ cuando lo reconoce.
 - Casilla remitente: `pedidos@somossetas.com.ar`. Tiene que existir de verdad y que
   alguien la lea: **el mail invita a responderlo**, y las respuestas van a caer ahí.
 - API key: en Brevo, **SMTP & API → API Keys → Generate a new API key**. Empieza con
-  `xkeysib-`. No va al repositorio ni al navegador: se carga como secreto de Supabase.
+  `xkeysib-`. No va al repositorio: se pega en el panel, **Configuración → Cobros y envíos →
+  Avisos por mail** (solo superadmin, junto con el mail remitente). Requiere haber corrido
+  `supabase/integraciones_schema.sql`. El panel nunca la vuelve a mostrar completa.
 
 ### 4. Desplegar la función
 
@@ -94,13 +96,12 @@ Con la [Supabase CLI](https://supabase.com/docs/guides/cli) instalada:
 supabase login
 supabase link --project-ref muuqqbocpumdvhvxsigz
 
-supabase secrets set BREVO_API_KEY=xkeysib-...
-supabase secrets set MAIL_FROM=pedidos@somossetas.com.ar
-supabase secrets set MAIL_FROM_NAME="Somos Setas"
-supabase secrets set MAIL_REPLY_TO=pedidos@somossetas.com.ar
-
 supabase functions deploy send-order-email
 ```
+
+Si la clave y el remitente no se cargan en el panel, la función sigue leyendo los
+secretos de antes (`supabase secrets set BREVO_API_KEY=… MAIL_FROM=… MAIL_FROM_NAME=… MAIL_REPLY_TO=…`).
+Lo cargado en el panel tiene prioridad.
 
 ### 5. Probar antes de que lo vea un cliente
 

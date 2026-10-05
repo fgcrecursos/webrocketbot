@@ -12,12 +12,16 @@
 // Deploy (sin verificación de JWT: la tienda llama con la publishable key, que
 // no es un JWT; la función solo actúa sobre pedidos nuevos sin pagar):
 //   supabase functions deploy mp-crear-pago --no-verify-jwt
-// Secretos:
-//   supabase secrets set MP_ACCESS_TOKEN=APP_USR-…   (o TEST-… para probar)
+// Token: se carga en el panel (Configuración → Cobros y envíos). Si no está
+// ahí, se usa el secreto MP_ACCESS_TOKEN de la función, como antes.
+//
+// { accion: "estado" } no cobra nada: le dice al panel si la función está
+// deployada, si hay token y si Mercado Pago lo acepta.
 // =====================================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import "../_shared/precios.js";
+import { dato, leerIntegraciones } from "../_shared/integraciones.ts";
 
 // deno-lint-ignore no-explicit-any
 const P = globalThis as any;
@@ -45,13 +49,30 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Usá POST." }, 405);
 
-  const TOKEN = Deno.env.get("MP_ACCESS_TOKEN");
-  if (!TOKEN) return json({ error: "Falta configurar Mercado Pago (MP_ACCESS_TOKEN)." }, 500);
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
   const db = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const conf = await leerIntegraciones(db);
+  const TOKEN = dato(conf, "mp_access_token", "MP_ACCESS_TOKEN");
 
-  let orderId = "";
-  try { orderId = String((await req.json()).orderId || ""); } catch { /* cuerpo inválido */ }
+  // deno-lint-ignore no-explicit-any
+  let cuerpo: any = {};
+  try { cuerpo = await req.json(); } catch { /* cuerpo inválido */ }
+
+  if (cuerpo.accion === "estado") {
+    // mp-webhook no tiene CORS (lo llama Mercado Pago), así que el panel no lo
+    // puede probar directo: se prueba desde acá. Sin deployar responde 404.
+    const w = await fetch(`${SUPABASE_URL}/functions/v1/mp-webhook`).catch(() => null);
+    const webhook = !!w && w.status !== 404;
+    await w?.body?.cancel();
+    if (!TOKEN) return json({ deployada: true, webhook, token: false });
+    const modo = TOKEN.startsWith("TEST-") ? "prueba" : "produccion";
+    const r = await fetch("https://api.mercadopago.com/users/me", { headers: { Authorization: `Bearer ${TOKEN}` } });
+    const yo = await r.json().catch(() => ({}));
+    return json({ deployada: true, webhook, token: true, modo, valido: r.ok, cuenta: r.ok ? (yo.nickname || null) : null });
+  }
+
+  if (!TOKEN) return json({ error: "Falta configurar Mercado Pago: cargá el token en el panel." }, 500);
+  const orderId = String(cuerpo.orderId || "");
   if (!/^ORD-[A-Z0-9-]{4,40}$/.test(orderId)) return json({ error: "Pedido inválido." }, 400);
 
   // --- 1. El pedido, tal como quedó guardado -----------------------------
@@ -129,7 +150,7 @@ Deno.serve(async (req) => {
     notification_url: `${SUPABASE_URL}/functions/v1/mp-webhook`,
     back_urls: { success: vuelta, pending: vuelta, failure: vuelta },
     auto_return: "approved",
-    statement_descriptor: "SOMOS SETAS",
+    statement_descriptor: (dato(conf, "mp_descriptor") || "SOMOS SETAS").slice(0, 22),
     metadata: { tienda: "somos-setas", order_id: orderId, medio: o.pagoMetodo },
     ...medios[o.pagoMetodo],
   };

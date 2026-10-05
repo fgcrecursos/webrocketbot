@@ -49,9 +49,16 @@ Desde la carpeta del proyecto, con la [CLI de Supabase](https://supabase.com/doc
 npx supabase login
 ```
 
+0. **Preparar la base** (una sola vez): correr `supabase/integraciones_schema.sql` en el editor
+   SQL de Supabase. Crea la tabla privada donde el panel guarda los tokens.
+
 1. **Token de Mercado Pago.** En [Tus integraciones](https://www.mercadopago.com.ar/developers/panel/app)
    crear una aplicación (Checkout Pro) y copiar el **Access Token de producción** (empieza con
    `APP_USR-`). Para probar primero, usar el de prueba (`TEST-`) con usuarios de prueba.
+   Se pega en el panel: **Configuración → Cobros y envíos → Mercado Pago** (solo superadmin).
+   El token nunca vuelve al navegador: el panel muestra si está cargado y sus últimos 4 caracteres.
+
+   Si se prefiere la CLI, sigue sirviendo como antes (lo cargado en el panel tiene prioridad):
 
    ```bash
    npx supabase secrets set MP_ACCESS_TOKEN=APP_USR-… --project-ref muuqqbocpumdvhvxsigz
@@ -66,15 +73,15 @@ npx supabase login
    npx supabase functions deploy mp-webhook --no-verify-jwt --project-ref muuqqbocpumdvhvxsigz
    ```
 
-3. **Encender el botón** en el panel: Configuración → Cobrar con Mercado Pago.
+3. **Revisar** en Configuración → Cobros y envíos → "Qué falta": tiene que decir que las funciones
+   están deployadas y que Mercado Pago acepta el token. Después, encender **Cobrar con Mercado Pago**.
 
 4. **Probar** con un pedido chico real (o con el token `TEST-`) y verificar en Pedidos que
    quede "MP: pagado", confirmado y con el cobro en Control de pagos.
 
 No hace falta configurar webhooks en el panel de Mercado Pago: cada cobro lleva su URL de
-aviso. Opcional: si se configura la clave secreta de webhooks de la aplicación, cargarla con
-`npx supabase secrets set MP_WEBHOOK_SECRET=… --project-ref muuqqbocpumdvhvxsigz` y la
-función valida la firma de cada aviso.
+aviso. Opcional: si se configura la clave secreta de webhooks de la aplicación, cargarla en el panel
+(o con `npx supabase secrets set MP_WEBHOOK_SECRET=…`) y la función valida la firma de cada aviso.
 
 ## Si se cambian las reglas de precio
 
