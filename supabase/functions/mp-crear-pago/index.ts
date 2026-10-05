@@ -79,9 +79,13 @@ Deno.serve(async (req) => {
     const webhook = !!w && w.status !== 404;
     await w?.body?.cancel();
     if (!TOKEN) return json({ deployada: true, webhook, token: false });
-    const modo = TOKEN.startsWith("TEST-") ? "prueba" : "produccion";
     const r = await fetch("https://api.mercadopago.com/users/me", { headers: { Authorization: `Bearer ${TOKEN}` } });
     const yo = await r.json().catch(() => ({}));
+    // Las cuentas de prueba también tienen tokens APP_USR-: se reconocen por la
+    // etiqueta test_user (o el apodo TESTUSER…) que devuelve Mercado Pago.
+    const esPrueba = TOKEN.startsWith("TEST-") || (Array.isArray(yo.tags) && yo.tags.includes("test_user"))
+      || /^TESTUSER/i.test(String(yo.nickname || ""));
+    const modo = esPrueba ? "prueba" : "produccion";
     return json({ deployada: true, webhook, token: true, modo, valido: r.ok, cuenta: r.ok ? (yo.nickname || null) : null });
   }
 
