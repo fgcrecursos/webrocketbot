@@ -3595,7 +3595,7 @@ function AdminOrders({ store }) {
 // nunca vuelven al navegador: se ve si están cargados y sus últimos 4 caracteres.
 // Ver supabase/integraciones_schema.sql.
 const INTEG_SECRETOS = ["mp_access_token", "mp_webhook_secret", "andreani_password", "brevo_api_key"];
-const INTEG_MP       = ["mp_access_token", "mp_webhook_secret", "mp_descriptor"];
+const INTEG_MP       = ["mp_access_token", "mp_public_key", "mp_webhook_secret", "mp_descriptor"];
 const INTEG_ANDREANI = [
   "andreani_usuario", "andreani_password", "andreani_cliente", "andreani_contrato_sucursal",
   "andreani_contrato_domicilio", "andreani_entorno", "andreani_despacho", "andreani_sucursal_origen",
@@ -3611,6 +3611,7 @@ const integMailOk = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
 function integValidar(k, v) {
   if (!v) return "";
   if (k === "mp_access_token" && !/^(APP_USR|TEST)-[\w-]{10,}$/.test(v)) return "El Access Token empieza con APP_USR- (o TEST- para pruebas).";
+  if (k === "mp_public_key" && !/^(APP_USR|TEST)-[\w-]{10,}$/.test(v)) return "La Public Key empieza con APP_USR- (o TEST- para pruebas).";
   if (k === "rem_cuit" && !/^\d{11}$/.test(v.replace(/\D/g, ""))) return "El CUIT tiene 11 números.";
   if (k === "rem_cp" && !/^\d{4}$/.test(v)) return "El código postal tiene 4 números.";
   if (["rem_email", "mail_from", "mail_reply_to"].includes(k) && !integMailOk(v)) return "Revisá el mail.";
@@ -3751,6 +3752,7 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
       { ok: funciones ? funciones.mp && funciones.webhook : null, t: "Funciones mp-crear-pago y mp-webhook deployadas", d: "Se hace una vez desde la computadora (ver MERCADOPAGO.md). No se puede hacer desde el panel." },
       { ok: funciones ? !!(mpEst && mpEst.valido) : null, t: "Mercado Pago acepta el token",
         d: mpEst?.valido ? `Cuenta ${mpEst.cuenta || ""} · modo ${mpEst.modo === "prueba" ? "de prueba" : "producción"}` : "Se prueba solo cuando la función está deployada y el token cargado." },
+      { ok: cargado("mp_public_key"), t: "Public Key cargada", d: "Para que la clienta pague con tarjeta ahí mismo en la tienda. Sin ella, la tarjeta se paga en la página de Mercado Pago." },
       { ok: !!(form.transferAlias || "").trim(), t: "Alias para transferencias", d: "Sin alias, la clienta que elige transferencia no sabe a dónde pagar." },
       { ok: !!form.mercadoPagoActivo, t: "Cobro con Mercado Pago encendido", d: "El último paso, después de probar con un pedido chico." },
     ]},
@@ -3871,6 +3873,8 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
             <>
               {secreto("mp", "mp_access_token", "Access Token de producción",
                 "En mercadopago.com.ar/developers → Tus integraciones → la aplicación → Credenciales de producción.")}
+              {campo("mp_public_key", "Public Key de producción", { placeholder: "APP_USR-…",
+                hint: "Está al lado del Access Token. Es pública: con ella la clienta carga la tarjeta y paga sin salir de la tienda." })}
               <div className="field-row">
                 {secreto("mp", "mp_webhook_secret", "Clave secreta de webhooks (opcional)", "Si está, se valida la firma de cada aviso de pago.")}
                 {campo("mp_descriptor", "Nombre en el resumen de la tarjeta", { placeholder: "SOMOS SETAS", maxLength: 22, hint: "Hasta 22 caracteres." })}

@@ -34,6 +34,7 @@ as $$
   values
     -- Mercado Pago
     ('mp_access_token', true), ('mp_webhook_secret', true), ('mp_descriptor', false),
+    ('mp_public_key', false),  -- pública por diseño: la usa el formulario de tarjeta de la tienda
     -- Andreani: cuenta
     ('andreani_usuario', false), ('andreani_password', true), ('andreani_cliente', false),
     ('andreani_contrato_sucursal', false), ('andreani_contrato_domicilio', false),

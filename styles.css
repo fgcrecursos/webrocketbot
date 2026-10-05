@@ -2472,6 +2472,16 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 .medio-detalle { font-size: 12px; color: var(--ink-3); }
 .medio-ico { flex: none; color: var(--ink); }
 .medio-ico--mp { width: 26px; height: 26px; }
+.medio-logos { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.logo-rapipago { display: inline-flex; align-items: center; height: 24px; padding: 0 7px; border-radius: 4px; background: #221551; }
+.logo-rapipago img { height: 12px; width: auto; display: block; }
+.logo-pagofacil { height: 26px; width: 26px; display: block; }
+.modal-tarjeta { max-width: 520px; }
+.tarjeta-resumen { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 0 0 14px; margin-bottom: 16px;
+  border-bottom: 1px solid var(--line-2); font-size: 13px; color: var(--ink-3); }
+.tarjeta-resumen strong { font: 700 22px var(--display); color: var(--ink); }
+.tarjeta-cargando { font-size: 13px; color: var(--ink-3); padding: 24px 0; text-align: center; }
+.tarjeta-seguro { font-size: 12px; color: var(--ink-3); line-height: 1.5; margin: 14px 0 0; }
 .btn-realizar:disabled { opacity: .5; cursor: not-allowed; }
 .transf-datos { border: 1px solid var(--line-2); border-radius: 8px; margin-top: 12px; }
 .transf-fila { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-top: 1px solid var(--line-2); font-size: 13.5px; }

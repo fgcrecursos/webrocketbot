@@ -5,7 +5,7 @@ Al finalizar la compra, la clienta elige el **medio de pago** y toca **Realizar 
 
 | Medio | Cómo se cobra | Se confirma |
 |---|---|---|
-| Tarjeta de crédito o débito | Checkout de Mercado Pago, solo tarjetas | Solo |
+| Tarjeta de crédito o débito | En la misma tienda, con el formulario de Mercado Pago embebido (si hay Public Key cargada; si no, checkout de Mercado Pago) | En el momento |
 | Transferencia bancaria | Alias/CBU de la tienda (Configuración → Datos para transferencias); la clienta manda el comprobante por WhatsApp | A mano, en Control de pagos |
 | Efectivo | Cupón de Mercado Pago para Rapipago o Pago Fácil | Solo, cuando lo paga |
 | Mercado Pago | Checkout de Mercado Pago sin restricciones (saldo, etc.) | Solo |
@@ -14,6 +14,24 @@ Al finalizar la compra, la clienta elige el **medio de pago** y toca **Realizar 
 Los cuatro medios de Mercado Pago aparecen solo cuando se enciende en el panel
 (Configuración → Cobrar con Mercado Pago). Apagado, queda solo la transferencia. La lista de
 medios vive en `precios.js` (`MEDIOS_PAGO`).
+
+## Tarjeta en la misma tienda
+
+Con la **Public Key** cargada (Configuración → Cobros y envíos → Mercado Pago), al elegir tarjeta
+y tocar **Realizar pedido** se abre "Pagá con tarjeta" dentro de la tienda, con el formulario
+oficial de Mercado Pago (Card Payment Brick): número, vencimiento, código, titular, DNI y cuotas.
+
+- Los datos de la tarjeta se cargan en campos de Mercado Pago, que devuelven un token de un solo
+  uso. Somos Setas nunca recibe el número de la tarjeta.
+- `mp-crear-pago` (`accion: "tarjeta-pagar"`) cobra con ese token **el total recalculado en el
+  servidor**, con clave de idempotencia, y registra el pago en el pedido en el momento.
+- Aprobado → la clienta vuelve a la tienda con "¡Gracias! Tu pago fue aprobado" y el pedido queda
+  confirmado. Rechazado → ve el motivo (fondos, código, vencimiento…) y puede probar con otra.
+- El webhook igual recibe el aviso y no duplica el cobro.
+
+Para probar con el token y la Public Key `TEST-`, usar las
+[tarjetas de prueba](https://www.mercadopago.com.ar/developers/es/docs/checkout-bricks/additional-content/your-integrations/test/cards)
+con titular `APRO` (aprobado) u `OTHE` (rechazado).
 
 ## Cómo funciona
 

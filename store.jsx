@@ -2066,6 +2066,8 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const [medioPago, setMedioPago] = useState("");
   // Pedido por transferencia ya guardado: el modal pasa a mostrar los datos.
   const [pedidoTransferencia, setPedidoTransferencia] = useState(null);
+  // Pago con tarjeta en la misma tienda: { pedido, publicKey, total, email }.
+  const [pagoTarjeta, setPagoTarjeta] = useState(null);
   // Se enciende desde el panel (Configuración) cuando las funciones de cobro
   // están deployadas; apagado, el checkout es el de siempre por WhatsApp.
   const mpActivo = !!store.config.mercadoPagoActivo;
@@ -2220,6 +2222,21 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
       if (!ok) { setErrorPago("No pudimos guardar el pedido. Revisá tu conexión y volvé a intentar."); setPagando(false); return; }
       pedidoMpRef.current = pedido;
     }
+    // Tarjeta: si hay Public Key cargada, se paga acá mismo con el formulario de
+    // Mercado Pago embebido. Si no, sigue como los demás medios (checkout de MP).
+    if (medio === "tarjeta") {
+      const prep = await window.sb.functions.invoke("mp-crear-pago", { body: { accion: "tarjeta-preparar", orderId: pedido.id } });
+      if (prep.error) {
+        let msg = "No pudimos conectar con Mercado Pago. Probá de nuevo o finalizá por WhatsApp.";
+        try { const j = await prep.error?.context?.json(); if (j?.error) msg = j.error; } catch {}
+        setErrorPago(msg); setPagando(false); return;
+      }
+      if (prep.data?.publicKey) {
+        setPagoTarjeta({ pedido, publicKey: prep.data.publicKey, total: prep.data.total, email: prep.data.email || email });
+        setPagando(false);
+        return;
+      }
+    }
     const { data, error } = await window.sb.functions.invoke("mp-crear-pago", { body: { orderId: pedido.id } });
     if (error || !data?.url) {
       let msg = "No pudimos conectar con Mercado Pago. Probá de nuevo o finalizá por WhatsApp.";
@@ -2260,6 +2277,27 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     else pagarConMP(medioPago);
   };
 
+  // Lo llama el formulario de tarjeta. Aprobado o en proceso: la clienta vuelve
+  // a la tienda con el mismo cartel que cuando paga en Mercado Pago. Rechazado:
+  // se tira el error para que el formulario deje probar con otra tarjeta.
+  const pagarTarjeta = async (form) => {
+    const pedido = pagoTarjeta.pedido;
+    const { data, error } = await window.sb.functions.invoke("mp-crear-pago", {
+      body: { accion: "tarjeta-pagar", orderId: pedido.id, tarjeta: form },
+    });
+    if (error) {
+      let msg = "No pudimos procesar la tarjeta. Probá de nuevo o elegí otro medio.";
+      try { const j = await error?.context?.json(); if (j?.error) msg = j.error; } catch {}
+      throw new Error(msg);
+    }
+    if (data.estado === "rejected" || data.estado === "cancelled") throw new Error(motivoRechazo(data.detalle));
+    const estado = data.estado === "approved" ? "approved" : "in_process";
+    try { localStorage.setItem("ss_pixel_mp", JSON.stringify({ id: pedido.id, value: pedido.total, ...pixelContenidos(pedido.items) })); } catch {}
+    sumarUsoCupon();
+    store.clearCart();
+    window.location.href = `${window.location.pathname}?pago=${encodeURIComponent(pedido.id)}&status=${estado}`;
+  };
+
   const cerrarTransferencia = () => { setPedidoTransferencia(null); setMedioPago(""); onClose(); };
 
   const handleSendClick = (e) => {
@@ -2281,6 +2319,30 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
     //    navegación al link (target=_blank). Se difiere para no interferir con la apertura.
     setTimeout(() => { store.clearCart(); onClose(); }, 250);
   };
+
+  if (pagoTarjeta) {
+    return (
+      <div className="modal-overlay">
+        <div className="modal modal-tarjeta" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>Pagá con tarjeta</h3>
+            <button className="icon-btn" onClick={() => setPagoTarjeta(null)} aria-label="Volver"><Icon.close width="18" height="18"/></button>
+          </div>
+          <div className="modal-body">
+            <div className="tarjeta-resumen">
+              <span>Pedido <span className="mono">{pagoTarjeta.pedido.id}</span></span>
+              <strong>{fmtPrice(pagoTarjeta.total)}</strong>
+            </div>
+            <TarjetaMP publicKey={pagoTarjeta.publicKey} total={pagoTarjeta.total} email={pagoTarjeta.email} onPagar={pagarTarjeta}/>
+            <p className="tarjeta-seguro">Los datos de la tarjeta los procesa Mercado Pago de forma segura: Somos Setas no los ve ni los guarda.</p>
+          </div>
+          <div className="modal-foot">
+            <button className="btn-ghost" onClick={() => setPagoTarjeta(null)}>Volver y elegir otro medio</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (pedidoTransferencia) {
     const t = datosTransferencia;
@@ -2472,13 +2534,99 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   );
 }
 
+// Motivo de rechazo de una tarjeta, en palabras de la clienta (status_detail de Mercado Pago).
+function motivoRechazo(detalle) {
+  const m = {
+    cc_rejected_insufficient_amount: "La tarjeta no tiene fondos suficientes.",
+    cc_rejected_bad_filled_security_code: "Revisá el código de seguridad.",
+    cc_rejected_bad_filled_date: "Revisá la fecha de vencimiento.",
+    cc_rejected_bad_filled_card_number: "Revisá el número de la tarjeta.",
+    cc_rejected_bad_filled_other: "Revisá los datos de la tarjeta.",
+    cc_rejected_call_for_authorize: "Tu banco pide que autorices el pago: llamalo y volvé a intentar.",
+    cc_rejected_card_disabled: "La tarjeta está inactiva: llamá a tu banco para activarla.",
+    cc_rejected_duplicated_payment: "Ya hiciste un pago por este monto. Si necesitás pagar de nuevo, usá otra tarjeta.",
+    cc_rejected_high_risk: "El pago fue rechazado por seguridad. Probá con otra tarjeta u otro medio.",
+    cc_rejected_max_attempts: "Llegaste al límite de intentos. Probá con otra tarjeta.",
+  };
+  return (m[detalle] || "La tarjeta fue rechazada.") + " Podés probar con otra o volver y elegir otro medio.";
+}
+
+// Formulario de tarjeta de Mercado Pago (Card Payment Brick) embebido en el
+// checkout. Los datos de la tarjeta se cargan en campos de Mercado Pago, que
+// devuelven un token de un solo uso; ese token es lo único que va a nuestro
+// servidor (mp-crear-pago), que cobra el total recalculado.
+let sdkMP = null;
+const cargarSdkMP = () => sdkMP || (sdkMP = new Promise((ok, mal) => {
+  const s = document.createElement("script");
+  s.src = "https://sdk.mercadopago.com/js/v2";
+  s.onload = () => ok(window.MercadoPago);
+  s.onerror = () => { sdkMP = null; mal(new Error("sdk")); };
+  document.head.appendChild(s);
+}));
+
+function TarjetaMP({ publicKey, total, email, onPagar }) {
+  const ref = useRef(null);
+  const [estado, setEstado] = useState("cargando"); // cargando | listo | error
+  const [error, setError] = useState("");
+  const onPagarRef = useRef(onPagar);
+  onPagarRef.current = onPagar;
+
+  useEffect(() => {
+    let vivo = true, desmontar = null;
+    const enviar = async (form) => {
+      setError("");
+      try { await onPagarRef.current(form); }
+      catch (e) { if (vivo) setError(e.message || "No se pudo procesar el pago."); throw e; }
+    };
+    // Demo local (demo-pasarela.html): formulario simulado, sin Mercado Pago.
+    if (window.__demoTarjeta) {
+      desmontar = window.__demoTarjeta(ref.current, { total, onSubmit: enviar });
+      setEstado("listo");
+      return () => { vivo = false; desmontar && desmontar(); };
+    }
+    cargarSdkMP().then(async (MercadoPago) => {
+      if (!vivo) return;
+      const mp = new MercadoPago(publicKey, { locale: "es-AR" });
+      const ctrl = await mp.bricks().create("cardPayment", ref.current.id, {
+        initialization: { amount: total, payer: { email: email || undefined } },
+        customization: {
+          visual: { style: { theme: "default", customVariables: { baseColor: "#ef7911", borderRadiusMedium: "6px" } } },
+          paymentMethods: { maxInstallments: 12 },
+        },
+        callbacks: {
+          onReady: () => vivo && setEstado("listo"),
+          onSubmit: (form) => enviar(form),
+          onError: (e) => { console.error("Mercado Pago:", e); if (vivo && e?.type === "critical") setEstado("error"); },
+        },
+      });
+      if (!vivo) ctrl.unmount(); else desmontar = () => ctrl.unmount();
+    }).catch(() => vivo && setEstado("error"));
+    return () => { vivo = false; desmontar && desmontar(); };
+  }, [publicKey, total, email]);
+
+  return (
+    <div>
+      {estado === "cargando" && <p className="tarjeta-cargando">Cargando el formulario de pago…</p>}
+      {estado === "error" && <div className="pago-error" style={{ margin: "0 0 12px" }}>No pudimos cargar el formulario de pago. Volvé y elegí otro medio, o finalizá por WhatsApp.</div>}
+      {error && <div className="pago-error" role="alert" style={{ margin: "0 0 12px" }}>{error}</div>}
+      <div id="ss-tarjeta-mp" ref={ref}></div>
+    </div>
+  );
+}
+
 // Ícono de cada medio de pago, a la derecha de la opción (como el checkout de
 // Tiendanube). Mercado Pago lleva su isotipo oficial.
 function MedioIcono({ id }) {
   const p = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.6, className: "medio-ico", "aria-hidden": true };
   if (id === "tarjeta") return <svg {...p}><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 9.5h19M6 15h4"/></svg>;
   if (id === "transferencia") return <svg {...p}><rect x="2.5" y="6" width="19" height="12" rx="1.5"/><path d="M12 9v6M13.8 10.2c-.4-.5-1-.7-1.8-.7-1 0-1.7.5-1.7 1.2 0 1.6 3.6.8 3.6 2.5 0 .7-.8 1.3-1.9 1.3-.8 0-1.5-.3-1.9-.8"/></svg>;
-  if (id === "efectivo") return <svg {...p} strokeWidth="2"><path d="M4 6v12M7 6v12M9.5 6v12M13 6v12M15.5 6v12M18 6v12M20.5 6v12"/></svg>;
+  // Logos oficiales: el de Rapipago es blanco y va sobre su violeta de marca.
+  if (id === "efectivo") return (
+    <span className="medio-logos" aria-hidden="true">
+      <span className="logo-rapipago"><img src="assets/rapipago.png" alt=""/></span>
+      <img className="logo-pagofacil" src="assets/pagofacil.svg" alt=""/>
+    </span>
+  );
   if (id === "mercadopago") return <img src="assets/mercadopago.svg" alt="" className="medio-ico medio-ico--mp"/>;
   if (id === "cuotas") return <svg {...p}><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>;
   return null;

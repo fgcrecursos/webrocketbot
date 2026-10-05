@@ -15,6 +15,16 @@
 // Token: se carga en el panel (Configuración → Cobros y envíos). Si no está
 // ahí, se usa el secreto MP_ACCESS_TOKEN de la función, como antes.
 //
+// Tarjeta en la misma tienda (Card Payment Brick de Mercado Pago): los datos de
+// la tarjeta los carga la clienta en un formulario de Mercado Pago embebido, que
+// devuelve un token de un solo uso. Nunca pasan por nuestro servidor.
+//   { accion: "tarjeta-preparar", orderId } → verifica el total y devuelve la
+//     Public Key y el monto para dibujar el formulario. Sin Public Key cargada,
+//     devuelve publicKey: null y la tienda sigue con el checkout de siempre.
+//   { accion: "tarjeta-pagar", orderId, tarjeta } → cobra con ese token por el
+//     total RECALCULADO acá (no el que manda el navegador) y registra el pago
+//     en el pedido en el momento. mp-webhook igual recibe el aviso: no duplica.
+//
 // { accion: "estado" } no cobra nada: le dice al panel si la función está
 // deployada, si hay token y si Mercado Pago lo acepta.
 // =====================================================================
@@ -22,6 +32,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import "../_shared/precios.js";
 import { dato, leerIntegraciones } from "../_shared/integraciones.ts";
+import { registrarPago } from "../_shared/registrar-pago.ts";
 
 // deno-lint-ignore no-explicit-any
 const P = globalThis as any;
@@ -119,6 +130,61 @@ Deno.serve(async (req) => {
   if (!(calc.total > 0)) return json({ error: "El total del pedido es inválido." }, 400);
   if (Math.abs(calc.total - Number(o.total)) > 1) {
     return json({ error: "Los precios cambiaron desde que armaste el carrito. Recargá la página y volvé a intentar.", total: calc.total }, 409);
+  }
+
+  // --- Tarjeta en la misma tienda ----------------------------------------
+  if (cuerpo.accion === "tarjeta-preparar") {
+    if (o.pagoMetodo !== "tarjeta") return json({ error: "Este pedido no es para pagar con tarjeta." }, 400);
+    const publicKey = dato(conf, "mp_public_key", "MP_PUBLIC_KEY") || null;
+    return json({ publicKey, total: calc.total, email: o.email || "" });
+  }
+
+  if (cuerpo.accion === "tarjeta-pagar") {
+    if (o.pagoMetodo !== "tarjeta") return json({ error: "Este pedido no es para pagar con tarjeta." }, 400);
+    // Un pago con tarjeta en curso no se repite: podría cobrarse dos veces.
+    if (o.mp?.paymentId && ["in_process", "pending", "authorized"].includes(o.mp?.estado)) {
+      return json({ error: "Ya hay un pago en proceso para este pedido. Esperá la confirmación por mail o escribinos." }, 409);
+    }
+    const t = cuerpo.tarjeta || {};
+    const token = String(t.token || "");
+    const cuotas = Math.floor(Number(t.installments) || 1);
+    if (!/^[\w-]{10,200}$/.test(token)) return json({ error: "Faltan los datos de la tarjeta." }, 400);
+    if (!(cuotas >= 1 && cuotas <= 24)) return json({ error: "Cantidad de cuotas inválida." }, 400);
+    const ident = t.payer?.identification;
+    const pago = {
+      transaction_amount: calc.total,
+      token,
+      installments: cuotas,
+      payment_method_id: String(t.payment_method_id || ""),
+      issuer_id: t.issuer_id ? Number(t.issuer_id) || undefined : undefined,
+      description: `Somos Setas — pedido ${orderId}`,
+      external_reference: `ss:${orderId}`,
+      notification_url: `${SUPABASE_URL}/functions/v1/mp-webhook`,
+      statement_descriptor: (dato(conf, "mp_descriptor") || "SOMOS SETAS").slice(0, 22),
+      payer: {
+        email: String(t.payer?.email || o.email || ""),
+        identification: ident?.type && ident?.number ? { type: String(ident.type), number: String(ident.number) } : undefined,
+      },
+      metadata: { tienda: "somos-setas", order_id: orderId, medio: "tarjeta" },
+    };
+    const r = await fetch("https://api.mercadopago.com/v1/payments", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${TOKEN}`,
+        "Content-Type": "application/json",
+        // El mismo token no se cobra dos veces aunque la clienta toque dos veces.
+        "X-Idempotency-Key": `ss-${orderId}-${token.slice(-24)}`,
+      },
+      body: JSON.stringify(pago),
+    });
+    const res = await r.json().catch(() => ({}));
+    if (!r.ok || !res.id) {
+      console.error("Mercado Pago rechazó el pago con tarjeta", r.status, JSON.stringify(res));
+      return json({ error: "No pudimos procesar la tarjeta. Revisá los datos o probá con otra." }, 502);
+    }
+    const err = await registrarPago(db, orderId, res);
+    if (err) console.error("Pago hecho pero no registrado (lo registra el webhook)", orderId, res.id, err);
+    return json({ estado: res.status, detalle: res.status_detail || "", paymentId: String(res.id) });
   }
 
   // --- 3. Preferencia de Checkout Pro ------------------------------------

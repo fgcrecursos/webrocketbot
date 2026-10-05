@@ -22,6 +22,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { dato, leerIntegraciones } from "../_shared/integraciones.ts";
+import { registrarPago } from "../_shared/registrar-pago.ts";
 
 const ok = (texto = "ok") => new Response(texto, { status: 200 });
 
@@ -39,10 +40,6 @@ async function firmaValida(req: Request, dataId: string, secreto: string) {
   const hex = Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("");
   return hex === partes.v1;
 }
-
-// dd/mm/aaaa en hora de Argentina, como los cobros que se cargan a mano.
-const fechaAR = (d: Date) =>
-  d.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Argentina/Buenos_Aires" });
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return ok();
@@ -74,66 +71,7 @@ Deno.serve(async (req) => {
   const orderId = ref.slice(3);
 
   // --- 2. El pedido ------------------------------------------------------
-  const { data: fila, error } = await db.from("ss_orders").select("id, status, data").eq("id", orderId).maybeSingle();
-  if (error) return new Response("reintentar", { status: 500 });
-  if (!fila) { console.error("Pago de un pedido que no existe", orderId, pagoId); return ok("sin pedido"); }
-
-  const o = fila.data || {};
-  const payments = Array.isArray(o.payments) ? o.payments : [];
-  const yaRegistrado = payments.some((p: { mpPaymentId?: string }) => p.mpPaymentId === String(pago.id));
-  const total = Number(o.total) || 0;
-  const monto = Number(pago.transaction_amount) || 0;
-
-  const mp = {
-    ...(o.mp || {}),
-    paymentId: String(pago.id),
-    estado: pago.status,                // approved | pending | in_process | rejected | cancelled | refunded | charged_back
-    detalle: pago.status_detail || "",
-    medio: pago.payment_method_id || "",
-    monto,
-    montoOk: pago.currency_id === "ARS" && monto >= total - 1,
-    actualizado: new Date().toISOString(),
-  };
-
-  const cambios: { status?: string; data: Record<string, unknown> } = { data: { ...o, mp } };
-
-  if (pago.status === "approved" && !yaRegistrado) {
-    const aprobado = new Date(pago.date_approved || Date.now());
-    const cobro = {
-      ts: aprobado.getTime(),
-      fecha: fechaAR(aprobado),
-      monto,
-      metodo: "Mercado Pago",
-      comprobante: `MP ${pago.id}`,
-      mpPaymentId: String(pago.id),
-      notas: `Cobro automático de Mercado Pago${mp.medio ? ` (${mp.medio})` : ""}`,
-      registradoPor: "Mercado Pago (automático)",
-      registradoTs: Date.now(),
-    };
-    const nuevos = [...payments, cobro];
-    const pagado = nuevos.reduce((s: number, p: { monto?: number }) => s + (Number(p.monto) || 0), 0);
-    cambios.data.payments = nuevos;
-    // Mismo criterio que statusTrasPagos() del panel; "anulado" no se pisa.
-    if (o.paymentStatus !== "anulado") cambios.data.paymentStatus = pagado >= total ? "pagado" : "parcial";
-    // Solo un pago completo confirma el pedido; si no, queda para revisar.
-    if (fila.status === "nuevo" && mp.montoOk) {
-      cambios.status = "confirmado";
-      cambios.data.status = "confirmado";
-    }
-  }
-
-  // Si el cobro ya estaba (Mercado Pago avisa varias veces por el mismo pago),
-  // solo se actualiza el estado. La condición del update evita que dos avisos
-  // simultáneos registren el mismo cobro dos veces.
-  let q = db.from("ss_orders").update(cambios).eq("id", orderId);
-  if (pago.status === "approved" && !yaRegistrado) {
-    // Sin lista de pagos, "contiene" da NULL y el update no se haría: ahí la
-    // condición es que siga sin lista (el primer aviso que escriba la crea).
-    q = Array.isArray(o.payments)
-      ? q.not("data->payments", "cs", JSON.stringify([{ mpPaymentId: String(pago.id) }]))
-      : q.is("data->payments", null);
-  }
-  const { error: errUpd } = await q;
-  if (errUpd) { console.error("No se pudo actualizar el pedido", orderId, errUpd.message); return new Response("reintentar", { status: 500 }); }
+  const err = await registrarPago(db, orderId, pago);
+  if (err) return new Response("reintentar", { status: 500 });
   return ok();
 });
