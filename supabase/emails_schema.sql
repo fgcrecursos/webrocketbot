@@ -49,8 +49,13 @@ create policy ss_order_emails_read on public.ss_order_emails
 drop policy if exists ss_order_emails_write on public.ss_order_emails;
 
 -- Vista de control: el último aviso mandado por pedido y estado.
-create or replace view public.ss_order_emails_ultimo as
+-- security_invoker: la vista respeta el RLS de la tabla. Sin eso corre con los
+-- permisos de su dueño y el anónimo podría leer los mails de las clientas.
+create or replace view public.ss_order_emails_ultimo
+  with (security_invoker = true) as
 select distinct on (order_id, status)
        order_id, status, to_email, result, error, sent_by, sent_at
   from public.ss_order_emails
  order by order_id, status, sent_at desc;
+
+revoke all on public.ss_order_emails_ultimo from anon;
