@@ -3157,6 +3157,56 @@ function SucursalModal({ store, order, onClose }) {
   );
 }
 
+// Envío en Andreani desde la fila del pedido (solo superadmin): crea el envío con
+// la cuenta PyME (función andreani) y después baja la etiqueta. Sale por Andreani
+// la entrega en sucursal y el domicilio fuera de Gran Mendoza (zona "otra"); en
+// Gran Mendoza el reparto a domicilio es propio.
+const saleConAndreani = (o) => o.entregaTipo === "sucursal" || (o.entregaTipo === "domicilio" && (!o.zonaId || o.zonaId === "otra"));
+function EnvioAndreani({ order, store }) {
+  const [estado, setEstado] = useStateA(""); // "" | "creando" | "etiqueta" | mensaje de error
+  if (store.me?.rol !== "superadmin" || !saleConAndreani(order) || order.status === "anulado") return null;
+  const a = order.andreani;
+  const llamar = async (accion) => {
+    const { data, error } = await window.sb.functions.invoke("andreani", { body: { accion, orderId: order.id } });
+    if (error) return { ok: false, error: error?.context?.status === 403 ? "Solo un superadmin." : "La función de Andreani no respondió." };
+    return data || { ok: false, error: "Sin respuesta." };
+  };
+  const crear = async () => {
+    const destino = order.entregaTipo === "sucursal"
+      ? `retiro en la sucursal ${order.sucursalAndreani?.nombre || "(sin elegir)"}`
+      : `envío a domicilio a ${[order.calle, order.numero, order.city].filter(Boolean).join(" ")}`;
+    if (!confirm(`¿Crear el envío en Andreani para ${order.name || order.id}? (${destino})\n\nEs un envío real en la cuenta de Andreani.`)) return;
+    setEstado("creando");
+    const r = await llamar("crear-envio");
+    if (!r.ok) { setEstado(r.error || "No se pudo crear."); console.warn("Andreani:", r); return; }
+    store.setOrderLocal(order.id, { andreani: r.andreani });
+    setEstado("");
+  };
+  const etiqueta = async () => {
+    setEstado("etiqueta");
+    const r = await llamar("etiqueta");
+    if (!r.ok) { setEstado(r.error || "No se pudo bajar la etiqueta."); console.warn("Andreani:", r); return; }
+    const bytes = Uint8Array.from(atob(r.pdf), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    const link = document.createElement("a");
+    link.href = url; link.download = `etiqueta-andreani-${order.id}.pdf`; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    setEstado("");
+  };
+  const boton = { marginLeft: 6, padding: 0, background: "none", border: 0, cursor: "pointer", color: "var(--primary)", fontSize: 11, fontWeight: 600, textDecoration: "underline" };
+  return (
+    <div style={{ fontSize: 11, color: "var(--ink-2)", marginTop: 3 }}>
+      {a
+        ? <>Andreani N° <span className="mono">{a.pedidoId}</span>
+            <button type="button" style={boton} onClick={etiqueta} disabled={estado === "etiqueta"}>{estado === "etiqueta" ? "Bajando…" : "Etiqueta"}</button></>
+        : <button type="button" style={{ ...boton, marginLeft: 0 }} onClick={crear} disabled={estado === "creando"}>
+            {estado === "creando" ? "Creando envío…" : "Crear envío en Andreani"}
+          </button>}
+      {estado && !["creando", "etiqueta"].includes(estado) && <div style={{ color: "#B33A2C", marginTop: 2 }}>{estado}</div>}
+    </div>
+  );
+}
+
 // Aviso en la fila de un pedido que sale por Andreani y todavía no tiene todo lo
 // que Andreani pide para generar la etiqueta. Solo mientras no se despachó.
 function FaltaParaEnvio({ order, products }) {
@@ -3470,6 +3520,7 @@ function AdminOrders({ store }) {
                       </div>
                     )}
                     <FaltaParaEnvio order={o} products={store.products}/>
+                    <EnvioAndreani order={o} store={store}/>
                   </td>
                   <td>{o.items?.length || 0} líneas / {(o.items || []).reduce((s, i) => s + i.qty, 0)} u.</td>
                   <td className="mono">{fmtPrice(o.total)}</td>

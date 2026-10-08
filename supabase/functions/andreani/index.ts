@@ -182,5 +182,117 @@ Deno.serve(async (req) => {
     return json({ ...(await cotizar(conf, sesion.token!, cp, paq)), paquete: paq });
   }
 
+  if (cuerpo.accion === "sucursales") {
+    // Sucursales de destino que da la API PyME para un CP (solo lectura).
+    const cp = String(cuerpo.cp || "").trim().match(/^[a-z]?(\d{4})/i)?.[1];
+    if (!cp) return json({ ok: false, error: "Código postal inválido." }, 400);
+    const conf = await leerIntegraciones(db);
+    const sesion = await login(conf);
+    if (!sesion.ok) return json({ ok: false, error: sesion.error });
+    const r = await fetch(`${API}/Branch?postalCode=${cp}`, { headers: { "X-Auth-Token": sesion.token!, "Content-Type": "application/json" } });
+    return json({ ok: r.ok, status: r.status, respuesta: await leerJson(r) });
+  }
+
+  if (cuerpo.accion === "crear-envio" || cuerpo.accion === "etiqueta") {
+    // Crear un envío en Andreani (o bajar su etiqueta) desde un pedido: solo superadmin.
+    const comoUsuario = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY")!, {
+      global: { headers: { Authorization: req.headers.get("Authorization") || "" } },
+    });
+    const { data: esSuper } = await comoUsuario.rpc("ss_is_superadmin");
+    if (esSuper !== true) return json({ error: "Solo un superadmin." }, 403);
+
+    const { data: fila } = await db.from("ss_orders").select("id, data").eq("id", String(cuerpo.orderId || "")).maybeSingle();
+    if (!fila) return json({ ok: false, error: "No encontré el pedido." }, 404);
+    // deno-lint-ignore no-explicit-any
+    const pedido: any = fila.data || {};
+    const conf = await leerIntegraciones(db);
+    const sesion = await login(conf);
+    if (!sesion.ok) return json({ ok: false, error: sesion.error });
+    const headers = { "Content-Type": "application/json", "X-Auth-Token": sesion.token! };
+
+    if (cuerpo.accion === "etiqueta") {
+      const pedidoId = pedido.andreani?.pedidoId;
+      if (!pedidoId) return json({ ok: false, error: "El pedido todavía no tiene envío en Andreani." });
+      const r = await fetch(`${API}/Pyme/ticket`, { method: "POST", headers, body: JSON.stringify({ trackingNumbers: [String(pedidoId)] }) });
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      const esPdf = bytes.length > 4 && String.fromCharCode(...bytes.slice(0, 4)) === "%PDF";
+      if (!r.ok || !esPdf) {
+        const texto = new TextDecoder().decode(bytes.slice(0, 500));
+        return json({ ok: false, error: `Andreani no devolvió la etiqueta (${r.status}).`, detalle: texto });
+      }
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.slice(i, i + 0x8000));
+      return json({ ok: true, pdf: btoa(bin) });
+    }
+
+    // ---- Alta del envío ----
+    if (pedido.andreani?.pedidoId) return json({ ok: false, error: `Este pedido ya tiene envío en Andreani (${pedido.andreani.pedidoId}).` });
+    const modo = pedido.entregaTipo === "sucursal" ? "sucursal" : pedido.entregaTipo === "domicilio" ? "estándar" : "";
+    if (!modo) return json({ ok: false, error: "El pedido no es para enviar por Andreani (retiro en local)." });
+    const sinTilde = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+    // deno-lint-ignore no-explicit-any
+    const contrato = (sesion.info?.contratos || []).find((c: any) => sinTilde(String(c.modoDeEntregaNombre || "")) === sinTilde(modo));
+    if (!contrato) return json({ ok: false, error: `La cuenta no tiene contrato de envío "${modo}".` });
+
+    const nombre = String(pedido.name || "").trim();
+    const partes = nombre.split(/\s+/);
+    // Teléfono argentino sin +54, sin el 9 de celular y sin el 0 de larga distancia.
+    const telefono = String(pedido.telefono || "").replace(/\D/g, "").replace(/^549?/, "").replace(/^0/, "");
+    const faltan: string[] = [];
+    if (partes.length < 2) faltan.push("nombre y apellido");
+    if (telefono.length < 8) faltan.push("teléfono");
+    const cp = String(pedido.postalCode || "").trim().match(/^[a-z]?(\d{4})/i)?.[1] || "";
+    if (!cp) faltan.push("código postal");
+    const codigoSucursal = String(cuerpo.codigoSucursal || pedido.sucursalAndreani?.codigo || "").trim();
+    if (modo === "sucursal" && !codigoSucursal) faltan.push("sucursal de destino");
+    if (modo === "estándar" && (!pedido.calle || !pedido.numero)) faltan.push("calle y número");
+    if (faltan.length) return json({ ok: false, error: "Falta en el pedido: " + faltan.join(", ") + "." });
+
+    const { data: tienda } = await db.from("ss_store").select("products").eq("id", 1).single();
+    const paq = paqueteDeItems(conf, tienda?.products || [], pedido.items || []);
+    const origen: Record<string, string> = { postal_code: dato(conf, "rem_cp") || "5501" };
+    const pin = dato(conf, "andreani_sucursal_origen");
+    if (pin) origen.code_branch = pin;
+    const body = {
+      contract: { id_contract: contrato.id },
+      price_shipment: Number(pedido.shippingCost) || 0,
+      origin: origen,
+      destination: {
+        street: String(pedido.calle || "").trim(),
+        number: String(pedido.numero || "").trim(),
+        floor: String(pedido.pisoDepto || "").trim(),
+        postal_code: cp,
+        locality: String(pedido.city || pedido.sucursalAndreani?.localidad || "").trim(),
+        code_branch: modo === "sucursal" ? codigoSucursal : "",
+      },
+      recipient: {
+        name: partes[0], last_name: partes.slice(1).join(" "),
+        phone_number: telefono, dni: String(pedido.dni || "").replace(/\D/g, ""), email: String(pedido.email || "").trim(),
+      },
+      products: [{
+        quantity: 1,
+        price: Math.round(Number(pedido.subtotal) || paq.valor),
+        dimensions: { width: paq.ancho, height: paq.alto, depth: paq.largo, grams: Math.round(paq.gramos) },
+      }],
+      email_merchant: dato(conf, "rem_email") || dato(conf, "mail_from"),
+      remito: String(fila.id),
+    };
+    // Sin reintentos: el alta crea un envío real y no es idempotente.
+    const r = await fetch(`${API}/Pyme/ShippingRegistration`, { method: "POST", headers, body: JSON.stringify(body) });
+    const d = await leerJson(r);
+    const pedidoId = d?.response?.pedidoId;
+    if (!r.ok || !pedidoId) {
+      return json({ ok: false, error: d?.message || d?.response?.message || `Andreani respondió ${r.status}.`, detalle: d, enviado: body });
+    }
+    const andreani = {
+      pedidoId: String(pedidoId), numeroInterno: d.response.numeroInterno || null, modo,
+      contrato: contrato.id, creado: new Date().toISOString(), respuesta: d.response,
+    };
+    // Relee y guarda solo la clave andreani, para no pisar otros cambios del pedido.
+    const { data: actual } = await db.from("ss_orders").select("data").eq("id", fila.id).single();
+    await db.from("ss_orders").update({ data: { ...(actual?.data || pedido), andreani } }).eq("id", fila.id);
+    return json({ ok: true, andreani });
+  }
+
   return json({ error: "Acción desconocida." }, 400);
 });

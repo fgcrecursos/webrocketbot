@@ -882,6 +882,12 @@ function useStore() {
     persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar el cambio en el servidor. Revisá tu conexión.") });
   }, []);
 
+  // Cambio que ya guardó el servidor (p. ej. la función andreani): solo se refleja en
+  // pantalla, sin volver a escribir el pedido.
+  const setOrderLocal = useCallback((id, patch) => {
+    commitOrders(ordersRef.current.map((o) => o.id === id ? { ...o, ...patch } : o));
+  }, []);
+
   // updateOrderPayments: guarda los datos de pagos (cuenta corriente) dentro del pedido.
   // Devuelve la promesa de persistOrder ({ok, error}): quien registre un cobro puede
   // esperarla y recién ahí avisar que quedó guardado, en vez de asumirlo — un pago que
@@ -982,7 +988,7 @@ function useStore() {
     ctModal, openClientType, closeClientType,
     stock, stockDe,
     shipTo, setShipping,
-    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes, patchOrder,
+    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes, patchOrder, setOrderLocal,
     orderEmails, sendOrderEmail, emailDe, reloadOrderEmails,
     updateCustomerInfo,
     discountCodes, setDiscountCodes,
