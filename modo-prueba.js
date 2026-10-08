@@ -104,6 +104,9 @@
       }
     }
 
+    // Andreani solo inicia sesión y cotiza (no crea envíos): siempre real, para
+    // poder probar la cuenta desde acá.
+    if (url.indexOf("/functions/v1/andreani") >= 0) return real(input, init);
     if (url.indexOf("/functions/v1/mp-crear-pago") >= 0) {
       var b = cuerpo();
       // El estado (¿está deployada?, ¿acepta el token?) es solo lectura: siempre real.

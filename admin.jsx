@@ -3627,6 +3627,9 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
   const [msg, setMsg] = useStateA({});              // grupo → "guardado" | error
   const [guardando, setGuardando] = useStateA("");
   const [funciones, setFunciones] = useStateA(null); // { mp, webhook, mails } → true/false/null
+  const [andreani, setAndreani] = useStateA(null);   // resultado de "Probar conexión" (función andreani)
+  const [probandoAndreani, setProbandoAndreani] = useStateA(false);
+  const [cotiz, setCotiz] = useStateA({ cp: "", pesoG: "1000", res: null, cargando: false });
 
   const aValores = (est) => {
     const v = {};
@@ -3663,6 +3666,33 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
       probar("send-order-email", {}),
     ]);
     setFunciones({ mp: mp.ok, mpEstado: mp.data, webhook: !!mp.data?.webhook, mails: mails.ok });
+  };
+
+  // Andreani: inicia sesión con la cuenta cargada y cotiza un envío de prueba
+  // con cada contrato. Lo hace la función andreani; los datos no salen de ahí.
+  const probarAndreani = async () => {
+    setProbandoAndreani(true);
+    try {
+      const { data, error } = await window.sb.functions.invoke("andreani", { body: { accion: "estado" } });
+      const status = error?.context?.status;
+      if (error) setAndreani({ falla: status === 404 || status == null
+        ? "La función andreani todavía no está deployada en Supabase."
+        : status === 403 ? "Solo un superadmin puede probar la cuenta." : "La función respondió con un error." });
+      else setAndreani(data);
+    } catch { setAndreani({ falla: "No se pudo llamar a la función andreani." }); }
+    setProbandoAndreani(false);
+  };
+  const cotizarAndreani = async () => {
+    setCotiz((c) => ({ ...c, cargando: true, res: null }));
+    const body = { accion: "cotizar", cp: cotiz.cp, pesoG: Number(cotiz.pesoG) || 1000 };
+    const una = async (entregaTipo) => {
+      try {
+        const { data, error } = await window.sb.functions.invoke("andreani", { body: { ...body, entregaTipo } });
+        return error ? { ok: false, error: error?.context?.status === 404 ? "Función sin deployar." : "Error de la función." } : data;
+      } catch { return { ok: false, error: "No se pudo llamar a la función." }; }
+    };
+    const [sucursal, domicilio] = await Promise.all([una("sucursal"), una("domicilio")]);
+    setCotiz((c) => ({ ...c, cargando: false, res: { sucursal, domicilio } }));
   };
 
   useEffectA(() => { if (esSuper) { cargar(); revisarFunciones(); } }, [esSuper]);
@@ -3761,7 +3791,10 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
         t: "Credenciales de la API y contratos", d: "Los da Andreani con la cuenta corporativa (o el intermediario, si se usa uno)." },
       { ok: ["rem_nombre", "rem_cuit", "rem_calle", "rem_numero", "rem_localidad", "rem_provincia", "rem_cp"].every(cargado), t: "Datos del remitente", d: "Van impresos en la etiqueta." },
       { ok: conPeso === presentaciones.length, t: "Peso de todas las presentaciones", d: `${conPeso} de ${presentaciones.length} con peso (Descuentos → Envíos). Hoy son pesos estimados, no de balanza.` },
-      { ok: false, t: "Conexión automática con Andreani", d: "Todavía no está programada: espera saber qué tipo de cuenta da Andreani. Con estos datos cargados, se conecta sin volver a pedirlos." },
+      { ok: andreani && !andreani.falla ? andreani.login.ok && (andreani.sucursal.ok || andreani.domicilio.ok) : false, t: "Andreani acepta la cuenta",
+        d: andreani ? (andreani.falla || (andreani.login.ok ? "Inicia sesión" : andreani.login.error) + " · " + (andreani.sucursal.ok || andreani.domicilio.ok ? "cotiza bien" : "no cotiza"))
+          : "Con los datos cargados, usá “Probar conexión” en Envíos con Andreani." },
+      { ok: false, t: "Envío y etiqueta automáticos al confirmar el pago", d: "Se programa cuando la cuenta de arriba esté aceptada: crea la orden en Andreani y deja la etiqueta en el pedido." },
     ]},
     { grupo: "Avisos por mail", items: [
       { ok: cargado("brevo_api_key") && cargado("mail_from"), t: "Clave de Brevo y mail remitente", d: "Abajo, en Avisos por mail." },
@@ -3960,6 +3993,56 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
                 </div>
               </div>
               {pieGuardar("andreani", INTEG_ANDREANI)}
+
+              <div className="spacer-md"></div>
+              {subtitulo("Probar la cuenta")}
+              {nota(<>Inicia sesión en Andreani con lo guardado y cotiza un envío de 1 kg a la Ciudad de Mendoza con cada contrato.
+                Guardá antes de probar.</>)}
+              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                <button className="btn-ghost" onClick={probarAndreani} disabled={probandoAndreani}>
+                  {probandoAndreani ? "Probando…" : "Probar conexión"}
+                </button>
+                {andreani && (andreani.falla
+                  ? <span style={{ fontSize: 13, color: "#B33A2C" }}>{andreani.falla}</span>
+                  : <span style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 12.5 }}>
+                      <span className={"tag " + (andreani.login.ok ? "green" : "amber")}>{andreani.login.ok ? "Inicia sesión" : andreani.login.error}</span>
+                      {["sucursal", "domicilio"].map((t) => (
+                        <span key={t} className={"tag " + (andreani[t].ok ? "green" : "amber")}>
+                          {t === "sucursal" ? "Sucursal" : "Domicilio"}: {andreani[t].ok ? fmtPrice(andreani[t].total) : andreani[t].error}
+                        </span>
+                      ))}
+                      <span className="tag">{andreani.entorno === "produccion" ? "Producción" : "Pruebas"}</span>
+                    </span>)}
+              </div>
+
+              <div className="spacer-md"></div>
+              {subtitulo("Cotizar un envío")}
+              {nota(<>Lo que cobra Andreani por un paquete a ese código postal (con IVA, más la caja estándar). Sirve para comparar
+                con los costos de Descuentos → Envíos; la tienda todavía no lo usa.</>)}
+              <div style={{ display: "flex", alignItems: "flex-end", gap: 10, flexWrap: "wrap" }}>
+                <div className="field" style={{ width: 120, marginBottom: 0 }}>
+                  <label>Código postal</label>
+                  <input type="text" inputMode="numeric" maxLength={8} value={cotiz.cp} placeholder="Ej. 1425"
+                    onChange={(e) => setCotiz((c) => ({ ...c, cp: e.target.value, res: null }))}/>
+                </div>
+                <div className="field" style={{ width: 120, marginBottom: 0 }}>
+                  <label>Peso (g)</label>
+                  <input type="text" inputMode="numeric" value={cotiz.pesoG}
+                    onChange={(e) => setCotiz((c) => ({ ...c, pesoG: e.target.value.replace(/D/g, ""), res: null }))}/>
+                </div>
+                <button className="btn-ghost" onClick={cotizarAndreani} disabled={cotiz.cargando || !/^[a-z]?d{4}/i.test(cotiz.cp.trim())}>
+                  {cotiz.cargando ? "Cotizando…" : "Cotizar"}
+                </button>
+              </div>
+              {cotiz.res && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10, fontSize: 12.5 }}>
+                  {["sucursal", "domicilio"].map((t) => (
+                    <span key={t} className={"tag " + (cotiz.res[t]?.ok ? "green" : "amber")}>
+                      {t === "sucursal" ? "A sucursal" : "A domicilio"}: {cotiz.res[t]?.ok ? fmtPrice(cotiz.res[t].total) : (cotiz.res[t]?.error || "sin respuesta")}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -4180,7 +4263,7 @@ function AdminEnvios({ store }) {
     gratisSucursalDesde:  String(e.gratisSucursalDesde),
     gratisDomicilioDesde: String(e.gratisDomicilioDesde),
     costoSucursal:        String(e.costoSucursal),
-    zonas: e.zonas.map((z) => ({ ...z, costo: String(z.costo) })),
+    zonas: e.zonas.map((z) => ({ ...z, costo: String(z.costo), cps: (z.cps || []).join(", ") })),
   });
   const [form, setForm] = useStateA(() => aForm(actual));
   const [estado, setEstado] = useStateA(""); // "" | "guardado" | mensaje de error
@@ -4201,7 +4284,7 @@ function AdminEnvios({ store }) {
   const agregarZona = () => {
     // La nueva va antes de "Resto de la provincia / país", que queda siempre al final.
     setForm((f) => {
-      const nueva = { id: "z-" + Date.now().toString(36), label: "", costo: "" };
+      const nueva = { id: "z-" + Date.now().toString(36), label: "", costo: "", cps: "" };
       const iOtra = f.zonas.findIndex((z) => z.id === "otra");
       const zonas = [...f.zonas];
       zonas.splice(iOtra >= 0 ? iOtra : zonas.length, 0, nueva);
@@ -4219,7 +4302,9 @@ function AdminEnvios({ store }) {
       const label = (z.label || "").trim(), costo = monto(z.costo);
       if (!label) { setEstado("Hay una zona sin nombre."); return; }
       if (costo == null) { setEstado(`Falta el costo de "${label}".`); return; }
-      zonas.push({ id: z.id, label, costo });
+      // Los CP se escriben separados por coma o espacio; quedan los de 4 números, sin repetir.
+      const cps = z.id === "otra" ? [] : [...new Set(String(z.cps || "").match(/d{4}/g) || [])];
+      zonas.push({ id: z.id, label, costo, cps });
     }
     const envio = { gratisSucursalDesde: gs, gratisDomicilioDesde: gd, costoSucursal: cs, zonas };
     store.setConfig((prev) => ({ ...prev, envio }));
@@ -4279,7 +4364,7 @@ function AdminEnvios({ store }) {
           <div className="tbl-wrap">
             <table className="tbl">
               <thead>
-                <tr><th>Zona</th><th style={{ width: 160 }}>Costo</th>{puedeEditar && <th style={{ width: 90 }}></th>}</tr>
+                <tr><th>Zona</th><th style={{ width: 210 }}>Códigos postales</th><th style={{ width: 160 }}>Costo</th>{puedeEditar && <th style={{ width: 90 }}></th>}</tr>
               </thead>
               <tbody>
                 {form.zonas.map((z, i) => (
@@ -4287,6 +4372,12 @@ function AdminEnvios({ store }) {
                     <td>
                       <input type="text" value={z.label} disabled={!puedeEditar} placeholder="Nombre de la zona"
                         onChange={(e) => updateZona(i, "label", e.target.value)} style={{ width: "100%" }}/>
+                    </td>
+                    <td>
+                      {z.id === "otra"
+                        ? <span style={{ fontSize: 12, color: "var(--ink-3)" }}>Los que no están en otra zona</span>
+                        : <input type="text" inputMode="numeric" value={z.cps} disabled={!puedeEditar} placeholder="Ej. 5500, 5502"
+                            onChange={(e) => updateZona(i, "cps", e.target.value)} style={{ width: "100%" }} className="mono"/>}
                     </td>
                     <td>{inputMonto(z.costo, (v) => updateZona(i, "costo", v))}</td>
                     {puedeEditar && (
@@ -4309,7 +4400,9 @@ function AdminEnvios({ store }) {
             </button>
           )}
           <p style={{ fontSize: 12, color: "var(--ink-3)", margin: "12px 0 0", lineHeight: 1.5 }}>
-            “Resto de la provincia / país” no se puede quitar: es la que se usa cuando la clienta no encuentra su zona,
+            Con el código postal que escribe la clienta, la tienda elige la zona sola. Si un CP está en varias zonas
+            (por ejemplo 5505, Carrodilla y Chacras), le deja elegir entre esas.
+            “Resto de la provincia / país” no se puede quitar: es la que se usa cuando el CP no está en ninguna zona,
             y la que precarga el remito para envíos a domicilio.
           </p>
         </div>
