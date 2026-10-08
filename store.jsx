@@ -1981,8 +1981,8 @@ function useZonaPorCP(cp, zonas, zonaActual, setZona) {
   useEffect(() => {
     if (!coinciden) return;
     if (coinciden.length === 0) setZona("otra");
-    else if (coinciden.length === 1) setZona(coinciden[0].id);
-    else if (!coinciden.some((z) => z.id === zonaActual)) setZona("");
+    // Varias: queda la elegida si es una de esas; si no, la primera (la principal del CP).
+    else if (!coinciden.some((z) => z.id === zonaActual)) setZona(coinciden[0].id);
   }, [cp]); // eslint-disable-line react-hooks/exhaustive-deps
   return coinciden && coinciden.length > 1 ? coinciden : zonas;
 }
