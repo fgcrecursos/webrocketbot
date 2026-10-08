@@ -3594,11 +3594,10 @@ function AdminOrders({ store }) {
 // ss_integraciones_estado / ss_integraciones_guardar (superadmin). Los secretos
 // nunca vuelven al navegador: se ve si están cargados y sus últimos 4 caracteres.
 // Ver supabase/integraciones_schema.sql.
-const INTEG_SECRETOS = ["mp_access_token", "mp_webhook_secret", "andreani_password", "brevo_api_key"];
+const INTEG_SECRETOS = ["mp_access_token", "mp_webhook_secret", "andreani_credencial", "andreani_password", "brevo_api_key"];
 const INTEG_MP       = ["mp_access_token", "mp_public_key", "mp_webhook_secret", "mp_descriptor"];
 const INTEG_ANDREANI = [
-  "andreani_usuario", "andreani_password", "andreani_cliente", "andreani_contrato_sucursal",
-  "andreani_contrato_domicilio", "andreani_entorno", "andreani_despacho", "andreani_sucursal_origen",
+  "andreani_credencial", "andreani_despacho", "andreani_sucursal_origen",
   "rem_nombre", "rem_cuit", "rem_email", "rem_telefono", "rem_calle", "rem_numero", "rem_piso",
   "rem_localidad", "rem_provincia", "rem_cp",
   "caja_peso_g", "caja_alto_cm", "caja_ancho_cm", "caja_largo_cm",
@@ -3684,16 +3683,22 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
   };
   const cotizarAndreani = async () => {
     setCotiz((c) => ({ ...c, cargando: true, res: null }));
-    const body = { accion: "cotizar", cp: cotiz.cp, pesoG: Number(cotiz.pesoG) || 1000 };
-    const una = async (entregaTipo) => {
-      try {
-        const { data, error } = await window.sb.functions.invoke("andreani", { body: { ...body, entregaTipo } });
-        return error ? { ok: false, error: error?.context?.status === 404 ? "Función sin deployar." : "Error de la función." } : data;
-      } catch { return { ok: false, error: "No se pudo llamar a la función." }; }
-    };
-    const [sucursal, domicilio] = await Promise.all([una("sucursal"), una("domicilio")]);
-    setCotiz((c) => ({ ...c, cargando: false, res: { sucursal, domicilio } }));
+    let res;
+    try {
+      const { data, error } = await window.sb.functions.invoke("andreani", { body: { accion: "cotizar", cp: cotiz.cp, pesoG: Number(cotiz.pesoG) || 1000 } });
+      res = error ? { ok: false, error: error?.context?.status === 404 ? "Función sin deployar." : "Error de la función." } : data;
+    } catch { res = { ok: false, error: "No se pudo llamar a la función." }; }
+    setCotiz((c) => ({ ...c, cargando: false, res }));
   };
+  // Tarifas de Andreani (una por modo de entrega) en una fila de etiquetas.
+  const tarifasAndreani = (titulo, r) => (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12.5 }}>
+      <span style={{ fontWeight: 700 }}>{titulo}:</span>
+      {r?.ok
+        ? r.tarifas.map((t) => <span key={t.modo} className="tag green">{t.modo}: {fmtPrice(t.total)}</span>)
+        : <span className="tag amber">{r?.error || "sin respuesta"}</span>}
+    </div>
+  );
 
   useEffectA(() => { if (esSuper) { cargar(); revisarFunciones(); } }, [esSuper]);
 
@@ -3787,12 +3792,11 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
       { ok: !!form.mercadoPagoActivo, t: "Cobro con Mercado Pago encendido", d: "El último paso, después de probar con un pedido chico." },
     ]},
     { grupo: "Envíos con Andreani", items: [
-      { ok: ["andreani_usuario", "andreani_password", "andreani_cliente"].every(cargado) && (cargado("andreani_contrato_sucursal") || cargado("andreani_contrato_domicilio")),
-        t: "Credenciales de la API y contratos", d: "Los da Andreani con la cuenta corporativa (o el intermediario, si se usa uno)." },
+      { ok: cargado("andreani_credencial"), t: "Credencial ID de la cuenta PyME", d: "pymes.andreani.com → Panel de integraciones → WooCommerce → Generar credencial." },
       { ok: ["rem_nombre", "rem_cuit", "rem_calle", "rem_numero", "rem_localidad", "rem_provincia", "rem_cp"].every(cargado), t: "Datos del remitente", d: "Van impresos en la etiqueta." },
       { ok: conPeso === presentaciones.length, t: "Peso de todas las presentaciones", d: `${conPeso} de ${presentaciones.length} con peso (Descuentos → Envíos). Hoy son pesos estimados, no de balanza.` },
-      { ok: andreani && !andreani.falla ? andreani.login.ok && (andreani.sucursal.ok || andreani.domicilio.ok) : false, t: "Andreani acepta la cuenta",
-        d: andreani ? (andreani.falla || (andreani.login.ok ? "Inicia sesión" : andreani.login.error) + " · " + (andreani.sucursal.ok || andreani.domicilio.ok ? "cotiza bien" : "no cotiza"))
+      { ok: andreani && !andreani.falla ? andreani.login.ok && !!(andreani.mendoza?.ok || andreani.caba?.ok) : false, t: "Andreani acepta la cuenta",
+        d: andreani ? (andreani.falla || (andreani.login.ok ? "Inicia sesión · " + (andreani.mendoza?.ok || andreani.caba?.ok ? "cotiza bien" : "no cotiza") : andreani.login.error))
           : "Con los datos cargados, usá “Probar conexión” en Envíos con Andreani." },
       { ok: false, t: "Envío y etiqueta automáticos al confirmar el pago", d: "Se programa cuando la cuenta de arriba esté aceptada: crea la orden en Andreani y deja la etiqueta en el pedido." },
     ]},
@@ -3932,24 +3936,10 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
               {nota(<>Lo que hace falta para que, con el pago confirmado, el envío se cree solo en Andreani y quede la etiqueta
                 lista para imprimir. Los costos que paga la clienta se siguen editando en Descuentos → Envíos.</>)}
 
-              {subtitulo("Cuenta y API")}
+              {subtitulo("Cuenta PyME")}
+              {secreto("andreani", "andreani_credencial", "Credencial ID",
+                "Se genera en pymes.andreani.com → Panel de integraciones → WooCommerce → Generar credencial. No hace falta instalar nada.")}
               <div className="field-row">
-                {campo("andreani_usuario", "Usuario de la API")}
-                {secreto("andreani", "andreani_password", "Contraseña de la API")}
-              </div>
-              <div className="field-row-3">
-                {campo("andreani_cliente", "Número de cliente")}
-                {campo("andreani_contrato_sucursal", "Contrato envío a sucursal")}
-                {campo("andreani_contrato_domicilio", "Contrato envío a domicilio")}
-              </div>
-              <div className="field-row">
-                <div className="field">
-                  <label>Entorno</label>
-                  <select value={val("andreani_entorno") || "prueba"} onChange={(e) => set("andreani_entorno", e.target.value)}>
-                    <option value="prueba">Pruebas (QA de Andreani)</option>
-                    <option value="produccion">Producción</option>
-                  </select>
-                </div>
                 <div className="field">
                   <label>Cómo le llegan los paquetes a Andreani</label>
                   <select value={val("andreani_despacho") || "sucursal"} onChange={(e) => set("andreani_despacho", e.target.value)}>
@@ -3959,7 +3949,7 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
                 </div>
               </div>
               {(val("andreani_despacho") || "sucursal") === "sucursal" &&
-                campo("andreani_sucursal_origen", "Sucursal donde se despacha", { placeholder: "Código o nombre de la sucursal" })}
+                campo("andreani_sucursal_origen", "Código de la sucursal donde se despacha", { placeholder: "Opcional: si queda vacío la asigna Andreani" })}
 
               {subtitulo("Remitente (sale impreso en la etiqueta)")}
               <div className="field-row">
@@ -3978,7 +3968,7 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
               <div className="field-row-3">
                 {campo("rem_localidad", "Localidad")}
                 {campo("rem_provincia", "Provincia", { placeholder: "Mendoza" })}
-                {campo("rem_cp", "Código postal", { inputMode: "numeric", maxLength: 4 })}
+                {campo("rem_cp", "Código postal", { inputMode: "numeric", maxLength: 4, hint: "Andreani cotiza desde este CP." })}
               </div>
 
               {subtitulo("Caja estándar")}
@@ -3996,8 +3986,8 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
 
               <div className="spacer-md"></div>
               {subtitulo("Probar la cuenta")}
-              {nota(<>Inicia sesión en Andreani con lo guardado y cotiza un envío de 1 kg a la Ciudad de Mendoza con cada contrato.
-                Guardá antes de probar.</>)}
+              {nota(<>Inicia sesión en Andreani con la credencial guardada, muestra los contratos de la cuenta y cotiza 1 kg a
+                la Ciudad de Mendoza y a CABA. Guardá antes de probar.</>)}
               <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
                 <button className="btn-ghost" onClick={probarAndreani} disabled={probandoAndreani}>
                   {probandoAndreani ? "Probando…" : "Probar conexión"}
@@ -4005,15 +3995,17 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
                 {andreani && (andreani.falla
                   ? <span style={{ fontSize: 13, color: "#B33A2C" }}>{andreani.falla}</span>
                   : <span style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 12.5 }}>
-                      <span className={"tag " + (andreani.login.ok ? "green" : "amber")}>{andreani.login.ok ? "Inicia sesión" : andreani.login.error}</span>
-                      {["sucursal", "domicilio"].map((t) => (
-                        <span key={t} className={"tag " + (andreani[t].ok ? "green" : "amber")}>
-                          {t === "sucursal" ? "Sucursal" : "Domicilio"}: {andreani[t].ok ? fmtPrice(andreani[t].total) : andreani[t].error}
-                        </span>
-                      ))}
-                      <span className="tag">{andreani.entorno === "produccion" ? "Producción" : "Pruebas"}</span>
+                      <span className={"tag " + (andreani.login.ok ? "green" : "amber")}>{andreani.login.ok ? "Inicia sesión" + (andreani.cuenta ? " · " + andreani.cuenta : "") : andreani.login.error}</span>
+                      {andreani.login.ok && (andreani.contratos || []).length > 0 &&
+                        <span className="tag">Contratos: {andreani.contratos.map((c) => c.modo || c.id).join(", ")}</span>}
                     </span>)}
               </div>
+              {andreani && !andreani.falla && andreani.login.ok && (
+                <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
+                  {tarifasAndreani("1 kg a Ciudad de Mendoza", andreani.mendoza)}
+                  {tarifasAndreani("1 kg a CABA", andreani.caba)}
+                </div>
+              )}
 
               <div className="spacer-md"></div>
               {subtitulo("Cotizar un envío")}
@@ -4035,13 +4027,7 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
                 </button>
               </div>
               {cotiz.res && (
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10, fontSize: 12.5 }}>
-                  {["sucursal", "domicilio"].map((t) => (
-                    <span key={t} className={"tag " + (cotiz.res[t]?.ok ? "green" : "amber")}>
-                      {t === "sucursal" ? "A sucursal" : "A domicilio"}: {cotiz.res[t]?.ok ? fmtPrice(cotiz.res[t].total) : (cotiz.res[t]?.error || "sin respuesta")}
-                    </span>
-                  ))}
-                </div>
+                <div style={{ marginTop: 10 }}>{tarifasAndreani("CP " + cotiz.cp.trim(), cotiz.res)}</div>
               )}
             </div>
           </div>
