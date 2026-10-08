@@ -113,7 +113,14 @@ async function cotizar(conf: Conf, token: string, cp: string, paq: Paquete) {
     const d = await leerJson(r);
     const rates = d?.response?.rates;
     if (r.ok && Array.isArray(rates) && rates.length) {
-      return { ok: true, tarifas: rates.map((t: { code: string; total: unknown }) => ({ modo: t.code, total: Number(t.total) })) };
+      // Andreani repite el modo "sucursal" (una por sucursal de destino): queda uno por modo, el más barato.
+      const porModo = new Map<string, number>();
+      for (const t of rates as { code: string; total: unknown }[]) {
+        const total = Number(t.total);
+        if (!Number.isFinite(total)) continue;
+        if (!porModo.has(t.code) || total < porModo.get(t.code)!) porModo.set(t.code, total);
+      }
+      return { ok: true, tarifas: [...porModo].map(([modo, total]) => ({ modo, total })) };
     }
     return { ok: false, error: d?.message || (r.ok ? "Andreani no tiene tarifas para ese destino." : `Andreani respondió ${r.status}.`) };
   } catch {
