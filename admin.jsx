@@ -4028,9 +4028,9 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
                 <div className="field" style={{ width: 120, marginBottom: 0 }}>
                   <label>Peso (g)</label>
                   <input type="text" inputMode="numeric" value={cotiz.pesoG}
-                    onChange={(e) => setCotiz((c) => ({ ...c, pesoG: e.target.value.replace(/D/g, ""), res: null }))}/>
+                    onChange={(e) => setCotiz((c) => ({ ...c, pesoG: e.target.value.replace(/\D/g, ""), res: null }))}/>
                 </div>
-                <button className="btn-ghost" onClick={cotizarAndreani} disabled={cotiz.cargando || !/^[a-z]?d{4}/i.test(cotiz.cp.trim())}>
+                <button className="btn-ghost" onClick={cotizarAndreani} disabled={cotiz.cargando || !/^[a-z]?\d{4}/i.test(cotiz.cp.trim())}>
                   {cotiz.cargando ? "Cotizando…" : "Cotizar"}
                 </button>
               </div>
@@ -4303,7 +4303,7 @@ function AdminEnvios({ store }) {
       if (!label) { setEstado("Hay una zona sin nombre."); return; }
       if (costo == null) { setEstado(`Falta el costo de "${label}".`); return; }
       // Los CP se escriben separados por coma o espacio; quedan los de 4 números, sin repetir.
-      const cps = z.id === "otra" ? [] : [...new Set(String(z.cps || "").match(/d{4}/g) || [])];
+      const cps = z.id === "otra" ? [] : [...new Set(String(z.cps || "").match(/\d{4}/g) || [])];
       zonas.push({ id: z.id, label, costo, cps });
     }
     const envio = { gratisSucursalDesde: gs, gratisDomicilioDesde: gd, costoSucursal: cs, zonas };
