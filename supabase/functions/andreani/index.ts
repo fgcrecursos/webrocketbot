@@ -257,6 +257,10 @@ Deno.serve(async (req) => {
     if (modo === "sucursal" && !codigoSucursal) faltan.push("sucursal de destino");
     if (modo === "estándar" && (!pedido.calle || !pedido.numero)) faltan.push("calle y número");
     if (faltan.length) return json({ ok: false, error: "Falta en el pedido: " + faltan.join(", ") + "." });
+    // Andreani exige el mail del comercio en cada alta.
+    if (!(dato(conf, "rem_email") || dato(conf, "mail_from"))) {
+      return json({ ok: false, error: "Falta el mail del remitente: cargalo en Configuración → Cobros y envíos → Envíos con Andreani → Remitente." });
+    }
 
     const { data: tienda } = await db.from("ss_store").select("products").eq("id", 1).single();
     const paq = paqueteDeItems(conf, tienda?.products || [], pedido.items || []);
