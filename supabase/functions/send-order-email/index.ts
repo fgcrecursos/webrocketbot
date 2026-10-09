@@ -23,6 +23,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { plantilla, type Estado, type Pedido } from "./templates.ts";
 import { dato, leerIntegraciones } from "../_shared/integraciones.ts";
+import { buscarSeguimiento, login } from "../_shared/andreani.ts";
 
 const ESTADOS_CON_AVISO: Estado[] = ["confirmado", "preparacion", "enviado", "entregado"];
 
@@ -98,7 +99,7 @@ Deno.serve(async (req) => {
   const force   = body.force === true;
   // El seguimiento lo escribe una persona en el panel. Se recorta y se escapa en
   // la plantilla: es el único dato del request que llega a ver el cliente.
-  const tracking = String(body.tracking || "").trim().slice(0, 120);
+  let tracking = String(body.tracking || "").trim().slice(0, 120);
 
   if (!orderId) return json({ error: "Falta el pedido." }, 400);
   if (!ESTADOS_CON_AVISO.includes(status)) {
@@ -140,6 +141,19 @@ Deno.serve(async (req) => {
       .limit(1);
     if (previo && previo.length) {
       return json({ ok: true, skipped: "ya-enviado", sentAt: previo[0].sent_at }, 200);
+    }
+  }
+
+  // Sin seguimiento escrito a mano: si el pedido salió por Andreani, se usa el
+  // suyo (existe una vez pagado el envío en el portal). Si falla, se manda igual.
+  const envioAndreani = (pedido as { andreani?: { pedidoId?: string; tracking?: string } }).andreani;
+  if (status === "enviado" && !tracking && envioAndreani?.pedidoId) {
+    tracking = String(envioAndreani.tracking || "");
+    if (!tracking) {
+      try {
+        const sesion = await login(conf);
+        if (sesion.ok) tracking = (await buscarSeguimiento(sesion, orderId)).tracking;
+      } catch (e) { console.error("[mails] seguimiento de Andreani", orderId, e); }
     }
   }
 

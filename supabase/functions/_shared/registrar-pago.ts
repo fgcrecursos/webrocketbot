@@ -8,8 +8,12 @@
 // Pago aprobado → se agrega como cobro (metodo "Mercado Pago", así lo ven
 // Control de pagos y Facturación) y el pedido pasa de "nuevo" a "confirmado".
 // Si el monto no alcanza el total, se registra pero NO se confirma.
+// Al confirmarse, si "Crear el envío solo" está encendido, se crea el envío en
+// Andreani (ver _shared/andreani.ts).
 // Devuelve "" si salió bien, o el motivo del error.
 // =====================================================================
+
+import { envioAutomatico } from "./andreani.ts";
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
@@ -92,7 +96,12 @@ export async function registrarPago(db: Db, orderId: string, pago: any): Promise
       ? q.not("data->payments", "cs", JSON.stringify([{ mpPaymentId: String(pago.id) }]))
       : q.is("data->payments", null);
   }
-  const { error: errUpd } = await q;
+  const { data: actualizadas, error: errUpd } = await q.select("id");
   if (errUpd) { console.error("No se pudo actualizar el pedido", orderId, errUpd.message); return errUpd.message || "no se pudo actualizar"; }
+  // Pedido recién confirmado por el pago: si está encendido, se crea el envío en
+  // Andreani (queda para pagarlo en el portal). Nunca rompe el registro del pago.
+  // Solo el aviso que de verdad actualizó la fila: si Mercado Pago avisa dos veces
+  // a la vez, el segundo no cambia nada y no crea otro envío.
+  if (cambios.status === "confirmado" && Array.isArray(actualizadas) && actualizadas.length) await envioAutomatico(db, orderId);
   return "";
 }

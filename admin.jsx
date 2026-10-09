@@ -3161,6 +3161,7 @@ function SucursalModal({ store, order, onClose }) {
 // la cuenta PyME (función andreani) y después baja la etiqueta. Sale por Andreani
 // la entrega en sucursal y el domicilio fuera de Gran Mendoza (zona "otra"); en
 // Gran Mendoza el reparto a domicilio es propio.
+const ANDREANI_PORTAL_ENVIOS = "https://pymes.andreani.com/ver-envios";
 const saleConAndreani = (o) => o.entregaTipo === "sucursal" || (o.entregaTipo === "domicilio" && (!o.zonaId || o.zonaId === "otra"));
 // Llama a la función andreani con el pedido como se ve (en el servidor de pruebas
 // los pedidos nuevos no están en la base) y, si contestó con un error, muestra el suyo.
@@ -3192,12 +3193,20 @@ function EnvioAndreani({ order, store }) {
     setEstado("");
   };
   const boton = { marginLeft: 6, padding: 0, background: "none", border: 0, cursor: "pointer", color: "var(--primary)", fontSize: 11, fontWeight: 600, textDecoration: "underline" };
+  const creado = !!a?.pedidoId;
   return (
     <div style={{ fontSize: 11, color: "var(--ink-2)", marginTop: 3 }}>
-      {a
-        ? <>{a.tracking ? <>Andreani seguimiento <span className="mono">{a.tracking}</span></> : "Envío creado en Andreani"}
-            <button type="button" style={boton} onClick={etiqueta} disabled={estado === "etiqueta"}>{estado === "etiqueta" ? "Bajando…" : "Etiqueta"}</button></>
-        : <button type="button" style={{ ...boton, marginLeft: 0 }} onClick={() => setAbierto(true)}>Crear envío en Andreani</button>}
+      {creado && a.tracking && <>Andreani seguimiento <span className="mono">{a.tracking}</span></>}
+      {creado && !a.tracking && (
+        // Cuenta PyME: el envío se paga en el portal; recién ahí hay seguimiento y etiqueta.
+        <span style={{ display: "inline-block", padding: "1px 7px", borderRadius: 4, background: "#fdf1e3", color: "#9a5a12", fontWeight: 600 }}>
+          Envío creado — falta pagarlo en{" "}
+          <a href={ANDREANI_PORTAL_ENVIOS} target="_blank" rel="noopener noreferrer" style={{ color: "inherit" }}>Andreani</a>
+        </span>
+      )}
+      {creado && <button type="button" style={boton} onClick={etiqueta} disabled={estado === "etiqueta"}>{estado === "etiqueta" ? "Bajando…" : "Etiqueta"}</button>}
+      {!creado && a?.error && <div style={{ color: "#B33A2C", marginBottom: 2 }}>No se pudo crear solo: {a.error}</div>}
+      {!creado && <button type="button" style={{ ...boton, marginLeft: 0 }} onClick={() => setAbierto(true)}>Crear envío en Andreani</button>}
       {estado && estado !== "etiqueta" && <div style={{ color: "#B33A2C", marginTop: 2 }}>{estado}</div>}
       {abierto && <EnvioAndreaniModal order={order} store={store} onClose={() => setAbierto(false)}/>}
     </div>
@@ -3745,7 +3754,7 @@ function AdminOrders({ store }) {
 const INTEG_SECRETOS = ["mp_access_token", "mp_webhook_secret", "andreani_credencial", "andreani_password", "brevo_api_key"];
 const INTEG_MP       = ["mp_access_token", "mp_public_key", "mp_webhook_secret", "mp_descriptor"];
 const INTEG_ANDREANI = [
-  "andreani_credencial", "andreani_despacho", "andreani_sucursal_origen",
+  "andreani_credencial", "andreani_auto", "andreani_despacho", "andreani_sucursal_origen",
   "rem_nombre", "rem_cuit", "rem_email", "rem_telefono", "rem_calle", "rem_numero", "rem_piso",
   "rem_localidad", "rem_provincia", "rem_cp",
   "caja_peso_g", "caja_alto_cm", "caja_ancho_cm", "caja_largo_cm",
@@ -3946,7 +3955,8 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
       { ok: andreani && !andreani.falla ? andreani.login.ok && !!(andreani.mendoza?.ok || andreani.caba?.ok) : false, t: "Andreani acepta la cuenta",
         d: andreani ? (andreani.falla || (andreani.login.ok ? "Inicia sesión · " + (andreani.mendoza?.ok || andreani.caba?.ok ? "cotiza bien" : "no cotiza") : andreani.login.error))
           : "Con los datos cargados, usá “Probar conexión” en Envíos con Andreani." },
-      { ok: false, t: "Envío y etiqueta automáticos al confirmar el pago", d: "Se programa cuando la cuenta de arriba esté aceptada: crea la orden en Andreani y deja la etiqueta en el pedido." },
+      { ok: val("andreani_auto") === "si" && cargado("andreani_auto"), t: "Envío automático al confirmar el pago",
+        d: "Con el interruptor de Envíos con Andreani: el envío se crea solo y queda para pagarlo en pymes.andreani.com → Ver mis envíos." },
     ]},
     { grupo: "Avisos por mail", items: [
       { ok: cargado("brevo_api_key") && cargado("mail_from"), t: "Clave de Brevo y mail remitente", d: "Abajo, en Avisos por mail." },
@@ -4087,6 +4097,14 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
               {subtitulo("Cuenta PyME")}
               {secreto("andreani", "andreani_credencial", "Credencial ID",
                 "Se genera en pymes.andreani.com → Panel de integraciones → WooCommerce → Generar credencial. No hace falta instalar nada.")}
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 10, cursor: "pointer", fontSize: 13, margin: "4px 0 16px", lineHeight: 1.45 }}>
+                <input type="checkbox" checked={val("andreani_auto") === "si"} onChange={(e) => set("andreani_auto", e.target.checked ? "si" : "")}
+                  style={{ cursor: "pointer", width: "auto", marginTop: 2 }}/>
+                <span><strong>Crear el envío solo cuando se confirma el pago</strong> (Mercado Pago). Vale para retiro en sucursal y
+                  domicilio fuera de Gran Mendoza. El envío queda creado y hay que pagarlo en{" "}
+                  <a href={ANDREANI_PORTAL_ENVIOS} target="_blank" rel="noopener noreferrer">pymes.andreani.com → Ver mis envíos</a>;
+                  pagado, aparece el seguimiento y se baja la etiqueta desde el pedido. Se guarda con “Guardar”.</span>
+              </label>
               <div className="field-row">
                 <div className="field">
                   <label>Cómo le llegan los paquetes a Andreani</label>
