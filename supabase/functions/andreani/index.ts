@@ -279,20 +279,32 @@ Deno.serve(async (req) => {
         name: partes[0], last_name: partes.slice(1).join(" "),
         phone_number: telefono, dni: String(pedido.dni || "").replace(/\D/g, ""), email: String(pedido.email || "").trim(),
       },
+      // El alta lleva el bulto plano y en kilos (distinto del cotizador), como el plugin.
       products: [{
-        quantity: 1,
         price: Math.round(Number(pedido.subtotal) || paq.valor),
-        dimensions: { width: paq.ancho, height: paq.alto, depth: paq.largo, grams: Math.round(paq.gramos) },
+        quantity: 1,
+        kgrams: Math.round(paq.gramos) / 1000,
+        width: paq.ancho, depth: paq.largo, height: paq.alto,
       }],
       email_merchant: dato(conf, "rem_email") || dato(conf, "mail_from"),
       remito: String(fila.id),
     };
     // Sin reintentos: el alta crea un envío real y no es idempotente.
     const r = await fetch(`${API}/Pyme/ShippingRegistration`, { method: "POST", headers, body: JSON.stringify(body) });
-    const d = await leerJson(r);
+    const texto = await r.text();
+    // deno-lint-ignore no-explicit-any
+    let d: any = null;
+    try { d = JSON.parse(texto); } catch { /* respuesta no JSON */ }
     const pedidoId = d?.response?.pedidoId;
     if (!r.ok || !pedidoId) {
-      return json({ ok: false, error: d?.message || d?.response?.message || `Andreani respondió ${r.status}.`, detalle: d, enviado: body });
+      console.error("[andreani] alta rechazada", r.status, texto.slice(0, 2000), JSON.stringify(body));
+      // El motivo de Andreani, venga en el formato que venga.
+      const errores = d?.errors || d?.response?.errors;
+      const lista = Array.isArray(errores) ? errores.map((e: unknown) => typeof e === "string" ? e : JSON.stringify(e))
+        : errores && typeof errores === "object" ? Object.entries(errores).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`) : [];
+      const motivo = [d?.message, d?.title, d?.detail, d?.response?.message, ...lista].filter((x) => x && x !== "Successful.").join(" · ")
+        || texto.slice(0, 300);
+      return json({ ok: false, error: `Andreani respondió ${r.status}${motivo ? ": " + motivo : "."}`, detalle: d, enviado: body });
     }
     const andreani = {
       pedidoId: String(pedidoId), numeroInterno: d.response.numeroInterno || null, modo,
