@@ -193,6 +193,27 @@ Deno.serve(async (req) => {
     return json({ ok: r.ok, status: r.status, respuesta: await leerJson(r) });
   }
 
+  if (cuerpo.accion === "ultimos-envios") {
+    // Últimos envíos de la cuenta en Andreani, para revisar desde la computadora.
+    // Solo con el secreto ANDREANI_REVISION de la función (trae datos de clientes).
+    const clave = Deno.env.get("ANDREANI_REVISION") || "";
+    if (clave.length < 24 || req.headers.get("x-revision") !== clave) return json({ error: "No autorizado." }, 403);
+    const conf = await leerIntegraciones(db);
+    const sesion = await login(conf);
+    if (!sesion.ok) return json({ ok: false, error: sesion.error });
+    const headers = { "X-Auth-Token": sesion.token!, "Content-Type": "application/json" };
+    if (cuerpo.etiqueta) {
+      // ¿Andreani devuelve la etiqueta de ese envío? Solo informa tamaño y tipo.
+      const t = await fetch(`${API}/Pyme/ticket`, { method: "POST", headers, body: JSON.stringify({ trackingNumbers: [String(cuerpo.etiqueta)] }) });
+      const bytes = new Uint8Array(await t.arrayBuffer());
+      return json({ status: t.status, bytes: bytes.length, inicio: new TextDecoder().decode(bytes.slice(0, 8)) });
+    }
+    const r = cuerpo.pedido
+      ? await fetch(`${API}/Shipments/${encodeURIComponent(String(cuerpo.pedido))}`, { headers })
+      : await fetch(`${API}/Shipments?page=1&pageSize=${Math.min(Number(cuerpo.cantidad) || 5, 20)}`, { headers });
+    return json({ ok: r.ok, status: r.status, respuesta: await leerJson(r) });
+  }
+
   if (cuerpo.accion === "crear-envio" || cuerpo.accion === "etiqueta") {
     // Crear un envío en Andreani (o bajar su etiqueta) desde un pedido: solo superadmin.
     const comoUsuario = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY")!, {
@@ -221,9 +242,23 @@ Deno.serve(async (req) => {
     const headers = { "Content-Type": "application/json", "X-Auth-Token": sesion.token! };
 
     if (cuerpo.accion === "etiqueta") {
-      const pedidoId = pedido.andreani?.pedidoId;
-      if (!pedidoId) return json({ ok: false, error: "El pedido todavía no tiene envío en Andreani." });
-      const r = await fetch(`${API}/Pyme/ticket`, { method: "POST", headers, body: JSON.stringify({ trackingNumbers: [String(pedidoId)] }) });
+      if (!pedido.andreani?.pedidoId) return json({ ok: false, error: "El pedido todavía no tiene envío en Andreani." });
+      // La etiqueta se pide con el número de seguimiento, que Andreani asigna un rato
+      // después del alta: se busca el envío por el N° de pedido, como el plugin.
+      let tracking = pedido.andreani.tracking || "";
+      if (!tracking) {
+        const s = await fetch(`${API}/Shipments/${encodeURIComponent(String(fila.id))}`, { headers });
+        const env = (await leerJson(s))?.response;
+        tracking = env?.trackingNumber || "";
+        if (!tracking) {
+          return json({ ok: false, error: `Andreani todavía no asignó el número de seguimiento (estado: ${env?.status || "sin dato"}). Probá de nuevo en unos minutos.` });
+        }
+        if (enBase) {
+          const { data: actual } = await db.from("ss_orders").select("data").eq("id", fila.id).single();
+          if (actual?.data?.andreani) await db.from("ss_orders").update({ data: { ...actual.data, andreani: { ...actual.data.andreani, tracking } } }).eq("id", fila.id);
+        }
+      }
+      const r = await fetch(`${API}/Pyme/ticket`, { method: "POST", headers, body: JSON.stringify({ trackingNumbers: [String(tracking)] }) });
       const bytes = new Uint8Array(await r.arrayBuffer());
       const esPdf = bytes.length > 4 && String.fromCharCode(...bytes.slice(0, 4)) === "%PDF";
       if (!r.ok || !esPdf) {
@@ -232,7 +267,7 @@ Deno.serve(async (req) => {
       }
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.slice(i, i + 0x8000));
-      return json({ ok: true, pdf: btoa(bin) });
+      return json({ ok: true, pdf: btoa(bin), tracking });
     }
 
     // ---- Alta del envío ----

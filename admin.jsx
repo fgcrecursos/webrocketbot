@@ -3183,6 +3183,7 @@ function EnvioAndreani({ order, store }) {
     setEstado("etiqueta");
     const r = await llamarAndreani("etiqueta", order);
     if (!r.ok) { setEstado(r.error || "No se pudo bajar la etiqueta."); console.warn("Andreani:", r); return; }
+    if (r.tracking && r.tracking !== a.tracking) store.setOrderLocal(order.id, { andreani: { ...a, tracking: r.tracking } });
     const bytes = Uint8Array.from(atob(r.pdf), (c) => c.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
     const link = document.createElement("a");
@@ -3194,7 +3195,7 @@ function EnvioAndreani({ order, store }) {
   return (
     <div style={{ fontSize: 11, color: "var(--ink-2)", marginTop: 3 }}>
       {a
-        ? <>Andreani N° <span className="mono">{a.pedidoId}</span>
+        ? <>{a.tracking ? <>Andreani seguimiento <span className="mono">{a.tracking}</span></> : "Envío creado en Andreani"}
             <button type="button" style={boton} onClick={etiqueta} disabled={estado === "etiqueta"}>{estado === "etiqueta" ? "Bajando…" : "Etiqueta"}</button></>
         : <button type="button" style={{ ...boton, marginLeft: 0 }} onClick={() => setAbierto(true)}>Crear envío en Andreani</button>}
       {estado && estado !== "etiqueta" && <div style={{ color: "#B33A2C", marginTop: 2 }}>{estado}</div>}
