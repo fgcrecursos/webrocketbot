@@ -208,8 +208,13 @@ Deno.serve(async (req) => {
     const soloPantalla = !enBase && cuerpo.pedido && typeof cuerpo.pedido === "object";
     if (!enBase && !soloPantalla) return json({ ok: false, error: "No encontré el pedido en la base." });
     const fila = enBase || { id: orderId, data: cuerpo.pedido };
+    // Datos de envío completados en el panel al crear el envío (solo estas claves):
+    // se usan para el alta y quedan guardados en el pedido.
+    const CLAVES_ENVIO = ["name", "telefono", "dni", "email", "calle", "numero", "pisoDepto", "city", "provincia", "postalCode", "sucursalAndreani"];
+    const datos: Record<string, unknown> = {};
+    for (const k of CLAVES_ENVIO) if (cuerpo.datos && k in cuerpo.datos) datos[k] = cuerpo.datos[k];
     // deno-lint-ignore no-explicit-any
-    const pedido: any = fila.data || {};
+    const pedido: any = { ...(fila.data || {}), ...datos };
     const conf = await leerIntegraciones(db);
     const sesion = await login(conf);
     if (!sesion.ok) return json({ ok: false, error: sesion.error });
@@ -296,7 +301,7 @@ Deno.serve(async (req) => {
     // Relee y guarda solo la clave andreani, para no pisar otros cambios del pedido.
     if (soloPantalla) return json({ ok: true, andreani, guardado: false });
     const { data: actual } = await db.from("ss_orders").select("data").eq("id", fila.id).single();
-    await db.from("ss_orders").update({ data: { ...(actual?.data || pedido), andreani } }).eq("id", fila.id);
+    await db.from("ss_orders").update({ data: { ...(actual?.data || pedido), ...datos, andreani } }).eq("id", fila.id);
     return json({ ok: true, andreani, guardado: true });
   }
 

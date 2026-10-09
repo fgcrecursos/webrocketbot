@@ -3162,35 +3162,26 @@ function SucursalModal({ store, order, onClose }) {
 // la entrega en sucursal y el domicilio fuera de Gran Mendoza (zona "otra"); en
 // Gran Mendoza el reparto a domicilio es propio.
 const saleConAndreani = (o) => o.entregaTipo === "sucursal" || (o.entregaTipo === "domicilio" && (!o.zonaId || o.zonaId === "otra"));
+// Llama a la función andreani con el pedido como se ve (en el servidor de pruebas
+// los pedidos nuevos no están en la base) y, si contestó con un error, muestra el suyo.
+async function llamarAndreani(accion, order, datos) {
+  const { data, error } = await window.sb.functions.invoke("andreani", { body: { accion, orderId: order.id, pedido: order, datos } });
+  if (error) {
+    let cuerpo = null;
+    try { cuerpo = await error.context?.json(); } catch {}
+    return { ok: false, error: cuerpo?.error || (error?.context?.status === 403 ? "Solo un superadmin." : "La función de Andreani no respondió.") };
+  }
+  return data || { ok: false, error: "Sin respuesta." };
+}
+
 function EnvioAndreani({ order, store }) {
-  const [estado, setEstado] = useStateA(""); // "" | "creando" | "etiqueta" | mensaje de error
+  const [abierto, setAbierto] = useStateA(false);
+  const [estado, setEstado] = useStateA(""); // "" | "etiqueta" | mensaje de error
   if (store.me?.rol !== "superadmin" || !saleConAndreani(order) || order.status === "anulado") return null;
   const a = order.andreani;
-  const llamar = async (accion) => {
-    // Va el pedido como se ve: en el servidor de pruebas los pedidos nuevos no están en la base.
-    const { data, error } = await window.sb.functions.invoke("andreani", { body: { accion, orderId: order.id, pedido: order } });
-    if (error) {
-      // Si la función contestó con un error, se muestra el suyo.
-      let cuerpo = null;
-      try { cuerpo = await error.context?.json(); } catch {}
-      return { ok: false, error: cuerpo?.error || (error?.context?.status === 403 ? "Solo un superadmin." : "La función de Andreani no respondió.") };
-    }
-    return data || { ok: false, error: "Sin respuesta." };
-  };
-  const crear = async () => {
-    const destino = order.entregaTipo === "sucursal"
-      ? `retiro en la sucursal ${order.sucursalAndreani?.nombre || "(sin elegir)"}`
-      : `envío a domicilio a ${[order.calle, order.numero, order.city].filter(Boolean).join(" ")}`;
-    if (!confirm(`¿Crear el envío en Andreani para ${order.name || order.id}? (${destino})\n\nEs un envío real en la cuenta de Andreani.`)) return;
-    setEstado("creando");
-    const r = await llamar("crear-envio");
-    if (!r.ok) { setEstado(r.error || "No se pudo crear."); console.warn("Andreani:", r); return; }
-    store.setOrderLocal(order.id, { andreani: r.andreani });
-    setEstado("");
-  };
   const etiqueta = async () => {
     setEstado("etiqueta");
-    const r = await llamar("etiqueta");
+    const r = await llamarAndreani("etiqueta", order);
     if (!r.ok) { setEstado(r.error || "No se pudo bajar la etiqueta."); console.warn("Andreani:", r); return; }
     const bytes = Uint8Array.from(atob(r.pdf), (c) => c.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
@@ -3205,10 +3196,109 @@ function EnvioAndreani({ order, store }) {
       {a
         ? <>Andreani N° <span className="mono">{a.pedidoId}</span>
             <button type="button" style={boton} onClick={etiqueta} disabled={estado === "etiqueta"}>{estado === "etiqueta" ? "Bajando…" : "Etiqueta"}</button></>
-        : <button type="button" style={{ ...boton, marginLeft: 0 }} onClick={crear} disabled={estado === "creando"}>
-            {estado === "creando" ? "Creando envío…" : "Crear envío en Andreani"}
-          </button>}
-      {estado && !["creando", "etiqueta"].includes(estado) && <div style={{ color: "#B33A2C", marginTop: 2 }}>{estado}</div>}
+        : <button type="button" style={{ ...boton, marginLeft: 0 }} onClick={() => setAbierto(true)}>Crear envío en Andreani</button>}
+      {estado && estado !== "etiqueta" && <div style={{ color: "#B33A2C", marginTop: 2 }}>{estado}</div>}
+      {abierto && <EnvioAndreaniModal order={order} store={store} onClose={() => setAbierto(false)}/>}
+    </div>
+  );
+}
+
+// Datos que pide Andreani, precargados del pedido: se completan acá y el envío se
+// crea en el momento. Lo cargado queda guardado en el pedido junto con el envío.
+function EnvioAndreaniModal({ order, store, onClose }) {
+  const esSucursal = order.entregaTipo === "sucursal";
+  const [d, setD] = useStateA(() => ({
+    name: order.name || "", telefono: order.telefono || "", dni: order.dni || "", email: order.email || "",
+    calle: order.calle || "", numero: order.numero || "", pisoDepto: order.pisoDepto || "",
+    city: order.city || "", provincia: order.provincia || "Mendoza", postalCode: order.postalCode || "",
+  }));
+  const [sucursal, setSucursal] = useStateA(order.sucursalAndreani || null);
+  const [estado, setEstado] = useStateA(""); // "" | "creando" | mensaje de error
+  const set = (k) => (e) => { const v = e.target.value; setD((x) => ({ ...x, [k]: v })); setEstado(""); };
+
+  const faltan = [];
+  if (d.name.trim().split(/\s+/).length < 2) faltan.push("nombre y apellido");
+  if (!telefonoValido(d.telefono)) faltan.push("teléfono");
+  if (!cpValido(d.postalCode)) faltan.push("código postal");
+  if (esSucursal && !sucursal) faltan.push("sucursal");
+  if (!esSucursal && (!d.calle.trim() || !d.numero.trim() || !d.city.trim())) faltan.push("calle, número y localidad");
+  // A domicilio en Gran Mendoza reparten ellos: se avisa antes de mandarlo por Andreani.
+  const granMendoza = !esSucursal && (zonasPorCP(d.postalCode, envioDe(store.config).zonas) || []).length > 0;
+
+  const crear = async () => {
+    setEstado("creando");
+    const datos = { ...d, name: d.name.trim(), sucursalAndreani: esSucursal ? window.AndreaniSucursales.paraPedido(sucursal) : (order.sucursalAndreani || null) };
+    const r = await llamarAndreani("crear-envio", order, datos);
+    if (!r.ok) { setEstado(r.error || "No se pudo crear."); console.warn("Andreani:", r); return; }
+    store.setOrderLocal(order.id, { ...datos, andreani: r.andreani });
+    onClose();
+  };
+
+  const campo = (k, label, props = {}) => (
+    <div className="field"><label>{label}</label><input type="text" value={d[k]} onChange={set(k)} {...props}/></div>
+  );
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 600 }}>
+        <div className="modal-head">
+          <h3>Envío en Andreani — {order.name || order.id}</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <p style={{ fontSize: 13, color: "var(--ink-3)", margin: "0 0 14px", lineHeight: 1.5 }}>
+            {esSucursal ? "Retiro en sucursal Andreani." : "Envío a domicilio."} Revisá los datos: el envío se crea de verdad en
+            la cuenta de Andreani y lo que cargues queda guardado en el pedido.
+          </p>
+          <div className="field-row">
+            {campo("name", "Nombre y apellido *")}
+            {campo("telefono", "Teléfono *", { type: "tel", placeholder: "Ej. 261 555-0000" })}
+          </div>
+          <div className="field-row">
+            {campo("dni", "DNI", { inputMode: "numeric" })}
+            {campo("email", "Mail", { type: "email" })}
+          </div>
+          {esSucursal ? (
+            <>
+              <div style={{ maxWidth: 200 }}>{campo("postalCode", "Código postal *", { inputMode: "numeric", placeholder: "Ej. 5500" })}</div>
+              <div className="field">
+                <label>Sucursal donde retira *</label>
+                <SelectorSucursal cp={d.postalCode} value={sucursal} onChange={setSucursal}/>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="field-row-3 wa-dir">
+                {campo("calle", "Calle *")}
+                {campo("numero", "Número *", { inputMode: "numeric" })}
+                {campo("pisoDepto", "Piso / depto", { placeholder: "Opcional" })}
+              </div>
+              <div className="field-row-3">
+                {campo("city", "Localidad *")}
+                <div className="field"><label>Provincia</label>
+                  <select value={d.provincia} onChange={set("provincia")}>
+                    {d.provincia && !PROVINCIAS_AR.includes(d.provincia) && <option value={d.provincia}>{d.provincia}</option>}
+                    {PROVINCIAS_AR.map((p) => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                </div>
+                {campo("postalCode", "Código postal *", { inputMode: "numeric" })}
+              </div>
+              {granMendoza && (
+                <p style={{ fontSize: 12, color: "#9a5a12", background: "#fdf1e3", padding: "6px 10px", borderRadius: 6, margin: 0 }}>
+                  Ese código postal es de Gran Mendoza, donde el reparto a domicilio lo hacen ustedes. Crealo en Andreani solo si de verdad sale por Andreani.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+        <div className="modal-foot" style={{ alignItems: "center" }}>
+          {estado && estado !== "creando" && <span style={{ fontSize: 12.5, color: "#B33A2C", marginRight: "auto" }}>{estado}</span>}
+          {!estado && faltan.length > 0 && <span style={{ fontSize: 12.5, color: "var(--ink-3)", marginRight: "auto" }}>Falta: {faltan.join(", ")}</span>}
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn-primary" onClick={crear} disabled={faltan.length > 0 || estado === "creando"}>
+            {estado === "creando" ? "Creando…" : "Crear envío en Andreani"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
