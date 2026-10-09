@@ -201,8 +201,13 @@ Deno.serve(async (req) => {
     const { data: esSuper } = await comoUsuario.rpc("ss_is_superadmin");
     if (esSuper !== true) return json({ error: "Solo un superadmin." }, 403);
 
-    const { data: fila } = await db.from("ss_orders").select("id, data").eq("id", String(cuerpo.orderId || "")).maybeSingle();
-    if (!fila) return json({ ok: false, error: "No encontré el pedido." }, 404);
+    const orderId = String(cuerpo.orderId || "");
+    const { data: enBase } = await db.from("ss_orders").select("id, data").eq("id", orderId).maybeSingle();
+    // Un pedido del servidor de pruebas no se guarda en la base: llega con el
+    // pedido que ve el panel y el envío se crea igual, sin guardar nada acá.
+    const soloPantalla = !enBase && cuerpo.pedido && typeof cuerpo.pedido === "object";
+    if (!enBase && !soloPantalla) return json({ ok: false, error: "No encontré el pedido en la base." });
+    const fila = enBase || { id: orderId, data: cuerpo.pedido };
     // deno-lint-ignore no-explicit-any
     const pedido: any = fila.data || {};
     const conf = await leerIntegraciones(db);
@@ -289,9 +294,10 @@ Deno.serve(async (req) => {
       contrato: contrato.id, creado: new Date().toISOString(), respuesta: d.response,
     };
     // Relee y guarda solo la clave andreani, para no pisar otros cambios del pedido.
+    if (soloPantalla) return json({ ok: true, andreani, guardado: false });
     const { data: actual } = await db.from("ss_orders").select("data").eq("id", fila.id).single();
     await db.from("ss_orders").update({ data: { ...(actual?.data || pedido), andreani } }).eq("id", fila.id);
-    return json({ ok: true, andreani });
+    return json({ ok: true, andreani, guardado: true });
   }
 
   return json({ error: "Acción desconocida." }, 400);

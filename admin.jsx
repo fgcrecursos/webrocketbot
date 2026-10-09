@@ -3167,8 +3167,14 @@ function EnvioAndreani({ order, store }) {
   if (store.me?.rol !== "superadmin" || !saleConAndreani(order) || order.status === "anulado") return null;
   const a = order.andreani;
   const llamar = async (accion) => {
-    const { data, error } = await window.sb.functions.invoke("andreani", { body: { accion, orderId: order.id } });
-    if (error) return { ok: false, error: error?.context?.status === 403 ? "Solo un superadmin." : "La función de Andreani no respondió." };
+    // Va el pedido como se ve: en el servidor de pruebas los pedidos nuevos no están en la base.
+    const { data, error } = await window.sb.functions.invoke("andreani", { body: { accion, orderId: order.id, pedido: order } });
+    if (error) {
+      // Si la función contestó con un error, se muestra el suyo.
+      let cuerpo = null;
+      try { cuerpo = await error.context?.json(); } catch {}
+      return { ok: false, error: cuerpo?.error || (error?.context?.status === 403 ? "Solo un superadmin." : "La función de Andreani no respondió.") };
+    }
     return data || { ok: false, error: "Sin respuesta." };
   };
   const crear = async () => {
