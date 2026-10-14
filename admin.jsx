@@ -4978,6 +4978,20 @@ const CRM_TEXT_FIELDS = ["razonSocial", "condIva", "provincia", "instagram", "cu
 
 // Días transcurridos desde un timestamp (para "hace X días sin comprar").
 const diasDesde = (ts) => Math.max(0, Math.floor((Date.now() - ts) / 86400000));
+// Antigüedad de una deuda, contada desde la fecha del remito. Hasta 30 días se
+// lee normal; de 31 a 60 en ámbar; más de 60 en rojo.
+const colorDiasDeuda = (dias) => dias > 60 ? "#c0392b" : dias > 30 ? "#e8a317" : "var(--ink-2)";
+const labelDias = (dias) => `${dias} día${dias !== 1 ? "s" : ""}`;
+// El remito impago más viejo del cliente (null si no debe nada).
+function deudaMasVieja(orders) {
+  let ts = null;
+  (orders || []).forEach((o) => {
+    if (o.status === "anulado" || o.paymentStatus === "anulado") return;
+    const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
+    if ((Number(o.total) || 0) - paid > 0.5 && (ts == null || o.ts < ts)) ts = o.ts;
+  });
+  return ts == null ? null : diasDesde(ts);
+}
 // Teléfono → número para el link de wa.me. Los contactos se cargan de mil formas
 // ("261 555-1234", "+54 9 261…"): dejamos solo dígitos y anteponemos 549 si hace falta.
 function waNumber(contacto) {
@@ -6225,6 +6239,14 @@ function AdminCuentaCorriente({ store }) {
                     {fmtPrice(c.totalPending)}
                   </span>
                 </div>
+                {c.totalPending > 0 && deudaMasVieja(c.orders) != null && (
+                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: 2 }}>
+                    <span style={{ fontSize: 11, color: "var(--ink-3)" }}>Deuda más vieja</span>
+                    <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: colorDiasDeuda(deudaMasVieja(c.orders)) }}>
+                      {labelDias(deudaMasVieja(c.orders))}
+                    </span>
+                  </div>
+                )}
                 {c.creditAvailable > 0 && (
                   <div style={{ display: "flex", justifyContent: "space-between", marginTop: 2 }}>
                     <span style={{ fontSize: 11, color: "#1c6cae" }}>Crédito a favor</span>
@@ -6924,6 +6946,7 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
               <th style={{ width: 32 }}><input type="checkbox" checked={allSelected} onChange={toggleAll} title="Seleccionar todos" style={{ cursor: "pointer" }}/></th>
               <th>Fecha</th><th>Remito</th><th style={{textAlign:"right"}}>Monto</th>
               <th style={{textAlign:"right"}}>Pagado</th><th style={{textAlign:"right"}}>Saldo</th>
+              <th style={{textAlign:"right"}} title="Días desde la fecha del remito, solo si tiene saldo">Días</th>
               <th>Estado</th><th></th>
             </tr></thead>
             <tbody>
@@ -6941,6 +6964,11 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
                     <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(total)}</td>
                     <td className="mono" style={{ textAlign: "right", color: "#2a9d5c" }}>{fmtPrice(paid)}</td>
                     <td className="mono" style={{ textAlign: "right", fontWeight: saldo > 0 ? 700 : 400, color: saldo > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(saldo)}</td>
+                    {saldo > 0.5 && status !== "anulado" ? (
+                      <td className="mono" style={{ textAlign: "right", fontWeight: 700, color: colorDiasDeuda(diasDesde(o.ts)), whiteSpace: "nowrap" }}>{labelDias(diasDesde(o.ts))}</td>
+                    ) : (
+                      <td style={{ textAlign: "right", color: "var(--ink-3)" }}>—</td>
+                    )}
                     <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: statusColor }}>{statusTextMap[status] || status}</span></td>
                     <td>
                       <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
