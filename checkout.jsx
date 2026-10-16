@@ -28,7 +28,9 @@ function ckGuardar(v) {
 function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
   const inicial = useMemo(() => ckLeer(), []);
   const [datos, setDatos] = useState(() => ({ ...CK_DATOS_VACIOS, ...(inicial.datos || {}),
-    postalCode: inicial.datos?.postalCode || store.shipTo.cp || "" }));
+    postalCode: inicial.datos?.postalCode || store.shipTo.cp || "",
+    // Solo WhatsApp o Email: un dato guardado con otro tipo vuelve a WhatsApp.
+    contactType: ["whatsapp", "email"].includes(inicial.datos?.contactType) ? inicial.datos.contactType : "whatsapp" }));
   const [deliveryType, setDeliveryType] = useState(inicial.deliveryType || cartSummary?.deliveryType || "sucursal");
   const [couponCode, setCouponCode] = useState(inicial.couponCode ?? cartSummary?.appliedCode?.code ?? "");
   const [sucursal, setSucursal] = useState(inicial.sucursal || null);
@@ -364,7 +366,7 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
                 <div className="field">
                   <label>¿Por dónde te contactamos? *</label>
                   <div className="ck-chips">
-                    {["whatsapp", "telefono", "email", "instagram"].map((t) => (
+                    {["whatsapp", "email"].map((t) => (
                       <button type="button" key={t} className={"ck-chip" + (datos.contactType === t ? " is-active" : "")}
                         onClick={() => setDatos((d) => ({ ...d, contactType: t }))}>
                         {{ whatsapp: "WhatsApp", telefono: "Teléfono", email: "Email", instagram: "Instagram" }[t]}
