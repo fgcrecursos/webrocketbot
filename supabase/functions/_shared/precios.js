@@ -160,9 +160,19 @@
   ];
   const cobraPorMP = (id) => MEDIOS_PAGO.some((m) => m.id === id && m.mp);
   const medioLabel = (id) => (MEDIOS_PAGO.find((m) => m.id === id) || {}).label || "";
+  // Qué medios ve la clienta: se eligen en el panel (config.mediosPago). Sin
+  // elegir, solo el Checkout de Mercado Pago. Con el cobro apagado, los que
+  // pasan por Mercado Pago se esconden igual.
+  const MEDIOS_PAGO_DEFAULT = ["mercadopago"];
+  const mediosElegidos = (config) =>
+    Array.isArray(config && config.mediosPago) ? config.mediosPago : MEDIOS_PAGO_DEFAULT;
+  const mediosDisponibles = (config, mpActivo) => {
+    const elegidos = mediosElegidos(config);
+    return MEDIOS_PAGO.filter((m) => elegidos.includes(m.id) && (mpActivo || !m.mp));
+  };
 
   Object.assign(g, {
-    MEDIOS_PAGO, cobraPorMP, medioLabel,
+    MEDIOS_PAGO, cobraPorMP, medioLabel, MEDIOS_PAGO_DEFAULT, mediosElegidos, mediosDisponibles,
     T_MAYORISTA, T_DISTRIBUIDOR, ENVIO_DEFAULT, envioDe, zonaEnvio, getPricingTier,
     MIN_PEDIDO, DESC_PCT, isWholesaleClient, priceForClient, motivoCuponInvalido, calcularPedido,
   });

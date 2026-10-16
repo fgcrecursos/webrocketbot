@@ -103,8 +103,8 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
   // la configuracion real puede volver a llegar por la actualizacion en vivo
   // del catalogo (Realtime), que no pasa por el modo prueba.
   const mpActivo = !!store.config.mercadoPagoActivo || !!window.__modoPrueba;
-  const mediosVisibles = MEDIOS_PAGO.filter((m) => mpActivo || !m.mp);
-  useEffect(() => { if (medioPago && !mediosVisibles.some((m) => m.id === medioPago)) setMedioPago(""); }, [mpActivo]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mediosVisibles = mediosDisponibles(store.config, mpActivo);
+  useEffect(() => { if (medioPago && !mediosVisibles.some((m) => m.id === medioPago)) setMedioPago(""); }, [mpActivo, mediosVisibles.map((m) => m.id).join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Public Key para la tarjeta en la tienda. Sin ella, la tarjeta se paga en Mercado Pago.
   useEffect(() => {
@@ -489,6 +489,7 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
 
               <section className="ck-card">
                 <h2>Pago</h2>
+                {!mediosVisibles.length && <p style={{ margin: 0, color: "var(--ink-3)", fontSize: 14 }}>Coordinamos el pago por WhatsApp: enviá el pedido con el botón de abajo.</p>}
                 <div className="medios-pago" role="radiogroup" aria-label="Medio de pago">
                   {mediosVisibles.map((m) => (
                     <React.Fragment key={m.id}>
@@ -572,7 +573,7 @@ function PanelMedio({ medio, total, publicKey, email, transferencia, pagando, on
   }
   const textos = {
     tarjeta: "Vas a cargar la tarjeta en Mercado Pago y volvés a la tienda al terminar.",
-    mercadopago: "Pagás con tu cuenta de Mercado Pago (dinero en cuenta o tarjetas guardadas).",
+    mercadopago: "Te llevamos a Mercado Pago: pagás con tarjeta de crédito o débito, dinero en cuenta u otros medios, con o sin cuenta.",
     cuotas: "Pagás en cuotas con tu línea de crédito de Mercado Pago, sin tarjeta.",
   };
   return (
