@@ -35,7 +35,10 @@ as $$
     -- Mercado Pago
     ('mp_access_token', true), ('mp_webhook_secret', true), ('mp_descriptor', false),
     ('mp_public_key', false),  -- pública por diseño: la usa el formulario de tarjeta de la tienda
-    -- Andreani: cuenta
+    -- Andreani: cuenta PyME (Credencial ID de pymes.andreani.com → Integraciones → WooCommerce)
+    ('andreani_credencial', true),
+    ('andreani_auto', false),  -- "si": crear el envío solo cuando se confirma el pago
+    -- Andreani: API corporativa (cuentas con contrato; hoy sin uso)
     ('andreani_usuario', false), ('andreani_password', true), ('andreani_cliente', false),
     ('andreani_contrato_sucursal', false), ('andreani_contrato_domicilio', false),
     ('andreani_entorno', false), ('andreani_despacho', false), ('andreani_sucursal_origen', false),

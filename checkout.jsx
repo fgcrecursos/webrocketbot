@@ -63,6 +63,7 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
     entregaTipo: deliveryType, zonaId: store.shipTo.zona, config: store.config,
   });
   const { envio, tier, tierDiscAmt, couponDiscAmt, isFreeSucursal, isFreeDomicilio, zona, shippingCost, total, belowMin, minPedido } = calc;
+  const zonasLista = useZonaPorCP(datos.postalCode, envio.zonas, store.shipTo.zona, (z) => store.setShipping({ zona: z }));
 
   // ---------- Validación de la entrega ----------
   const contactoEsTelefono = datos.contactType === "whatsapp" || datos.contactType === "telefono";
@@ -407,9 +408,10 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
                   <div className="field" style={{ marginTop: 16 }}>
                     <label>Zona *</label>
                     <select className={cls("zona")} value={store.shipTo.zona} onChange={(e) => store.setShipping({ zona: e.target.value })}>
-                      <option value="">Elegí tu localidad</option>
-                      {envio.zonas.map((z) => <option key={z.id} value={z.id}>{z.label} — {fmtPrice(z.costo)}</option>)}
+                      <option value="">{zonasLista !== envio.zonas ? "Tu CP abarca varias zonas: elegí la tuya" : "Elegí tu localidad"}</option>
+                      {zonasLista.map((z) => <option key={z.id} value={z.id}>{z.label} — {fmtPrice(z.costo)}</option>)}
                     </select>
+                    {!store.shipTo.zona && <span className="field-hint">Se completa sola con tu código postal.</span>}
                     {err("zona")}
                   </div>
                 )}

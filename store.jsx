@@ -882,6 +882,12 @@ function useStore() {
     persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar el cambio en el servidor. Revisá tu conexión.") });
   }, []);
 
+  // Cambio que ya guardó el servidor (p. ej. la función andreani): solo se refleja en
+  // pantalla, sin volver a escribir el pedido.
+  const setOrderLocal = useCallback((id, patch) => {
+    commitOrders(ordersRef.current.map((o) => o.id === id ? { ...o, ...patch } : o));
+  }, []);
+
   // updateOrderPayments: guarda los datos de pagos (cuenta corriente) dentro del pedido.
   // Devuelve la promesa de persistOrder ({ok, error}): quien registre un cobro puede
   // esperarla y recién ahí avisar que quedó guardado, en vez de asumirlo — un pago que
@@ -982,7 +988,7 @@ function useStore() {
     ctModal, openClientType, closeClientType,
     stock, stockDe,
     shipTo, setShipping,
-    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes, patchOrder,
+    orders, addOrder, updateOrderStatus, deleteOrder, updateOrderRemito, updateOrderPayments, updateOrderCreditNotes, patchOrder, setOrderLocal,
     orderEmails, sendOrderEmail, emailDe, reloadOrderEmails,
     updateCustomerInfo,
     discountCodes, setDiscountCodes,
@@ -1768,6 +1774,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
     entregaTipo: deliveryType, zonaId: store.shipTo.zona, config: store.config,
   });
   const { envio, tier, tierDiscAmt, couponDiscAmt, couponFreeShipping, isFreeSucursal, isFreeDomicilio, zona, shippingCost, total } = calc;
+  const zonasLista = useZonaPorCP(store.shipTo.cp, envio.zonas, store.shipTo.zona, (z) => store.setShipping({ zona: z }));
   const discountAmt = tierDiscAmt;
   const nextThreshold = tier.next ? tier.next.threshold : null;
   const progress = nextThreshold ? Math.min(subtotal / nextThreshold, 1) : 1;
@@ -1940,13 +1947,13 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
                 </div>
                 {deliveryType === "domicilio" && !isFreeDomicilio && (
                   <div className="shipping-zona-row">
-                    <select value={store.shipTo.zona} onChange={(e) => store.setShipping({ zona: e.target.value })}>
-                      <option value="">Elegí tu localidad</option>
-                      {envio.zonas.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}
-                    </select>
-                    <input type="text" value={store.shipTo.cp}
+                    <input type="text" inputMode="numeric" value={store.shipTo.cp} aria-label="Código postal"
                       onChange={(e) => store.setShipping({ cp: e.target.value })}
-                      placeholder="Código postal"/>
+                      placeholder="CP" maxLength={8} autoComplete="postal-code"/>
+                    <select value={store.shipTo.zona} aria-label="Zona de envío" onChange={(e) => store.setShipping({ zona: e.target.value })}>
+                      <option value="">{zonasLista !== envio.zonas ? "Tu CP abarca varias zonas: elegí" : "Elegí tu localidad"}</option>
+                      {zonasLista.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}
+                    </select>
                   </div>
                 )}
                 <p className="shipping-zona-nota">El costo de envío puede variar según la zona de destino.</p>
@@ -1966,6 +1973,24 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
       </aside>
     </React.Fragment>
   );
+}
+
+// =====================================================================
+// ZONA DE ENVÍO SEGÚN EL CÓDIGO POSTAL
+// =====================================================================
+// Cada vez que cambia el CP elige la zona sola, con los CP cargados en cada zona
+// (Descuentos → Envíos). Si el CP abarca varias zonas deja elegir solo entre
+// esas; si ninguna lo tiene, es "Resto de la provincia / país". La clienta
+// siempre puede cambiarla a mano. Devuelve las zonas a mostrar en la lista.
+function useZonaPorCP(cp, zonas, zonaActual, setZona) {
+  const coinciden = useMemo(() => zonasPorCP(cp, zonas), [cp, zonas]);
+  useEffect(() => {
+    if (!coinciden) return;
+    if (coinciden.length === 0) setZona("otra");
+    // Varias: queda la elegida si es una de esas; si no, la primera (la principal del CP).
+    else if (!coinciden.some((z) => z.id === zonaActual)) setZona(coinciden[0].id);
+  }, [cp]); // eslint-disable-line react-hooks/exhaustive-deps
+  return coinciden && coinciden.length > 1 ? coinciden : zonas;
 }
 
 // =====================================================================

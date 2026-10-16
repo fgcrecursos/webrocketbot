@@ -31,23 +31,23 @@
     gratisDomicilioDesde: 280000,
     costoSucursal:        7500,
     zonas: [
-      { id: "mendoza-ciudad",        label: "Ciudad de Mendoza",                                          costo: 3000 },
-      { id: "godoy-cruz",            label: "Godoy Cruz",                                                 costo: 3000 },
-      { id: "las-heras",             label: "Las Heras (Centro y El Plumerillo)",                         costo: 3500 },
-      { id: "las-heras-algarrobal",  label: "Las Heras (Algarrobal, Panquegua, Borboll\u00f3n)",                costo: 4000 },
-      { id: "guaymallen",            label: "Guaymall\u00e9n (Centro y Villanueva)",                           costo: 3500 },
-      { id: "guaymallen-corralitos", label: "Guaymall\u00e9n (Corralitos, Rodeo de la Cruz, Corralitos)",       costo: 4000 },
-      { id: "guaymallen-el-sauce",   label: "Guaymall\u00e9n (El Sauce)",                                       costo: 4500 },
-      { id: "maipu",                 label: "Maip\u00fa (Centro)",                                              costo: 3500 },
-      { id: "maipu-gutierrez",       label: "Maip\u00fa (Guti\u00e9rrez)",                                           costo: 3500 },
-      { id: "maipu-barrancas",       label: "Maip\u00fa (Barrancas)",                                           costo: 4000 },
-      { id: "maipu-coquimbito",      label: "Maip\u00fa (Coquimbito)",                                          costo: 4000 },
-      { id: "lujan",                 label: "Luj\u00e1n de Cuyo (Centro)",                                     costo: 4000 },
-      { id: "lujan-carrodilla",      label: "Luj\u00e1n de Cuyo (Carrodilla)",                                 costo: 3500 },
-      { id: "lujan-chacras",         label: "Luj\u00e1n de Cuyo (Chacras)",                                    costo: 4000 },
-      { id: "lujan-vistalba",        label: "Luj\u00e1n de Cuyo (Vistalba, Mayor Drummond)",                   costo: 4500 },
-      { id: "perdriel",              label: "Perdriel",                                                    costo: 4500 },
-      { id: "otra",                  label: "Resto de la provincia / pa\u00eds",                                costo: 8800 },
+      { id: "mendoza-ciudad",        label: "Ciudad de Mendoza",                                          costo: 3000, cps: ["5500", "5502"] },
+      { id: "godoy-cruz",            label: "Godoy Cruz",                                                 costo: 3000, cps: ["5501", "5503", "5504", "5547"] },
+      { id: "las-heras",             label: "Las Heras (Centro y El Plumerillo)",                         costo: 3500, cps: ["5539", "5540", "5541", "5542"] },
+      { id: "las-heras-algarrobal",  label: "Las Heras (Algarrobal, Panquegua, Borboll\u00f3n)",                costo: 4000, cps: ["5539", "5541"] },
+      { id: "guaymallen",            label: "Guaymall\u00e9n (Centro y Villanueva)",                           costo: 3500, cps: ["5519", "5521", "5523", "5526"] },
+      { id: "guaymallen-corralitos", label: "Guaymall\u00e9n (Corralitos, Rodeo de la Cruz, Corralitos)",       costo: 4000, cps: ["5525", "5527"] },
+      { id: "guaymallen-el-sauce",   label: "Guaymall\u00e9n (El Sauce)",                                       costo: 4500, cps: [] },
+      { id: "maipu",                 label: "Maip\u00fa (Centro)",                                              costo: 3500, cps: ["5515", "5516"] },
+      { id: "maipu-gutierrez",       label: "Maip\u00fa (Guti\u00e9rrez)",                                           costo: 3500, cps: ["5511"] },
+      { id: "maipu-barrancas",       label: "Maip\u00fa (Barrancas)",                                           costo: 4000, cps: ["5517"] },
+      { id: "maipu-coquimbito",      label: "Maip\u00fa (Coquimbito)",                                          costo: 4000, cps: ["5513", "5522"] },
+      { id: "lujan",                 label: "Luj\u00e1n de Cuyo (Centro)",                                     costo: 4000, cps: ["5507"] },
+      { id: "lujan-carrodilla",      label: "Luj\u00e1n de Cuyo (Carrodilla)",                                 costo: 3500, cps: ["5505"] },
+      { id: "lujan-chacras",         label: "Luj\u00e1n de Cuyo (Chacras)",                                    costo: 4000, cps: ["5505", "5528"] },
+      { id: "lujan-vistalba",        label: "Luj\u00e1n de Cuyo (Vistalba, Mayor Drummond)",                   costo: 4500, cps: ["5507", "5508", "5509", "5534"] },
+      { id: "perdriel",              label: "Perdriel",                                                    costo: 4500, cps: ["5509", "5544"] },
+      { id: "otra",                  label: "Resto de la provincia / pa\u00eds",                                costo: 8800, cps: [] },
     ],
   };
   // Config de env\u00edo efectiva: lo guardado en el panel, completado con los
@@ -55,7 +55,13 @@
   function envioDe(config) {
     const e = (config && config.envio) || {};
     const num = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d);
-    const zonas = Array.isArray(e.zonas) && e.zonas.length ? e.zonas : ENVIO_DEFAULT.zonas;
+    // Una zona guardada antes de que existieran los códigos postales toma los de
+    // fábrica de la zona con el mismo id.
+    const zonas = (Array.isArray(e.zonas) && e.zonas.length ? e.zonas : ENVIO_DEFAULT.zonas).map((z) => {
+      if (Array.isArray(z.cps)) return z;
+      const fab = ENVIO_DEFAULT.zonas.find((d) => d.id === z.id);
+      return { ...z, cps: fab ? fab.cps : [] };
+    });
     return {
       gratisSucursalDesde:  num(e.gratisSucursalDesde,  ENVIO_DEFAULT.gratisSucursalDesde),
       gratisDomicilioDesde: num(e.gratisDomicilioDesde, ENVIO_DEFAULT.gratisDomicilioDesde),
@@ -65,6 +71,14 @@
   }
   function zonaEnvio(zonaId, zonas = ENVIO_DEFAULT.zonas) {
     return zonas.find((z) => z.id === zonaId) || zonas.find((z) => z.id === "otra");
+  }
+  // Zonas que corresponden a un código postal (acepta 5500 o M5500ABC).
+  // null = CP incompleto; [] = ninguna zona lo tiene cargado, o sea "Resto de
+  // la provincia / país"; más de una = el CP abarca varias zonas y elige la clienta.
+  function zonasPorCP(cp, zonas = ENVIO_DEFAULT.zonas) {
+    const m = String(cp || "").trim().match(/^[a-z]?(\d{4})/i);
+    if (!m) return null;
+    return zonas.filter((z) => z.id !== "otra" && (z.cps || []).includes(m[1]));
   }
 
   function getPricingTier(subtotal, gratisSucursalDesde = ENVIO_DEFAULT.gratisSucursalDesde) {
@@ -173,7 +187,7 @@
 
   Object.assign(g, {
     MEDIOS_PAGO, cobraPorMP, medioLabel, MEDIOS_PAGO_DEFAULT, mediosElegidos, mediosDisponibles,
-    T_MAYORISTA, T_DISTRIBUIDOR, ENVIO_DEFAULT, envioDe, zonaEnvio, getPricingTier,
+    T_MAYORISTA, T_DISTRIBUIDOR, ENVIO_DEFAULT, envioDe, zonaEnvio, zonasPorCP, getPricingTier,
     MIN_PEDIDO, DESC_PCT, isWholesaleClient, priceForClient, motivoCuponInvalido, calcularPedido,
   });
 })(typeof window !== "undefined" ? window : globalThis);
