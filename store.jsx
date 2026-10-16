@@ -2102,7 +2102,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   // Se enciende desde el panel (Configuración) cuando las funciones de cobro
   // están deployadas; apagado, el checkout es el de siempre por WhatsApp.
   const mpActivo = !!store.config.mercadoPagoActivo;
-  const mediosVisibles = MEDIOS_PAGO.filter((m) => mpActivo || !m.mp);
+  const mediosVisibles = mediosDisponibles(store.config, mpActivo);
   const datosTransferencia = {
     alias: store.config.transferAlias || "SOMOS.SETAS",
     cbu: store.config.transferCbu || "", titular: store.config.transferTitular || "", banco: store.config.transferBanco || "",

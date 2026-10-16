@@ -3945,7 +3945,7 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
       { ok: funciones ? !!(mpEst && mpEst.valido) : null, t: "Mercado Pago acepta el token",
         d: mpEst?.valido ? `Cuenta ${mpEst.cuenta || ""} · modo ${mpEst.modo === "prueba" ? "de prueba" : "producción"}` : "Se prueba solo cuando la función está deployada y el token cargado." },
       { ok: cargado("mp_public_key"), t: "Public Key cargada", d: "Para que la clienta pague con tarjeta ahí mismo en la tienda. Sin ella, la tarjeta se paga en la página de Mercado Pago." },
-      { ok: !!(form.transferAlias || "").trim(), t: "Alias para transferencias", d: "Sin alias, la clienta que elige transferencia no sabe a dónde pagar." },
+      { ok: !mediosElegidos(form).includes("transferencia") || !!(form.transferAlias || "").trim(), t: "Alias para transferencias", d: "Sin alias, la clienta que elige transferencia no sabe a dónde pagar." },
       { ok: !!form.mercadoPagoActivo, t: "Cobro con Mercado Pago encendido", d: "El último paso, después de probar con un pedido chico." },
     ]},
     { grupo: "Envíos con Andreani", items: [
@@ -3979,6 +3979,28 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
       />
       {form.mercadoPagoActivo ? "Encendido: la tienda cobra con Mercado Pago" : "Apagado: los pedidos se coordinan solo por WhatsApp"}
     </label>
+  );
+
+  const mediosOn = mediosElegidos(form);
+  const panelMedios = (
+    <div>
+      {nota(<>Los que pasan por Mercado Pago solo se ven con el cobro encendido. «Mercado Pago» abre su página de pago, donde la clienta elige ahí cómo pagar.</>)}
+      {MEDIOS_PAGO.map((m) => (
+        <label key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", fontSize: 13, margin: "0 0 10px" }}>
+          <input
+            type="checkbox"
+            checked={mediosOn.includes(m.id)}
+            onChange={(e) => {
+              const lista = MEDIOS_PAGO.map((x) => x.id)
+                .filter((id) => (id === m.id ? e.target.checked : mediosOn.includes(id)));
+              update("mediosPago", lista); store.setConfig((prev) => ({ ...prev, mediosPago: lista }));
+            }}
+            style={{ cursor: "pointer", width: "auto" }}
+          />
+          {m.label}{m.detalle ? ` (${m.detalle})` : ""}
+        </label>
+      ))}
+    </div>
   );
 
   return (
@@ -4080,6 +4102,9 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
           )}
           {subtitulo("Cobrar con Mercado Pago en la tienda")}
           {panelMpInterruptor}
+          <div style={{ height: 18 }}></div>
+          {subtitulo("Medios de pago que ve la clienta")}
+          {panelMedios}
         </div>
       </div>
 
