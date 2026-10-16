@@ -633,17 +633,80 @@ function useStore() {
   // Se re-ejecuta cuando `auth` cambia: al iniciar sesión, se cargan; al cerrarla,
   // se limpian de memoria. Esto permite restringir la lectura de ss_orders a
   // usuarios autenticados en el RLS sin dejar el panel sin datos.
+  //
+  // Varias computadoras trabajan a la vez, así que la lista se mantiene al día
+  // sola: Realtime de Postgres sobre ss_orders (alta, cambio y borrado, venga de
+  // otro panel, de la tienda o de una función) y, de respaldo, una relectura
+  // completa al volver a la pestaña. `estadoBaseRef` guarda el último estado que
+  // la base confirmó para cada pedido: persistOrder lo usa para no pisar un
+  // pedido que otra computadora anuló, avanzó o eliminó.
+  const estadoBaseRef = useRef(new Map());
+  const filaAPedido = (r) => ({ ...(r.data || {}), status: r.status, id: r.id, ts: r.ts });
+
+  // PostgREST devuelve hasta 1000 filas por pedido: se trae de a tandas.
+  const leerTodosLosPedidos = useCallback(async () => {
+    const TANDA = 1000;
+    let todas = [];
+    for (let desde = 0; ; desde += TANDA) {
+      const { data, error } = await window.sb.from("ss_orders").select("*")
+        .order("ts", { ascending: false }).order("id").range(desde, desde + TANDA - 1);
+      if (error) throw error;
+      todas = todas.concat(data || []);
+      if (!data || data.length < TANDA) return todas;
+    }
+  }, []);
+
   useEffect(() => {
-    if (!auth) { setOrdersState([]); ordersRef.current = []; return; }
-    window.sb.from("ss_orders").select("*").order("ts", { ascending: false })
-      .then(({ data: ordersRows, error: ordErr }) => {
-        if (!ordErr && ordersRows) {
-          setOrdersState(ordersRows.map((r) => ({ ...r.data, status: r.status, id: r.id, ts: r.ts })));
-        } else if (ordErr) {
-          console.error("❌ Error cargando pedidos:", ordErr.message);
+    if (!auth) { setOrdersState([]); ordersRef.current = []; estadoBaseRef.current = new Map(); return; }
+    let vivo = true;
+    let ultimaLectura = 0;
+    const cargar = () => {
+      ultimaLectura = Date.now();
+      return leerTodosLosPedidos()
+        .then((filas) => {
+          if (!vivo) return;
+          estadoBaseRef.current = new Map(filas.map((r) => [r.id, r.status]));
+          commitOrders(filas.map(filaAPedido));
+        })
+        .catch((err) => console.error("❌ Error cargando pedidos:", err?.message || err));
+    };
+    cargar();
+
+    const ch = window.sb
+      .channel("ss_orders_live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "ss_orders" }, ({ eventType, new: fila, old }) => {
+        if (eventType === "DELETE") {
+          const id = old?.id;
+          if (!id) return;
+          estadoBaseRef.current.delete(id);
+          commitOrders(ordersRef.current.filter((o) => o.id !== id));
+          return;
         }
-      });
-  }, [auth]);
+        if (!fila?.id) return;
+        estadoBaseRef.current.set(fila.id, fila.status);
+        const pedido = filaAPedido(fila);
+        const lista = ordersRef.current;
+        commitOrders(lista.some((o) => o.id === fila.id)
+          ? lista.map((o) => (o.id === fila.id ? pedido : o))
+          : [pedido, ...lista].sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0)));
+      })
+      .subscribe();
+
+    // Respaldo por si Realtime se cortó (la PC se suspendió, se cayó la red):
+    // al volver a la pestaña se relee todo, como mucho una vez cada 20 s.
+    const alVolver = () => {
+      if (document.visibilityState === "hidden" || Date.now() - ultimaLectura < 20000) return;
+      cargar();
+    };
+    window.addEventListener("visibilitychange", alVolver);
+    window.addEventListener("focus", alVolver);
+    return () => {
+      vivo = false;
+      window.sb.removeChannel(ch);
+      window.removeEventListener("visibilitychange", alVolver);
+      window.removeEventListener("focus", alVolver);
+    };
+  }, [auth]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- Avisos por mail al cliente (ss_order_emails) ----------
   // Registro de qué se le avisó a cada cliente y cuándo. Se lee para pintar el
@@ -749,11 +812,46 @@ function useStore() {
   // Devuelve una promesa que SIEMPRE resuelve a { ok, error }: quien guarde algo
   // que no se puede perder (una nota de crédito) puede esperarla y recién ahí
   // avisar que salió bien, en vez de asumirlo.
-  const persistOrder = (order, { onError, onOk } = {}) => {
-    return window.sb.from("ss_orders")
-      .upsert({ id: order.id, ts: order.ts, status: order.status || "nuevo", data: { ...order, status: order.status || "nuevo" } })
-      .then(({ error }) => {
+  //
+  // Con varias computadoras abiertas, un guardado hecho sobre una copia vieja no
+  // puede revivir un pedido: si la base ya no tiene el estado que esta pantalla
+  // conocía (otra PC lo anuló o lo avanzó) o el pedido ya no existe (lo
+  // eliminaron), NO se escribe; se avisa y la pantalla toma lo que dice la base.
+  // Los guardados de un mismo pedido van en fila, para que el segundo no choque
+  // con el estado que acaba de escribir el primero.
+  const colaPedidosRef = useRef(new Map());
+  const persistOrder = (order, opciones = {}) => {
+    const previa = colaPedidosRef.current.get(order.id) || Promise.resolve();
+    const esta = previa.then(() => escribirPedido(order, opciones));
+    colaPedidosRef.current.set(order.id, esta);
+    return esta;
+  };
+  const escribirPedido = (order, { onError, onOk } = {}) => {
+    const status = order.status || "nuevo";
+    const fila = { id: order.id, ts: order.ts, status, data: { ...order, status } };
+    const conocido = estadoBaseRef.current.get(order.id);
+    // Un pedido que esta pantalla nunca vio en la base (recién creado acá) se inserta como siempre.
+    const escritura = conocido === undefined
+      ? window.sb.from("ss_orders").upsert(fila).select("id")
+      : (conocido === null
+          ? window.sb.from("ss_orders").update(fila).eq("id", order.id).is("status", null)
+          : window.sb.from("ss_orders").update(fila).eq("id", order.id).eq("status", conocido)).select("id");
+    return escritura
+      .then(async ({ data, error }) => {
         if (error) { console.error("❌ Error guardando pedido:", error.message); onError && onError(error); return { ok: false, error }; }
+        if (conocido !== undefined && !(data && data.length)) {
+          const { data: real } = await window.sb.from("ss_orders").select("*").eq("id", order.id).maybeSingle();
+          const motivo = !real
+            ? `El pedido ${order.id} fue eliminado desde otra computadora. No se guardó el cambio.`
+            : `El pedido ${order.id} cambió desde otra computadora (ahora está "${real.status}"). No se guardó el cambio: revisalo y volvé a hacerlo si corresponde.`;
+          if (real) { estadoBaseRef.current.set(real.id, real.status); commitOrders(ordersRef.current.map((o) => (o.id === real.id ? filaAPedido(real) : o))); }
+          else { estadoBaseRef.current.delete(order.id); commitOrders(ordersRef.current.filter((o) => o.id !== order.id)); }
+          alert("⚠️ " + motivo);
+          const error = { message: motivo, conflicto: true };
+          onError && onError(error);
+          return { ok: false, error };
+        }
+        estadoBaseRef.current.set(order.id, status);
         console.log("✅ Pedido guardado:", order.id); onOk && onOk(); return { ok: true };
       })
       // Sin este catch, un fallo de red (no un error de Postgrest sino un reject de
@@ -871,7 +969,7 @@ function useStore() {
     if (!base) { console.error("❌ Remito: pedido no encontrado en estado local:", id); return; }
     const updated = { ...base, ...orderOverrides, remito: remitoData };
     commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
-    persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar el remito en el servidor. Revisá tu conexión.") });
+    persistOrder(updated, { onError: (e) => e?.conflicto || alert("⚠️ No se pudo guardar el remito en el servidor. Revisá tu conexión.") });
   }, []);
 
   // updateCustomerInfo: los clientes no viven en una tabla propia — se derivan de los
@@ -890,7 +988,8 @@ function useStore() {
     });
     commitOrders(next);
     let failed = 0;
-    touched.forEach((o) => persistOrder(o, { onError: () => {
+    touched.forEach((o) => persistOrder(o, { onError: (e) => {
+      if (e?.conflicto) return;
       failed++;
       if (failed === 1) alert("⚠️ No se pudieron guardar todos los pedidos del cliente. Revisá tu conexión y reintentá.");
     } }));
@@ -905,7 +1004,7 @@ function useStore() {
     if (!base) { console.error("❌ patchOrder: pedido no encontrado en estado local:", id); return; }
     const updated = { ...base, ...patch };
     commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
-    persistOrder(updated, { onError: () => alert("⚠️ No se pudo guardar el cambio en el servidor. Revisá tu conexión.") });
+    persistOrder(updated, { onError: (e) => e?.conflicto || alert("⚠️ No se pudo guardar el cambio en el servidor. Revisá tu conexión.") });
   }, []);
 
   // Cambio que ya guardó el servidor (p. ej. la función andreani): solo se refleja en
@@ -927,7 +1026,7 @@ function useStore() {
     }
     const updated = { ...base, ...paymentData };
     commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
-    return persistOrder(updated, { onError: () => alert("⚠️ No se pudieron guardar los pagos en el servidor. Revisá tu conexión.") });
+    return persistOrder(updated, { onError: (e) => e?.conflicto || alert("⚠️ No se pudieron guardar los pagos en el servidor. Revisá tu conexión.") });
   }, []);
 
   // updateOrderCreditNotes: guarda las notas de crédito emitidas dentro del pedido.

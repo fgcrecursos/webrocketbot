@@ -4,6 +4,57 @@
 
 const { useState: useStateA, useEffect: useEffectA, useMemo: useMemoA, useRef: useRefA } = React;
 
+// ---------- Paginado: las listas largas se ven de a 50 ----------
+// usePaginado(lista, clave) corta la lista en páginas; `clave` son los filtros
+// de la sección: si cambian, vuelve a la página 1. Si la lista se achica (un
+// pedido que se anuló en otra computadora) la página se ajusta sola. Exportar,
+// seleccionar todos y los totales siguen usando la lista completa.
+const POR_PAGINA = 50;
+function usePaginado(lista, clave = "") {
+  const [pagina, setPagina] = useStateA(1);
+  useEffectA(() => { setPagina(1); }, [clave]);
+  const total = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
+  const actual = Math.min(pagina, total);
+  return {
+    visibles: lista.slice((actual - 1) * POR_PAGINA, actual * POR_PAGINA),
+    pagina: actual, total, cantidad: lista.length, setPagina,
+  };
+}
+// Barra de páginas: "51–100 de 748" y los números, con … cuando son muchas.
+function Paginador({ pag, style }) {
+  const ref = useRefA(null);
+  if (pag.cantidad <= POR_PAGINA) return null;
+  const ir = (n) => {
+    pag.setPagina(n);
+    // Vuelve al principio de la lista: sube las cajas con scroll propio que la
+    // contienen y lleva la página hasta el panel.
+    for (let el = ref.current && ref.current.parentElement; el && el !== document.body; el = el.parentElement) {
+      if (el.scrollTop > 0) el.scrollTop = 0;
+    }
+    const panel = ref.current && (ref.current.closest(".panel") || ref.current.parentElement);
+    if (panel && panel.getBoundingClientRect().top < 0) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const nums = [];
+  for (let n = 1; n <= pag.total; n++) {
+    if (n === 1 || n === pag.total || Math.abs(n - pag.pagina) <= 2) nums.push(n);
+    else if (nums[nums.length - 1] !== "…") nums.push("…");
+  }
+  const desde = (pag.pagina - 1) * POR_PAGINA + 1;
+  const hasta = Math.min(pag.pagina * POR_PAGINA, pag.cantidad);
+  return (
+    <div ref={ref} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "14px 16px", ...style }}>
+      <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{desde}–{hasta} de {pag.cantidad}</span>
+      <nav className="chip-row" aria-label="Páginas" style={{ gap: 6 }}>
+        <button type="button" className="chip" disabled={pag.pagina === 1} onClick={() => ir(pag.pagina - 1)} aria-label="Página anterior">‹</button>
+        {nums.map((n, i) => n === "…"
+          ? <span key={"g" + i} style={{ alignSelf: "center", color: "var(--ink-3)" }}>…</span>
+          : <button key={n} type="button" className={"chip" + (n === pag.pagina ? " is-active" : "")} aria-current={n === pag.pagina ? "page" : undefined} onClick={() => ir(n)}>{n}</button>)}
+        <button type="button" className="chip" disabled={pag.pagina === pag.total} onClick={() => ir(pag.pagina + 1)} aria-label="Página siguiente">›</button>
+      </nav>
+    </div>
+  );
+}
+
 // Quién puede hacer qué ya no se decide por email fijo: sale de la tabla ss_users
 // y del catálogo de permisos de permissions.js (store.can("…")).
 
@@ -481,6 +532,7 @@ function AdminProducts({ store }) {
     if (search && !searchNormalize(p.name).includes(searchNormalize(search))) return false;
     return true;
   });
+  const pagProductos = usePaginado(filtered, JSON.stringify([filter, search]));
 
   const handleDelete = (id) => {
     if (confirm("¿Eliminar este producto del catálogo?")) {
@@ -545,7 +597,7 @@ function AdminProducts({ store }) {
             </tr>
           </thead>
           <tbody>
-            {filtered.map((p) => {
+            {pagProductos.visibles.map((p) => {
               const cat = window.SS_CATEGORIES.find((c) => c.id === p.category)?.name;
               const min = Math.min(...p.presentations.map((pr) => pr.price));
               return (
@@ -589,6 +641,7 @@ function AdminProducts({ store }) {
             )}
           </tbody>
         </table>
+          <Paginador pag={pagProductos}/>
         </div>
       </div>
 
@@ -3431,15 +3484,17 @@ function AdminOrders({ store }) {
     return next;
   });
 
-  const allVisibleSelected = filtered.length > 0 && filtered.every((o) => selectedIds.has(o.id));
+  // De a 50; "seleccionar todos" marca los de la página que se está viendo.
+  const pag = usePaginado(filtered, JSON.stringify([filter, periodo, tipoCliente, search]));
+  const allVisibleSelected = pag.visibles.length > 0 && pag.visibles.every((o) => selectedIds.has(o.id));
   const toggleSelectAll = () => setSelectedIds((prev) => {
     if (allVisibleSelected) {
       const next = new Set(prev);
-      filtered.forEach((o) => next.delete(o.id));
+      pag.visibles.forEach((o) => next.delete(o.id));
       return next;
     }
     const next = new Set(prev);
-    filtered.forEach((o) => next.add(o.id));
+    pag.visibles.forEach((o) => next.add(o.id));
     return next;
   });
 
@@ -3571,7 +3626,7 @@ function AdminOrders({ store }) {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((o) => {
+              {pag.visibles.map((o) => {
                 const esNuevo = (o.status || "nuevo") === "nuevo";
                 const esAnulado = o.status === "anulado";
                 const esConfirmado = o.status === "confirmado";
@@ -3697,6 +3752,7 @@ function AdminOrders({ store }) {
           </table>
           </div>
         )}
+        {filtered.length > 0 && <Paginador pag={pag}/>}
       </div>
 
       {/* Remito desde pedido. Entregado o anulado → solo lectura: se ve completo,
@@ -5623,6 +5679,7 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
   const puedeEditarRemito = store.can("pedidos.editar");
 
   const orders = useMemoA(() => [...(customer.orders || [])].sort((a, b) => b.ts - a.ts), [customer.orders]);
+  const pagFicha = usePaginado(orders, customer.key || "");
   const remitoOrder = remitoOrderId ? store.orders.find((o) => o.id === remitoOrderId) : null;
 
   // Qué compra este cliente: top 5 productos por unidades, sumando todos sus pedidos.
@@ -5769,7 +5826,7 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
                 </tr>
               </thead>
               <tbody>
-                {orders.map((o) => {
+                {pagFicha.visibles.map((o) => {
                   const total = Number(o.total) || 0;
                   const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto) || 0), 0);
                   const saldo = total - paid;
@@ -5798,6 +5855,7 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
                 })}
               </tbody>
             </table>
+              <Paginador pag={pagFicha}/>
           </div>
         )}
       </div>
@@ -5913,10 +5971,12 @@ function AdminClientes({ store }) {
     if (next.has(key)) next.delete(key); else next.add(key);
     return next;
   });
-  const allVisibleSelected = filtered.length > 0 && filtered.every(c => selectedKeys.has(c.key));
+  // De a 50; "seleccionar todos" marca los de la página que se está viendo.
+  const pag = usePaginado(filtered, JSON.stringify([search, fCategoria, fTag, fSaldo, fEstado, orden, periodo]));
+  const allVisibleSelected = pag.visibles.length > 0 && pag.visibles.every(c => selectedKeys.has(c.key));
   const toggleAll = () => setSelectedKeys(prev => {
-    if (allVisibleSelected) { const n = new Set(prev); filtered.forEach(c => n.delete(c.key)); return n; }
-    const n = new Set(prev); filtered.forEach(c => n.add(c.key)); return n;
+    if (allVisibleSelected) { const n = new Set(prev); pag.visibles.forEach(c => n.delete(c.key)); return n; }
+    const n = new Set(prev); pag.visibles.forEach(c => n.add(c.key)); return n;
   });
 
   const exportSelected = () => {
@@ -6031,7 +6091,7 @@ function AdminClientes({ store }) {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map(c => (
+                {pag.visibles.map(c => (
                   <tr
                     key={c.key}
                     onClick={() => setDetailKey(detailKey === c.key ? null : c.key)}
@@ -6108,6 +6168,7 @@ function AdminClientes({ store }) {
             </table>
           </div>
         )}
+        <Paginador pag={pag}/>
       </div>
 
       {/* Ficha del cliente seleccionado: datos, estado de cuenta e historial */}
@@ -6172,6 +6233,7 @@ function AdminCuentaCorriente({ store }) {
       return true;
     });
   }, [customers, filterSaldo, periodoBounds, search]);
+  const pagCC = usePaginado(filteredCustomers, JSON.stringify([filterSaldo, periodo, search]));
 
   const selectedCustomer = customers.find(c => c.key === selectedCustomerKey);
 
@@ -6245,7 +6307,7 @@ function AdminCuentaCorriente({ store }) {
           <div style={{ borderRight: selectedCustomer ? "1px solid var(--line)" : "none", overflowY: "auto", maxHeight: 600 }}>
             {filteredCustomers.length === 0 ? (
               <div style={{ padding: 40, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Sin clientes para mostrar.</div>
-            ) : filteredCustomers.map(c => (
+            ) : pagCC.visibles.map(c => (
               <button
                 key={c.key}
                 onClick={() => setSelectedCustomerKey(c.key)}
@@ -6280,6 +6342,7 @@ function AdminCuentaCorriente({ store }) {
                 )}
               </button>
             ))}
+            <Paginador pag={pagCC} style={{ padding: "12px 14px" }}/>
           </div>
 
           {selectedCustomer && (
@@ -6676,6 +6739,7 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
       .filter(o => enPeriodo(o.ts, periodoBounds))
       .sort((a, b) => b.ts - a.ts);
   }, [customer.orders, periodoBounds]);
+  const pagCuenta = usePaginado(orders, JSON.stringify([customer.key, periodoBounds]));
 
   const paymentOrder = paymentOrderId ? store.orders.find(o => o.id === paymentOrderId) : null;
   const creditNoteOrder = creditNoteOrderId ? store.orders.find(o => o.id === creditNoteOrderId) : null;
@@ -6975,7 +7039,7 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
               <th>Estado</th><th></th>
             </tr></thead>
             <tbody>
-              {orders.map(o => {
+              {pagCuenta.visibles.map(o => {
                 const total = Number(o.total) || 0;
                 const paid = (o.payments || []).reduce((s, p) => s + (Number(p.monto)||0), 0);
                 const saldo = total - paid;
@@ -7045,6 +7109,7 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
               })}
             </tbody>
           </table>
+              <Paginador pag={pagCuenta}/>
         </div>
       )}
 
@@ -8863,6 +8928,7 @@ function FacturacionCobros({ store, periodoCtl, onVerResumen }) {
         .some((v) => searchNormalize(v).includes(q));
     });
   }, [todos, bounds, metodoF, claseF, origenF, search]);
+  const pagCobros = usePaginado(filtrados, JSON.stringify([bounds, metodoF, claseF, origenF, search]));
 
   const resumen = useMemoA(() => {
     // Un cobro de un remito anulado se sigue viendo (existió), pero no suma:
@@ -8892,6 +8958,8 @@ function FacturacionCobros({ store, periodoCtl, onVerResumen }) {
     });
     return { monto, remitos, viejos, montoViejo };
   }, [store.orders, bounds]);
+  const pagAnteriores = usePaginado(data.cobrosAnteriores, JSON.stringify(bounds));
+  const pagRemitos = usePaginado(data.remitos, JSON.stringify(bounds));
 
   const filtrosActivos = [];
   if (periodoActivo) filtrosActivos.push(periodoLabel);
@@ -9023,7 +9091,7 @@ function FacturacionCobros({ store, periodoCtl, onVerResumen }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtrados.map((c) => {
+                  {pagCobros.visibles.map((c) => {
                     const atrasado = cobroAtrasado(c, bounds);
                     return (
                       <tr key={c.key}>
@@ -9076,6 +9144,7 @@ function FacturacionCobros({ store, periodoCtl, onVerResumen }) {
                   )}
                 </tfoot>
               </table>
+              <Paginador pag={pagCobros}/>
             </div>
           )}
         </div>
@@ -9789,7 +9858,7 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
                   <tr><th>Fecha del cobro</th><th>Cliente</th><th>Remito</th><th>Fecha del remito</th><th>Método</th><th style={{ textAlign: "right" }}>Monto</th></tr>
                 </thead>
                 <tbody>
-                  {data.cobrosAnteriores.map((c) => (
+                  {pagAnteriores.visibles.map((c) => (
                     <tr key={c.key}>
                       <td className="mono" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{new Date(c.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" })}</td>
                       <td style={{ fontSize: 12 }}>{c.cliente || "—"}</td>
@@ -9804,6 +9873,7 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
                   ))}
                 </tbody>
               </table>
+              <Paginador pag={pagAnteriores}/>
             </div>
           </div>
         </div>
@@ -9832,7 +9902,7 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.remitos.map(r => (
+                  {pagRemitos.visibles.map(r => (
                     <tr
                       key={r.id}
                       onClick={puedeVerRemito ? () => setRemitoId(r.id) : undefined}
@@ -9866,6 +9936,7 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
                   </tr>
                 </tfoot>
               </table>
+              <Paginador pag={pagRemitos}/>
             </div>
           )}
         </div>
@@ -10547,6 +10618,7 @@ function AdminVentas({ store }) {
       return partes.every((p) => texto.includes(p));
     });
   }, [data.ranking, busqueda]);
+  const pagRanking = usePaginado(rankingVisible, JSON.stringify([bounds, agrupar, busqueda]));
 
   const exportar = () => {
     const filas = data.ranking.map((r, i) => `
@@ -10655,7 +10727,7 @@ function AdminVentas({ store }) {
                 </tr>
               </thead>
               <tbody>
-                {rankingVisible.map((r) => (
+                {pagRanking.visibles.map((r) => (
                   <tr key={r.nombre + r.pres}>
                     <td style={{ color: "var(--ink-3)" }}>{r.puesto}</td>
                     <td>
@@ -10683,6 +10755,7 @@ function AdminVentas({ store }) {
               </tbody>
             </table>
           )}
+          <Paginador pag={pagRanking}/>
         </div>
       </div>
 
