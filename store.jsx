@@ -825,9 +825,35 @@ function useStore() {
     const updated = { ...base, status };
     commitOrders(ordersRef.current.map((o) => o.id === id ? updated : o));
     persistOrder(updated, {
-      onOk: () => { if (avisar) sendOrderEmail(id, status, { tracking }); },
+      onOk: () => {
+        if (avisar) sendOrderEmail(id, status, { tracking });
+        // Confirmado a mano (pedido por WhatsApp): mismo envío automático que el
+        // pago por Mercado Pago. Retroceder y desanular llegan con avisar=false.
+        if (avisar && (status === "confirmado" || status === "preparacion") && !base.andreani?.pedidoId) envioAndreaniAuto(id);
+      },
     });
   }, [sendOrderEmail]);
+
+  // Le pide a la función andreani que cree el envío si el interruptor está
+  // encendido y el pedido sale por Andreani (lo decide el servidor). Lo que
+  // guarda se refleja en pantalla para que el próximo guardado del pedido no lo
+  // pise. Nunca lanza: es un efecto secundario del cambio de estado.
+  const envioAndreaniAuto = async (id) => {
+    try {
+      const { data: sess } = await window.sb.auth.getSession();
+      const token = sess?.session?.access_token;
+      if (!token) return;
+      const res = await fetch(`${window.SB_URL}/functions/v1/andreani`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${token}`, "apikey": window.SB_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ accion: "auto", orderId: id }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (out?.andreani) commitOrders(ordersRef.current.map((o) => o.id === id ? { ...o, andreani: out.andreani } : o));
+    } catch (err) {
+      console.error("❌ Envío automático Andreani:", err?.message || err);
+    }
+  };
 
   // deleteOrder: elimina un pedido específico
   const deleteOrder = useCallback((id) => {

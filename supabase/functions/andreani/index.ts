@@ -16,6 +16,9 @@
 //   { accion: "etiqueta", orderId, pedido? } → solo superadmin. Busca el
 //     número de seguimiento (existe cuando el envío se pagó en el portal) y
 //     devuelve la etiqueta en PDF.
+//   { accion: "auto", orderId } → cualquier usuario del panel, al confirmar un
+//     pedido a mano. Crea el envío solo si el interruptor andreani_auto está
+//     encendido (mismo camino que el pago confirmado por Mercado Pago).
 //   { accion: "ultimos-envios", cantidad? | pedido? | etiqueta? } → revisión
 //     desde la computadora, con el header x-revision = secreto ANDREANI_REVISION.
 //
@@ -27,7 +30,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { leerIntegraciones } from "../_shared/integraciones.ts";
 import {
-  API, cabeceras, cajaDe, cotizar, crearEnvio, guardarEnPedido, buscarSeguimiento,
+  API, cabeceras, cajaDe, cotizar, crearEnvio, envioAutomatico, guardarEnPedido, buscarSeguimiento,
   leerJson, login, num, paqueteDeItems, type Paquete,
 } from "../_shared/andreani.ts";
 
@@ -127,6 +130,26 @@ Deno.serve(async (req) => {
       ? await fetch(`${API}/Shipments/${encodeURIComponent(String(cuerpo.pedido))}`, { headers: cabeceras(sesion) })
       : await fetch(`${API}/Shipments?page=1&pageSize=${Math.min(Number(cuerpo.cantidad) || 5, 20)}`, { headers: cabeceras(sesion) });
     return json({ ok: r.ok, status: r.status, respuesta: await leerJson(r) });
+  }
+
+  // Envío automático al confirmar un pedido a mano desde el panel (pedidos por
+  // WhatsApp, sin cobro online). Lo puede pedir cualquier usuario del panel: la
+  // prueba es que con su sesión pueda leer el pedido (ss_orders está cerrada por
+  // RLS). Lo demás lo decide el servidor sobre la fila real: el estado tiene que
+  // ser confirmado o en preparación, y envioAutomatico mira el interruptor, que
+  // salga por Andreani y que no tenga envío ya.
+  if (cuerpo.accion === "auto") {
+    const orderId = String(cuerpo.orderId || "");
+    const comoUsuario = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY")!, {
+      global: { headers: { Authorization: req.headers.get("Authorization") || "" } },
+    });
+    const { data: visible } = await comoUsuario.from("ss_orders").select("id").eq("id", orderId).maybeSingle();
+    if (!visible) return json({ error: "Sin acceso a ese pedido." }, 403);
+    const { data: fila } = await db.from("ss_orders").select("status").eq("id", orderId).maybeSingle();
+    if (!["confirmado", "preparacion"].includes(fila?.status)) return json({ ok: true, omitido: "estado" });
+    await envioAutomatico(db, orderId);
+    const { data: despues } = await db.from("ss_orders").select("data").eq("id", orderId).maybeSingle();
+    return json({ ok: true, andreani: despues?.data?.andreani || null });
   }
 
   if (cuerpo.accion === "crear-envio" || cuerpo.accion === "etiqueta") {

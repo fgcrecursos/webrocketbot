@@ -3955,7 +3955,7 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
       { ok: andreani && !andreani.falla ? andreani.login.ok && !!(andreani.mendoza?.ok || andreani.caba?.ok) : false, t: "Andreani acepta la cuenta",
         d: andreani ? (andreani.falla || (andreani.login.ok ? "Inicia sesión · " + (andreani.mendoza?.ok || andreani.caba?.ok ? "cotiza bien" : "no cotiza") : andreani.login.error))
           : "Con los datos cargados, usá “Probar conexión” en Envíos con Andreani." },
-      { ok: val("andreani_auto") === "si" && cargado("andreani_auto"), t: "Envío automático al confirmar el pago",
+      { ok: val("andreani_auto") === "si" && cargado("andreani_auto"), t: "Envío automático al confirmar el pedido",
         d: "Con el interruptor de Envíos con Andreani: el envío se crea solo y queda para pagarlo en pymes.andreani.com → Ver mis envíos." },
     ]},
     { grupo: "Avisos por mail", items: [
@@ -4125,7 +4125,7 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
               <label style={{ display: "flex", alignItems: "flex-start", gap: 10, cursor: "pointer", fontSize: 13, margin: "4px 0 16px", lineHeight: 1.45 }}>
                 <input type="checkbox" checked={val("andreani_auto") === "si"} onChange={(e) => set("andreani_auto", e.target.checked ? "si" : "")}
                   style={{ cursor: "pointer", width: "auto", marginTop: 2 }}/>
-                <span><strong>Crear el envío solo cuando se confirma el pago</strong> (Mercado Pago). Vale para retiro en sucursal y
+                <span><strong>Crear el envío solo cuando se confirma el pedido</strong>: al pagarse con Mercado Pago o al pasarlo a «Confirmado» desde Pedidos. Vale para retiro en sucursal y
                   domicilio fuera de Gran Mendoza. El envío queda creado y hay que pagarlo en{" "}
                   <a href={ANDREANI_PORTAL_ENVIOS} target="_blank" rel="noopener noreferrer">pymes.andreani.com → Ver mis envíos</a>;
                   pagado, aparece el seguimiento y se baja la etiqueta desde el pedido. Se guarda con “Guardar”.</span>
