@@ -1152,7 +1152,7 @@ function Header({ store, currentRoute, onCartOpen, onSearchOpen }) {
   return (
     <React.Fragment>
       <div className="announcement">
-        Envíos a todo el país<span className="dot"></span>Pedidos por WhatsApp<span className="dot"></span>Mendoza · Argentina
+        Envíos a todo el país<span className="dot"></span>{store.config.mercadoPagoActivo ? "Pagá online con Mercado Pago" : "Pedidos por WhatsApp"}<span className="dot"></span>Mendoza · Argentina
       </div>
       <header className="header">
         <div className="container">
@@ -1530,24 +1530,36 @@ function HomePage({ store, onQuickAdd }) {
           <div className="section-header">
             <div>
               <span className="eyebrow">Cómo comprar</span>
-              <h2>Tu pedido por WhatsApp</h2>
+              <h2>{store.config.mercadoPagoActivo ? "Comprá en tres pasos" : "Tu pedido por WhatsApp"}</h2>
             </div>
           </div>
+          {/* Con el cobro encendido se paga en la tienda; apagado, el pedido se
+              coordina por WhatsApp como antes. Los textos siguen al interruptor. */}
           <div className="steps">
             <div className="step">
               <div className="num">01 / Elegí</div>
               <h3>Armá tu carrito</h3>
               <p>Navegá el catálogo, leé los beneficios de cada producto y agregá las presentaciones que necesites.</p>
             </div>
-            <div className="step">
-              <div className="num">02 / Coordiná</div>
-              <h3>Confirmá por WhatsApp</h3>
-              <p>Al finalizar, tu pedido se arma como mensaje y se envía a nuestro WhatsApp para coordinar pago y envío.</p>
-            </div>
+            {store.config.mercadoPagoActivo ? (
+              <div className="step">
+                <div className="num">02 / Pagá</div>
+                <h3>Pagá online</h3>
+                <p>Completá tus datos, elegí el envío y pagá con Mercado Pago de forma segura. Si preferís, también podés enviarnos el pedido por WhatsApp.</p>
+              </div>
+            ) : (
+              <div className="step">
+                <div className="num">02 / Coordiná</div>
+                <h3>Confirmá por WhatsApp</h3>
+                <p>Al finalizar, tu pedido se arma como mensaje y se envía a nuestro WhatsApp para coordinar pago y envío.</p>
+              </div>
+            )}
             <div className="step">
               <div className="num">03 / Recibí</div>
               <h3>Envíos a todo el país</h3>
-              <p>Despachamos a todo el país. En Mendoza coordinamos retiro o entrega según tu zona.</p>
+              <p>{store.config.mercadoPagoActivo
+                ? "Despachamos a todo el país y te avisamos por mail cada paso del pedido. En Mendoza también podés retirarlo o recibirlo según tu zona."
+                : "Despachamos a todo el país. En Mendoza coordinamos retiro o entrega según tu zona."}</p>
             </div>
           </div>
         </div>
@@ -1924,7 +1936,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
         {store.cart.length === 0 ? (
           <div className="cart-empty">
             <h4>Tu carrito está vacío</h4>
-            <p>Explorá el catálogo y agregá productos para coordinar tu pedido por WhatsApp.</p>
+            <p>{store.config.mercadoPagoActivo ? "Explorá el catálogo y agregá productos para armar tu pedido." : "Explorá el catálogo y agregá productos para coordinar tu pedido por WhatsApp."}</p>
             <a href="#catalogo" className="btn-primary" onClick={onClose} style={{marginTop: 16}}>Ir al catálogo</a>
           </div>
         ) : (
