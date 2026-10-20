@@ -27,9 +27,9 @@
   // monto plano; a domicilio var\u00eda por zona. La zona "otra" no se puede borrar:
   // es a la que cae cualquier zona que ya no exista.
   const ENVIO_DEFAULT = {
-    gratisSucursalDesde:  180000,
-    gratisDomicilioDesde: 280000,
-    costoSucursal:        7500,
+    gratisSucursalDesde:  200000,
+    gratisDomicilioDesde: 300000,
+    costoSucursal:        8800,
     zonas: [
       { id: "mendoza-ciudad",        label: "Ciudad de Mendoza",                                          costo: 3000, cps: ["5500", "5502"] },
       { id: "godoy-cruz",            label: "Godoy Cruz",                                                 costo: 3000, cps: ["5501", "5503", "5504", "5547"] },
@@ -47,7 +47,7 @@
       { id: "lujan-chacras",         label: "Luj\u00e1n de Cuyo (Chacras)",                                    costo: 4000, cps: ["5505", "5528"] },
       { id: "lujan-vistalba",        label: "Luj\u00e1n de Cuyo (Vistalba, Mayor Drummond)",                   costo: 4500, cps: ["5507", "5508", "5509", "5534"] },
       { id: "perdriel",              label: "Perdriel",                                                    costo: 4500, cps: ["5509", "5544"] },
-      { id: "otra",                  label: "Resto de la provincia / pa\u00eds",                                costo: 8800, cps: [] },
+      { id: "otra",                  label: "Resto de la provincia / pa\u00eds",                                costo: 12000, cps: [] },
     ],
   };
   // Config de env\u00edo efectiva: lo guardado en el panel, completado con los
