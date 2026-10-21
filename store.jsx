@@ -2241,7 +2241,7 @@ function WhatsAppCheckout({ open, store, onClose, cartSummary }) {
   const mpActivo = !!store.config.mercadoPagoActivo;
   const mediosVisibles = mediosDisponibles(store.config, mpActivo);
   const datosTransferencia = {
-    alias: store.config.transferAlias || "SOMOS.SETAS",
+    alias: store.config.transferAlias || "ECOANDINO",
     cbu: store.config.transferCbu || "", titular: store.config.transferTitular || "", banco: store.config.transferBanco || "",
   };
   const domicilio = armarDomicilio({ calle, numero, pisoDepto });

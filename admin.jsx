@@ -1571,7 +1571,7 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, tipoCliente, items,
     <td colspan="2" style="border:1px solid #bbb;padding:6px 8px;text-align:right;font-weight:700;font-size:14px;color:#000">$${totalCalc.toLocaleString("es-AR")},00</td>
     <td style="border:1px solid #bbb;padding:4px 6px;color:#333;line-height:1.25">
       <div style="font-size:8px;font-weight:700;margin-bottom:1px">TRANSFERENCIAS:</div>
-      <div style="font-size:8px">ALIAS: SOMOS.SETAS</div>
+      <div style="font-size:8px">ALIAS: ECOANDINO</div>
       <div style="font-size:8px">BANCO: GALICIA</div>
       <div style="font-size:8px">CUIT-20-32122426-2 JUAN SANTI</div>
     </td>
@@ -4113,7 +4113,7 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
           <div className="field-row">
             <div className="field">
               <label>Alias</label>
-              <input type="text" value={form.transferAlias || ""} onChange={(e) => update("transferAlias", e.target.value)} placeholder="SOMOS.SETAS"/>
+              <input type="text" value={form.transferAlias || ""} onChange={(e) => update("transferAlias", e.target.value)} placeholder="ECOANDINO"/>
             </div>
             <div className="field">
               <label>CBU / CVU</label>

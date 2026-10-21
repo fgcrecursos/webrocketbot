@@ -651,7 +651,7 @@ function CheckoutListo({ store, resultado, onCerrar }) {
       </div>
     );
   }
-  const t = { alias: store.config.transferAlias || (window.__modoPrueba ? "ALIAS.DE.EJEMPLO" : "SOMOS.SETAS"), cbu: store.config.transferCbu || "", titular: store.config.transferTitular || "", banco: store.config.transferBanco || "" };
+  const t = { alias: store.config.transferAlias || (window.__modoPrueba ? "ALIAS.DE.EJEMPLO" : "ECOANDINO"), cbu: store.config.transferCbu || "", titular: store.config.transferTitular || "", banco: store.config.transferBanco || "" };
   const waComprobante = `https://wa.me/${store.config.whatsapp}?text=${encodeURIComponent(
     `${resultado.mensaje || ""}\n\n*Pago por transferencia* — pedido ${resultado.id}. Te adjunto el comprobante.`)}`;
   return (
