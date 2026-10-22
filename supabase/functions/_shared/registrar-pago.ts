@@ -62,10 +62,16 @@ export async function registrarPago(db: Db, orderId: string, pago: any): Promise
 
   if (pago.status === "approved" && !yaRegistrado) {
     const aprobado = new Date(pago.date_approved || Date.now());
+    // Lo que Mercado Pago se queda (comisión, cuotas que absorbe la tienda y
+    // retenciones): el cobro sigue siendo por el precio del pedido, pero
+    // Facturación cuenta lo que de verdad llega, monto − comisión.
+    const neto = Number(pago.transaction_details?.net_received_amount);
+    const comision = Number.isFinite(neto) && neto > 0 ? Math.round((monto - neto) * 100) / 100 : 0;
     const cobro = {
       ts: aprobado.getTime(),
       fecha: fechaAR(aprobado),
       monto,
+      ...(comision > 0 ? { comision } : {}),
       metodo: "Mercado Pago",
       comprobante: `MP ${pago.id}`,
       mpPaymentId: String(pago.id),

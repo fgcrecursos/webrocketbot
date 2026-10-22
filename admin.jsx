@@ -178,6 +178,16 @@ function OpcionesMetodoPago({ actual }) {
 }
 
 /**
+ * Lo que Mercado Pago se quedó de un cobro (comisión, cuotas que absorbe la
+ * tienda y retenciones). Lo anota mp-webhook al registrar el pago; los cobros
+ * del Checkout anteriores al 22/10/2026 se completaron con el dato real de
+ * Mercado Pago. Control de pagos sigue mirando el monto entero (la clienta
+ * pagó el precio); Facturación descuenta esto para contar lo que llega.
+ */
+const comisionDe = (p) => Math.max(Number(p && p.comision) || 0, 0);
+const comisionDePedido = (o) => (o.payments || []).reduce((s, p) => s + comisionDe(p), 0);
+
+/**
  * Todos los cobros registrados, uno por renglón: cada pago de cada remito con
  * su fecha de cobro, su cliente, su remito y el detalle con el que se cargó.
  * Es el libro de cobranzas del panel — lo que Facturación agrupaba en un total
@@ -192,8 +202,12 @@ function cobrosDePedidos(orders) {
   (orders || []).forEach((o) => {
     if (o.consumoInterno) return;
     (o.payments || []).forEach((p, i) => {
-      const monto = Number(p.monto) || 0;
-      if (!monto) return;
+      const bruto = Number(p.monto) || 0;
+      if (!bruto) return;
+      // Facturación cuenta lo que llega: un cobro de Mercado Pago entra neto de
+      // comisión. `bruto` es lo que pagó la clienta (el precio del pedido).
+      const comision = comisionDe(p);
+      const monto = bruto - comision;
       out.push({
         key: `${o.id}#${i}`, orderId: o.id, payIdx: i,
         ts: fechaCobroTs(p, o),
@@ -209,7 +223,7 @@ function cobrosDePedidos(orders) {
         registradoTs: Number(p.registradoTs) || 0,
         anulado: o.status === "anulado" || o.paymentStatus === "anulado",
         tipoCliente: tipoClienteDe(o),
-        monto,
+        monto, bruto, comision,
       });
     });
   });
@@ -8512,7 +8526,7 @@ function facturacionDoc({ periodo, data, sufijo = "del período", etiquetaAnteri
         ${td(fechaCorta(r.ts), "width:76px")}
         ${td(r.estado, `text-transform:uppercase;font-size:9.5px;font-weight:700;color:${r.anulado ? "#c0392b" : "#555"}`)}
         ${td(PAGO_ESTADO_LABEL[r.pago] || r.pago || "—", `text-transform:uppercase;font-size:9.5px;font-weight:700;color:${PAGO_ESTADO_COLOR[r.pago] || "#555"}`)}
-        ${td(money(r.total), `text-align:right;font-family:monospace;${r.anulado ? "color:#999;text-decoration:line-through" : ""}`)}
+        ${td(money(r.precio) + (!r.anulado && r.comision > 0 ? `<div style="font-size:8.5px;color:#888">−${money(r.comision)} MP · factura ${money(r.total)}</div>` : ""), `text-align:right;font-family:monospace;${r.anulado ? "color:#999;text-decoration:line-through" : ""}`)}
         ${td(r.anulado ? "—" : money(r.pagado), `text-align:right;font-family:monospace;${r.anulado ? "color:#999" : "color:#2a9d5c"}`)}
         ${td(r.anulado ? "—" : r.saldo > 0 ? money(r.saldo) : "—", `text-align:right;font-family:monospace;${!r.anulado && r.saldo > 0 ? "color:#c0392b" : "color:#999"}`)}
       </tr>`).join("")
@@ -8529,7 +8543,7 @@ function facturacionDoc({ periodo, data, sufijo = "del período", etiquetaAnteri
   </div>
 
   <div data-nocut style="display:flex;gap:9px;margin-bottom:18px">
-    ${card("Facturación " + sufijo, money(data.facturado), "#222", `${data.vigentesCount} pedido${data.vigentesCount !== 1 ? "s" : ""}`)}
+    ${card("Facturación " + sufijo, money(data.facturado), "#222", `${data.vigentesCount} pedido${data.vigentesCount !== 1 ? "s" : ""}${data.comisionMP > 0 ? ` · neto de ${money(data.comisionMP)} de comisión MP` : ""}`)}
     ${card("Pagado " + sufijo, money(data.pagadoDelPeriodo), "#2a9d5c", `${data.pctCobrado}% de lo facturado`)}
     ${card("Faltante " + sufijo, money(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar · ${data.parcialCount} parciales`)}
     ${card(etiquetaAnteriores, money(data.faltanteAnteriores), data.faltanteAnteriores > 0 ? "#c0392b" : "#2a9d5c", `${data.remitosAnterioresConSaldo} remitos con saldo de antes`)}
@@ -8564,7 +8578,7 @@ function facturacionDoc({ periodo, data, sufijo = "del período", etiquetaAnteri
     ${filas}
     <tr>
       <td colspan="5" style="border:1px solid #ddd;padding:8px 9px;font-size:12px;text-align:right;font-weight:700;background:#fafafa">TOTALES DEL PERÍODO (sin anulados)</td>
-      <td style="border:1px solid #ddd;padding:8px 9px;font-size:13px;text-align:right;font-weight:800;font-family:monospace;background:#fafafa">${money(data.facturado)}</td>
+      <td style="border:1px solid #ddd;padding:8px 9px;font-size:13px;text-align:right;font-weight:800;font-family:monospace;background:#fafafa">${money(data.facturado)}${data.comisionMP > 0 ? `<div style="font-size:8.5px;font-weight:400;color:#888">neto de ${money(data.comisionMP)} de comisión MP</div>` : ""}</td>
       <td style="border:1px solid #ddd;padding:8px 9px;font-size:13px;text-align:right;font-weight:800;font-family:monospace;background:#fafafa;color:#2a9d5c">${money(data.pagadoDelPeriodo)}</td>
       <td style="border:1px solid #ddd;padding:8px 9px;font-size:13px;text-align:right;font-weight:800;font-family:monospace;background:#fafafa;color:${data.porCobrar > 0 ? "#c0392b" : "#999"}">${money(data.porCobrar)}</td>
     </tr>
@@ -8698,16 +8712,19 @@ function facturacionExcel({ periodo, data, sufijo = "del período", etiquetaAnte
 
   const remitos = {
     nombre: "Remitos del período",
-    anchos: [90, 190, 80, 110, 110, 95, 95, 95],
+    anchos: [90, 190, 80, 110, 110, 95, 95, 95, 95, 95],
     filas: [
       [{ v: "Remito", s: "hdr" }, { v: "Cliente", s: "hdr" }, { v: "Fecha", s: "hdr" },
        { v: "Estado del remito", s: "hdr" }, { v: "Estado del pago", s: "hdr" },
-       { v: "Monto", s: "hdr" }, { v: "Pagado", s: "hdr" }, { v: "Falta", s: "hdr" }],
+       { v: "Precio", s: "hdr" }, { v: "Comisión MP", s: "hdr" }, { v: "Facturado", s: "hdr" },
+       { v: "Pagado", s: "hdr" }, { v: "Falta", s: "hdr" }],
       ...(data.remitos || []).map((r) => [
         r.numero, r.cliente || "", F(r.ts), r.estado, PAGO_ESTADO_LABEL[r.pago] || r.pago || "",
-        M(r.total), r.anulado ? "" : M(r.pagado), r.anulado ? "" : M(r.saldo),
+        M(r.precio), r.anulado ? "" : M(r.comision || 0), r.anulado ? "" : M(r.total),
+        r.anulado ? "" : M(r.pagado), r.anulado ? "" : M(r.saldo),
       ]),
-      [{ v: "Totales (sin anulados)", s: "b" }, "", "", "", "", MB(data.facturado), MB(data.pagadoDelPeriodo), MB(data.porCobrar)],
+      [{ v: "Totales (sin anulados)", s: "b" }, "", "", "", "", MB(data.facturado + (data.comisionMP || 0)), MB(data.comisionMP || 0),
+       MB(data.facturado), MB(data.pagadoDelPeriodo), MB(data.porCobrar)],
     ],
   };
 
@@ -8751,7 +8768,8 @@ function cobrosExcel({ periodo, filtros, cobros, resumen, deuda }) {
         c.atrasado ? "Sí" : "No", c.metodo,
         [c.comprobante, c.notas].filter(Boolean).join(" · "),
         M(c.monto),
-        c.anulado ? "Remito anulado: no suma" : c.esCredito ? "Nota de crédito: no es plata" : "",
+        c.anulado ? "Remito anulado: no suma" : c.esCredito ? "Nota de crédito: no es plata"
+          : c.comision > 0 ? `Neto de comisión MP: pagó ${Math.round(c.bruto)}, MP se quedó ${Math.round(c.comision)}` : "",
       ]),
       [{ v: "Total cobrado (sin notas de crédito ni anulados)", s: "b" }, "", "", "", "", "", "", MB(resumen.plata), ""],
     ],
@@ -9107,7 +9125,14 @@ function FacturacionCobros({ store, periodoCtl, onVerResumen }) {
                             </div>
                           )}
                         </td>
-                        <td className="mono" style={{ textAlign: "right", fontWeight: 700, color: c.esCredito ? "var(--ink-3)" : "#2a9d5c" }}>{fmtPrice(c.monto)}</td>
+                        <td className="mono" style={{ textAlign: "right", fontWeight: 700, color: c.esCredito ? "var(--ink-3)" : "#2a9d5c" }}>
+                          {fmtPrice(c.monto)}
+                          {c.comision > 0 && (
+                            <div style={{ fontSize: 10, fontWeight: 400, color: "var(--ink-3)" }} title="Lo que pagó la clienta menos lo que se quedó Mercado Pago">
+                              pagó {fmtPrice(c.bruto)} · −{fmtPrice(c.comision)} MP
+                            </div>
+                          )}
+                        </td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           <button className="btn-ghost" style={{ fontSize: 11, padding: "4px 10px" }} onClick={() => setReciboId(c.orderId)}>Recibo</button>
                         </td>
@@ -9514,7 +9539,7 @@ function cobrosDoc({ periodo, filtros, cobros, resumen, deuda }) {
         ${td(fechaCorta(c.tsPedido) + marca, "width:112px")}
         ${td(esc(c.metodo), "width:92px")}
         ${td((detalle || "—") + (c.anulado ? ` <span style="color:#c0392b;font-size:9px;font-weight:700;text-transform:uppercase">remito anulado — no suma</span>` : ""), "color:#555")}
-        ${td(money(c.monto), `text-align:right;font-family:monospace;${c.anulado ? "color:#c0392b;text-decoration:line-through" : c.esCredito ? "color:#888" : ""}`)}
+        ${td(money(c.monto) + (c.comision > 0 ? `<div style="font-size:8.5px;color:#888">pagó ${money(c.bruto)} · −${money(c.comision)} MP</div>` : ""), `text-align:right;font-family:monospace;${c.anulado ? "color:#c0392b;text-decoration:line-through" : c.esCredito ? "color:#888" : ""}`)}
       </tr>`;
       }).join("")
     : `<tr>${td("Sin cobros en el período.", "color:#888")}${td("")}${td("")}${td("")}${td("")}${td("")}${td("")}</tr>`;
@@ -9604,13 +9629,19 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
     const anulados = inPeriod.filter(o => o.status === "anulado");
 
     // LO FACTURADO sale de los remitos del período: qué se vendió este mes.
-    let facturado = 0, porCobrar = 0;
+    // Un pedido cobrado con Mercado Pago factura lo que llega (precio menos la
+    // comisión que se quedó Mercado Pago); el precio se sigue viendo en el
+    // listado. La comisión baja igual lo facturado y lo pagado, así que el
+    // faltante no cambia y las tarjetas siguen cerrando.
+    let facturado = 0, porCobrar = 0, comisionMP = 0, comisionMPCount = 0;
     const tipos = { minorista: 0, mayorista: 0, distribuidor: 0 };
     let sinCobrarCount = 0, pagadosCount = 0, parcialCount = 0;
 
     vigentes.forEach(o => {
-      const total = Number(o.total) || 0;
-      const paid = Math.min(paidOf(o), total);
+      const comision = comisionDePedido(o);
+      const total = (Number(o.total) || 0) - comision;
+      const paid = Math.min(paidOf(o) - comision, total);
+      if (comision > 0) { comisionMP += comision; comisionMPCount++; }
       facturado += total;
       porCobrar += Math.max(total - paid, 0);
       tipos[tipoClienteDe(o)] += total;
@@ -9667,8 +9698,10 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
       .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0))
       .map(o => {
         const anulado = o.status === "anulado";
-        const total = Number(o.total) || 0;
-        const paid = paidOf(o);
+        const comision = comisionDePedido(o);
+        const precio = Number(o.total) || 0;
+        const total = precio - comision;
+        const paid = paidOf(o) - comision;
         return {
           id: o.id,
           numero: o.remito?.numero || o.id,
@@ -9682,12 +9715,13 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
           // Un remito anulado no debe nada: su estado de pago es "anulado",
           // aunque en su momento hubiera quedado marcado como pendiente.
           pago: anulado ? "anulado" : pagoEstadoDe(o),
-          total: Number(o.total) || 0,
+          // `precio` es el del pedido; `total` es lo facturado (neto de comisión).
+          precio, comision, total,
         };
       });
 
     return {
-      facturado, porCobrar, pagadoDelPeriodo, pctCobrado,
+      facturado, porCobrar, pagadoDelPeriodo, pctCobrado, comisionMP, comisionMPCount,
       faltanteAnteriores, remitosAnterioresConSaldo,
       ingresado, ingresadoDeAnteriores, ingresadoDelMes: ingresado - ingresadoDeAnteriores,
       creditoAplicado, cobrosAnteriores, cobrosCount: cobros.length,
@@ -9748,7 +9782,7 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
           es la deuda que quedó colgada de antes. La plata que entró en total
           (incluida la cobranza vieja) se lee en el cartel de abajo. */}
       <div className="stat-grid">
-        {card(`Facturación ${sufijoPeriodo}`, fmtPrice(data.facturado), "var(--ink)", `${data.vigentesCount} pedido${data.vigentesCount !== 1 ? "s" : ""}${data.anuladosCount ? ` · ${data.anuladosCount} anulado${data.anuladosCount !== 1 ? "s" : ""} por ${fmtPrice(data.anuladoMonto)}` : ""}`)}
+        {card(`Facturación ${sufijoPeriodo}`, fmtPrice(data.facturado), "var(--ink)", `${data.vigentesCount} pedido${data.vigentesCount !== 1 ? "s" : ""}${data.anuladosCount ? ` · ${data.anuladosCount} anulado${data.anuladosCount !== 1 ? "s" : ""} por ${fmtPrice(data.anuladoMonto)}` : ""}${data.comisionMP > 0 ? ` · ya descontados ${fmtPrice(data.comisionMP)} de comisión de Mercado Pago` : ""}`)}
         {card(`Pagado ${sufijoPeriodo}`, fmtPrice(data.pagadoDelPeriodo), "#2a9d5c",
           `${data.pagadosCount} pagado${data.pagadosCount !== 1 ? "s" : ""} · ${data.parcialCount} parcial${data.parcialCount !== 1 ? "es" : ""} · ${data.pctCobrado}% de lo facturado`)}
         {card(`Faltante ${sufijoPeriodo}`, fmtPrice(data.porCobrar), data.porCobrar > 0 ? "#c0392b" : "#2a9d5c", `${data.sinCobrarCount} sin cobrar · ${data.parcialCount} parcial${data.parcialCount !== 1 ? "es" : ""}`)}
@@ -9902,7 +9936,14 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
                       <td style={{ fontSize: 12 }}>{new Date(r.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" })}</td>
                       <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: r.anulado ? "#c0392b" : "var(--ink-2)" }}>{r.estado}</span></td>
                       <td><span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: PAGO_ESTADO_COLOR[r.pago] || "var(--ink-3)" }}>{pagoEstadoLabel(r.pago)}</span></td>
-                      <td className="mono" style={{ textAlign: "right", color: r.anulado ? "var(--ink-3)" : "var(--ink)", textDecoration: r.anulado ? "line-through" : "none" }}>{fmtPrice(r.total)}</td>
+                      <td className="mono" style={{ textAlign: "right", color: r.anulado ? "var(--ink-3)" : "var(--ink)" }}>
+                        <span style={{ textDecoration: r.anulado ? "line-through" : "none" }}>{fmtPrice(r.precio)}</span>
+                        {!r.anulado && r.comision > 0 && (
+                          <div style={{ fontSize: 10, color: "var(--ink-3)" }} title="Precio del pedido menos lo que se quedó Mercado Pago">
+                            −{fmtPrice(r.comision)} MP · factura {fmtPrice(r.total)}
+                          </div>
+                        )}
+                      </td>
                       <td className="mono" style={{ textAlign: "right", color: r.anulado ? "var(--ink-3)" : "#2a9d5c" }}>
                         {r.anulado ? "—" : fmtPrice(r.pagado)}
                         {!r.anulado && r.sobrepago > 0 && (
@@ -9918,7 +9959,10 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
                 <tfoot>
                   <tr>
                     <td colSpan={5} style={{ textAlign: "right", fontWeight: 700 }}>Totales del período (sin anulados)</td>
-                    <td className="mono" style={{ textAlign: "right", fontWeight: 800 }}>{fmtPrice(data.facturado)}</td>
+                    <td className="mono" style={{ textAlign: "right", fontWeight: 800 }}>
+                      {fmtPrice(data.facturado)}
+                      {data.comisionMP > 0 && <div style={{ fontSize: 10, fontWeight: 400, color: "var(--ink-3)" }}>neto de {fmtPrice(data.comisionMP)} de comisión MP</div>}
+                    </td>
                     <td className="mono" style={{ textAlign: "right", fontWeight: 800, color: "#2a9d5c" }}>{fmtPrice(data.pagadoDelPeriodo)}</td>
                     <td className="mono" style={{ textAlign: "right", fontWeight: 800, color: data.porCobrar > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(data.porCobrar)}</td>
                   </tr>
