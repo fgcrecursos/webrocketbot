@@ -8964,8 +8964,6 @@ function FacturacionCobros({ store, periodoCtl, onVerResumen }) {
     });
     return { monto, remitos, viejos, montoViejo };
   }, [store.orders, bounds]);
-  const pagAnteriores = usePaginado(data.cobrosAnteriores, JSON.stringify(bounds));
-  const pagRemitos = usePaginado(data.remitos, JSON.stringify(bounds));
 
   const filtrosActivos = [];
   if (periodoActivo) filtrosActivos.push(periodoLabel);
@@ -9729,6 +9727,10 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
       metodos, tipos, sinCobrarCount, pagadosCount, parcialCount, remitos,
     };
   }, [store.orders, bounds]);
+  // Los dos listados del resumen van de a 50 (estaban, por error, en
+  // FacturacionCobros y el resumen no abría: "pagAnteriores is not defined").
+  const pagAnteriores = usePaginado(data.cobrosAnteriores, JSON.stringify(bounds));
+  const pagRemitos = usePaginado(data.remitos, JSON.stringify(bounds));
 
   const card = (label, value, color, sub) => (
     <div className="stat-card">
