@@ -6731,7 +6731,6 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
   const puedeEditarRemito = store.can("pedidos.editar");
 
   const creditAvail = customer.creditAvailable || 0;
-  const sobrepago = customer.totalSobrepago || 0;
 
   // El historial de la ficha respeta el período elegido en la sección.
   const orders = useMemoA(() => {
@@ -6988,20 +6987,13 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
       </div>
 
       {/* "Saldo pendiente" ya tiene descontado lo pagado de más (por eso coincide
-          con el "Total de deuda" de los modales de cobro). "Pagado de más" se
-          muestra igual, aparte, solo para aclarar que ese descuento existió. */}
-      <div style={{ display: "grid", gridTemplateColumns: `repeat(${3 + (creditAvail > 0 ? 1 : 0) + (sobrepago > 0 ? 1 : 0)}, 1fr)`, gap: 12, marginBottom: 16 }}>
+          con el "Total de deuda" de los modales de cobro). No se muestra un
+          "Pagado de más" aparte: este resumen se le enseña a la clienta y le
+          generaba confusión; comprado − pagado = saldo cierra sin él. */}
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${3 + (creditAvail > 0 ? 1 : 0)}, 1fr)`, gap: 12, marginBottom: 16 }}>
         <CCStat label="Total comprado" value={fmtPrice(customer.totalSpent)}/>
         <CCStat label="Total pagado"   value={fmtPrice(customer.totalPaid)} color="#2a9d5c"/>
         <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
-        {sobrepago > 0 && (
-          <CCStat
-            label="Pagado de más"
-            value={fmtPrice(sobrepago)}
-            color="#1c6cae"
-            sub="Ya descontado del saldo"
-          />
-        )}
         {creditAvail > 0 && <CCStat label="Crédito disponible" value={fmtPrice(creditAvail)} color="#1c6cae"/>}
       </div>
 
