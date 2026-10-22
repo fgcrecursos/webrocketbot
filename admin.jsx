@@ -5273,7 +5273,6 @@ function exportCustomersAsExcel(customers, filename = "clientes.xls") {
     ["Ticket promedio", (c) => "$" + Math.round(c.ticketPromedio).toLocaleString("es-AR"), "right"],
     ["Pagado",          (c) => "$" + Math.round(c.totalPaid).toLocaleString("es-AR"), "right"],
     ["Saldo pendiente", (c) => "$" + Math.round(c.totalPending).toLocaleString("es-AR"), "right"],
-    ["Pagado de más",   (c) => "$" + Math.round(c.totalSobrepago || 0).toLocaleString("es-AR"), "right"],
     ["Crédito a favor", (c) => "$" + Math.round(c.creditAvailable).toLocaleString("es-AR"), "right"],
     ["Primera compra",  (c) => fecha(c.firstOrder)],
     ["Última compra",   (c) => fecha(c.lastOrder)],
@@ -5770,7 +5769,7 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
         {/* Resumen del estado de cuenta */}
         <div style={{
           display: "grid",
-          gridTemplateColumns: `repeat(${5 + (customer.creditAvailable > 0 ? 1 : 0) + (customer.totalSobrepago > 0 ? 1 : 0)}, minmax(0, 1fr))`,
+          gridTemplateColumns: `repeat(${5 + (customer.creditAvailable > 0 ? 1 : 0)}, minmax(0, 1fr))`,
           gap: 12, padding: "14px 16px", background: "var(--bg-2)", borderRadius: 8, marginBottom: 18,
         }}>
           <CCStat label="Pedidos" value={String(customer.orderCount)}/>
@@ -5778,9 +5777,6 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
           <CCStat label="Ticket promedio" value={fmtPrice(customer.ticketPromedio)}/>
           <CCStat label="Total pagado" value={fmtPrice(customer.totalPaid)} color="#2a9d5c"/>
           <CCStat label="Saldo pendiente" value={fmtPrice(customer.totalPending)} color={customer.totalPending > 0 ? "#c0392b" : "#2a9d5c"}/>
-          {customer.totalSobrepago > 0 && (
-            <CCStat label="Pagado de más" value={fmtPrice(customer.totalSobrepago)} color="#1c6cae" sub="Ya descontado del saldo"/>
-          )}
           {customer.creditAvailable > 0 && <CCStat label="Crédito a favor" value={fmtPrice(customer.creditAvailable)} color="#1c6cae"/>}
         </div>
 
