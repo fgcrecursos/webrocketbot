@@ -231,6 +231,106 @@ function cobrosDePedidos(orders) {
   return out.sort((a, b) => (b.ts - a.ts) || (b.tsPedido - a.tsPedido));
 }
 
+// ---------------------------------------------------------------------
+// CAMBIOS ENTRE MEDIOS — efectivo que se pasa a digital y al revés
+// ---------------------------------------------------------------------
+// El cobro queda registrado con el medio con el que pagó la clienta, pero
+// después la plata puede cambiar de medio: el efectivo de varios cobros se
+// deposita, o se saca efectivo de la cuenta. El total que entró no cambia; lo
+// que cambia es cuánto queda en cada medio. Cada cambio vive en su propia tabla
+// (ss_cambios_medio, ver supabase/cambios_medio_2026-10-29.sql), cuenta por SU
+// fecha —igual que un cobro— y no se borra: si se cargó mal se anula.
+// ---------------------------------------------------------------------
+/** La fecha del cambio (AAAA-MM-DD) como instante, al mediodía: como los cobros. */
+const cambioTs = (c) => {
+  const [a, m, d] = String((c && c.fecha) || "").split("-").map(Number);
+  return a && m && d ? new Date(a, m - 1, d, 12).getTime() : 0;
+};
+const cambioVigente = (c) => !c.anulado_ts;
+
+/**
+ * Los cobros por medio, corregidos por los cambios del período.
+ * cobrado: { medio → monto } tal como se cobró. Devuelve, por medio, lo
+ * cobrado, lo que entró y salió por cambios y con cuánto queda.
+ */
+function mediosConCambios(cobrado, cambios, bounds) {
+  const out = {};
+  const fila = (m) => (out[m] = out[m] || { cobrado: 0, entra: 0, sale: 0, queda: 0 });
+  Object.entries(cobrado || {}).forEach(([m, v]) => { fila(m).cobrado += v; });
+  let cantidad = 0, movido = 0;
+  (cambios || []).forEach((c) => {
+    if (!cambioVigente(c) || !enPeriodo(cambioTs(c), bounds)) return;
+    const monto = Number(c.monto) || 0;
+    fila(c.desde).sale += monto;
+    fila(c.hacia).entra += monto;
+    cantidad++; movido += monto;
+  });
+  Object.values(out).forEach((r) => { r.queda = r.cobrado + r.entra - r.sale; });
+  return { porMedio: out, cantidad, movido };
+}
+
+/**
+ * Lee y escribe los cambios entre medios. Va en vivo (Realtime) como los
+ * pedidos. Si la tabla todavía no existe —falta correr el SQL— no rompe nada:
+ * `falta` queda en true y Facturación sigue como antes.
+ */
+function useCambiosMedio(store) {
+  const [lista, setLista] = useStateA([]);
+  const [cargando, setCargando] = useStateA(true);
+  const [falta, setFalta] = useStateA(false);
+  const [error, setError] = useStateA("");
+
+  const esFalta = (err) => !!err && (err.code === "PGRST205" || err.code === "42P01"
+    || /ss_cambios_medio/.test(err.message || "") && /exist|schema cache/i.test(err.message || ""));
+
+  const cargar = React.useCallback(async () => {
+    if (!window.sb) { setCargando(false); return; }
+    const { data, error: err } = await window.sb.from("ss_cambios_medio").select("*").order("fecha", { ascending: false }).limit(5000);
+    setCargando(false);
+    if (err) {
+      if (esFalta(err)) { setFalta(true); setLista([]); return; }
+      setError(err.message || "No se pudieron leer los cambios entre medios.");
+      return;
+    }
+    setFalta(false); setError("");
+    setLista(data || []);
+  }, []);
+
+  useEffectA(() => {
+    cargar();
+    if (!window.sb || !window.sb.channel) return;
+    const canal = window.sb.channel("ss_cambios_medio_live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "ss_cambios_medio" }, () => cargar())
+      .subscribe();
+    return () => { try { window.sb.removeChannel(canal); } catch (e) {} };
+  }, [cargar]);
+
+  const quien = () => (store.me && (store.me.nombre || store.me.email)) || store.userEmail || "";
+
+  // Plata: se espera la base antes de dar el cambio por cargado.
+  const registrar = async ({ fecha, desde, hacia, monto, notas }) => {
+    const { data, error: err } = await window.sb.from("ss_cambios_medio")
+      .insert({ fecha, desde, hacia, monto, notas: notas || "", registrado_por: quien() })
+      .select("*").single();
+    if (err) return { ok: false, error: esFalta(err) ? "Falta crear la tabla de cambios en la base (supabase/cambios_medio_2026-10-29.sql)." : (err.message || "No se pudo guardar.") };
+    setLista((prev) => [data, ...prev.filter((c) => c.id !== data.id)]);
+    return { ok: true };
+  };
+
+  const anular = async (id, motivo) => {
+    const { data, error: err } = await window.sb.from("ss_cambios_medio")
+      .update({ anulado_ts: new Date().toISOString(), anulado_por: quien(), anulado_motivo: motivo || "" })
+      .eq("id", id).is("anulado_ts", null)
+      .select("*");
+    if (err) return { ok: false, error: err.message || "No se pudo anular." };
+    if (!data || !data.length) { cargar(); return { ok: false, error: "No se anuló: puede que otra persona ya lo haya anulado. Se recargó la lista." }; }
+    setLista((prev) => prev.map((c) => (c.id === id ? data[0] : c)));
+    return { ok: true };
+  };
+
+  return { lista, cargando, falta, error, registrar, anular, recargar: cargar };
+}
+
 // Tipos de entrega sin costo (retiro en local / en dietética).
 const isFreeDelivery = (tipo) => tipo === "local" || tipo === "dietetica";
 // Costo de envío por defecto para remitos, con los mismos montos que la tienda
@@ -8478,13 +8578,21 @@ function facturacionDoc({ periodo, data, sufijo = "del período", etiquetaAnteri
   const td = (txt, extra) => `<td style="border:1px solid #ddd;padding:6px 9px;font-size:11.5px;${extra || ""}">${txt}</td>`;
 
   const metodoRows = Object.entries(data.metodos || {}).sort((a, b) => b[1] - a[1]);
+  // Con cambios entre medios en el período se ve lo cobrado, lo movido y con
+  // cuánto queda cada medio; sin cambios, la tabla de siempre.
+  const conCambios = data.cambiosCount > 0;
+  const netoCambio = (met) => { const d = (data.metodosDetalle || {})[met]; return d ? d.entra - d.sale : 0; };
+  const signo = (n) => n > 0 ? "+" + money(n) : n < 0 ? "−" + money(-n) : "—";
   const tablaMetodos = `
   <table style="width:100%;border-collapse:collapse">
-    <tr style="background:#eee">${th("Método de pago")}${th("Ingresó", "text-align:right;width:110px")}</tr>
+    <tr style="background:#eee">${th("Método de pago")}${conCambios ? th("Cobrado", "text-align:right;width:90px") + th("Cambios", "text-align:right;width:90px") : ""}${th(conCambios ? "Queda" : "Ingresó", "text-align:right;width:100px")}</tr>
     ${metodoRows.length
-      ? metodoRows.map(([met, monto]) => `<tr>${td(met)}${td(money(monto), "text-align:right;font-family:monospace")}</tr>`).join("")
+      ? metodoRows.map(([met, monto]) => `<tr>${td(met)}${conCambios
+          ? td(money(((data.metodosDetalle || {})[met] || {}).cobrado), "text-align:right;font-family:monospace;color:#888") + td(signo(netoCambio(met)), "text-align:right;font-family:monospace")
+          : ""}${td(money(monto), "text-align:right;font-family:monospace" + (conCambios ? ";font-weight:700" : ""))}</tr>`).join("")
       : `<tr>${td("Sin cobros registrados en el período.", "color:#888")}${td("—", "text-align:right")}</tr>`}
-  </table>`;
+  </table>
+  ${conCambios ? `<div style="font-size:9.5px;color:#888;margin-top:4px">Incluye ${data.cambiosCount} cambio${data.cambiosCount !== 1 ? "s" : ""} entre medios por ${money(data.cambiosMovido)} (efectivo que se pasó a digital o al revés). El total no cambia.</div>` : ""}`;
 
   const tablaTipos = `
   <table style="width:100%;border-collapse:collapse">
@@ -8702,7 +8810,15 @@ function facturacionExcel({ periodo, data, sufijo = "del período", etiquetaAnte
       [],
       [{ v: "Ingresos por método de pago", s: "hdr" }, { v: "Monto", s: "hdr" }, { v: "", s: "hdr" }],
       ...Object.entries(data.metodos || {}).sort((a, b) => b[1] - a[1])
-        .map(([met, monto]) => [met, M(monto), met === "Nota de crédito" ? "No es plata que entró" : ""]),
+        .map(([met, monto]) => {
+          // Con cambios entre medios, el monto es con cuánto quedó el medio y
+          // el detalle dice cuánto se cobró y cuánto se movió.
+          const d = (data.metodosDetalle || {})[met];
+          const neto = d ? d.entra - d.sale : 0;
+          const detalle = met === "Nota de crédito" ? "No es plata que entró"
+            : neto ? `Cobrado ${fmtPrice(d.cobrado)} · cambios ${neto > 0 ? "+" : "−"}${fmtPrice(Math.abs(neto))}` : "";
+          return [met, M(monto), detalle];
+        }),
       [{ v: "Total que entró", s: "b" }, MB(data.ingresado), ""],
       [],
       [{ v: "Facturado por tipo de cliente", s: "hdr" }, { v: "Monto", s: "hdr" }, { v: "", s: "hdr" }],
@@ -8864,23 +8980,334 @@ function AdminFacturacion({ store }) {
   // pasa a los cobros, espera ver los cobros de agosto. Antes cada pestaña tenía
   // su propio filtro y saltar de una a otra te devolvía al mes en curso.
   const periodoCtl = usePeriodo("mes-actual");
+  // Los cambios entre medios se leen acá una vez: los usan el resumen (para
+  // los totales por medio) y su propia vista.
+  const cambiosCtl = useCambiosMedio(store);
 
   return (
     <div>
       <div className="chip-row" style={{ marginBottom: 6 }}>
         <button className={"chip" + (vista === "resumen" ? " is-active" : "")} onClick={() => setVista("resumen")}>Resumen del período</button>
         <button className={"chip" + (vista === "cobros" ? " is-active" : "")} onClick={() => setVista("cobros")}>Cobros registrados</button>
+        <button className={"chip" + (vista === "cambios" ? " is-active" : "")} onClick={() => setVista("cambios")}>Cambios entre medios</button>
       </div>
       {/* Una línea para no tener que adivinar qué mira cada vista: es la
           confusión típica cuando dos pantallas hablan de la misma plata. */}
       <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 18, lineHeight: 1.5 }}>
         {vista === "resumen"
           ? "Los remitos del período: qué se facturó, cuánto de eso se cobró y cuánto falta."
-          : "Los pagos por su propia fecha: qué plata entró en el período y contra qué remito se imputó."}
+          : vista === "cobros"
+            ? "Los pagos por su propia fecha: qué plata entró en el período y contra qué remito se imputó."
+            : "Efectivo que se pasó a digital y al revés: no cambia lo que entró, sí cuánto queda en cada medio."}
       </div>
       {vista === "resumen"
-        ? <FacturacionResumen store={store} periodoCtl={periodoCtl} onVerCobros={() => setVista("cobros")}/>
-        : <FacturacionCobros store={store} periodoCtl={periodoCtl} onVerResumen={() => setVista("resumen")}/>}
+        ? <FacturacionResumen store={store} periodoCtl={periodoCtl} cambiosCtl={cambiosCtl} onVerCobros={() => setVista("cobros")} onVerCambios={() => setVista("cambios")}/>
+        : vista === "cobros"
+          ? <FacturacionCobros store={store} periodoCtl={periodoCtl} onVerResumen={() => setVista("resumen")}/>
+          : <FacturacionCambios store={store} periodoCtl={periodoCtl} cambiosCtl={cambiosCtl}/>}
+    </div>
+  );
+}
+
+// =====================================================================
+// CAMBIOS ENTRE MEDIOS — la vista
+// ---------------------------------------------------------------------
+// Un renglón por cambio, recortado por la fecha del cambio con el mismo
+// período de la sección. Arriba, cómo queda cada medio en el período: lo que
+// se cobró, lo que entró y salió por cambios y el saldo final, que es lo que
+// después muestra el resumen en "Ingresos por método de pago".
+// =====================================================================
+function FacturacionCambios({ store, periodoCtl, cambiosCtl }) {
+  const { periodo, setPeriodo, bounds, activo: periodoActivo, limpiar: limpiarPeriodo } = periodoCtl;
+  const { lista, cargando, falta, error, registrar, anular } = cambiosCtl;
+  const [nuevo, setNuevo] = useStateA(false);
+  const [anulando, setAnulando] = useStateA(null);   // id que se está anulando
+  const [verAnulados, setVerAnulados] = useStateA(false);
+  const puedeCargar = store.can("pagos.registrar");
+
+  const meses = useMemoA(() => {
+    const set = new Set(cobrosDePedidos(store.orders).map((c) => mesDeTs(c.ts)));
+    lista.forEach((c) => set.add(mesDeTs(cambioTs(c))));
+    return Array.from(set).sort().reverse();
+  }, [store.orders, lista]);
+
+  const delPeriodo = useMemoA(() => (
+    lista
+      .filter((c) => enPeriodo(cambioTs(c), bounds))
+      .filter((c) => verAnulados || cambioVigente(c))
+      .sort((a, b) => (cambioTs(b) - cambioTs(a)) || String(b.created_at).localeCompare(String(a.created_at)))
+  ), [lista, bounds, verAnulados]);
+  const anuladosCount = useMemoA(() => lista.filter((c) => !cambioVigente(c) && enPeriodo(cambioTs(c), bounds)).length, [lista, bounds]);
+  const pag = usePaginado(delPeriodo, JSON.stringify([bounds, verAnulados]));
+
+  // Lo cobrado por medio en el período (plata, sin notas de crédito): la base
+  // sobre la que se aplican los cambios.
+  const medios = useMemoA(() => {
+    const cobrado = {};
+    cobrosDePedidos(store.orders).forEach((c) => {
+      if (c.anulado || c.esCredito || !enPeriodo(c.ts, bounds)) return;
+      cobrado[c.metodo] = (cobrado[c.metodo] || 0) + c.monto;
+    });
+    return mediosConCambios(cobrado, lista, bounds);
+  }, [store.orders, lista, bounds]);
+  const filasMedios = Object.entries(medios.porMedio).sort((a, b) => b[1].queda - a[1].queda);
+
+  const hacerAnular = async (c) => {
+    const motivo = window.prompt(
+      `Anular el cambio del ${fechaARDe(c.fecha)}: ${c.desde} → ${c.hacia} por ${fmtPrice(c.monto)}.\n\n` +
+      "Deja de contar en los totales y queda en la lista como anulado. ¿Por qué se anula?"
+    );
+    if (motivo === null) return;
+    setAnulando(c.id);
+    const r = await anular(c.id, motivo.trim());
+    setAnulando(null);
+    if (!r.ok) window.alert(r.error);
+  };
+
+  if (falta) {
+    return (
+      <div className="panel">
+        <div className="panel-body" style={{ padding: 24, fontSize: 13, color: "var(--ink-2)", lineHeight: 1.6 }}>
+          <strong>Falta un paso en la base de datos.</strong> Para guardar los cambios entre medios hay que correr una vez
+          {" "}<span className="mono">supabase/cambios_medio_2026-10-29.sql</span> en el SQL Editor de Supabase.
+          Hasta entonces Facturación sigue funcionando como siempre.
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className="admin-head">
+        <div>
+          <h1>Cambios entre medios</h1>
+          <div className="sub">Efectivo que se pasó a cuenta, o plata de la cuenta que se sacó en efectivo.</div>
+        </div>
+        {puedeCargar && (
+          <button className="btn-primary" onClick={() => setNuevo(true)}>+ Registrar cambio</button>
+        )}
+      </div>
+
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-head" style={{ gap: 10 }}>
+          <BarraFiltros activos={periodoActivo ? [labelDePeriodo(periodo)] : []} onLimpiar={limpiarPeriodo}>
+            <FiltroPeriodo periodo={periodo} onChange={setPeriodo} meses={meses} defecto="mes-actual" />
+          </BarraFiltros>
+          <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{labelDePeriodo(periodo)}</span>
+        </div>
+      </div>
+
+      {error && (
+        <div style={{ marginBottom: 16, fontSize: 12, color: "#c0392b", border: "1px solid #c0392b", borderRadius: 8, padding: "10px 12px" }}>{error}</div>
+      )}
+
+      <div className="panel" style={{ marginBottom: 24 }}>
+        <div className="panel-head">
+          <h3>Cómo queda cada medio</h3>
+          <span style={{ fontSize: 11, color: "var(--ink-3)" }}>
+            {medios.cantidad} cambio{medios.cantidad !== 1 ? "s" : ""} en el período · {fmtPrice(medios.movido)} movidos
+          </span>
+        </div>
+        <div className="panel-body">
+          {filasMedios.length === 0 ? (
+            <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Sin cobros ni cambios en el período.</div>
+          ) : (
+            <div className="tbl-wrap">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>Medio</th>
+                    <th style={{ textAlign: "right" }}>Cobrado</th>
+                    <th style={{ textAlign: "right" }}>Entró por cambios</th>
+                    <th style={{ textAlign: "right" }}>Salió por cambios</th>
+                    <th style={{ textAlign: "right" }}>Queda</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filasMedios.map(([m, r]) => (
+                    <tr key={m}>
+                      <td>{m}</td>
+                      <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(r.cobrado)}</td>
+                      <td className="mono" style={{ textAlign: "right", color: r.entra ? "#2a9d5c" : "var(--ink-3)" }}>{r.entra ? `+${fmtPrice(r.entra)}` : "—"}</td>
+                      <td className="mono" style={{ textAlign: "right", color: r.sale ? "#c0392b" : "var(--ink-3)" }}>{r.sale ? `−${fmtPrice(r.sale)}` : "—"}</td>
+                      <td className="mono" style={{ textAlign: "right", fontWeight: 700, color: r.queda < 0 ? "#c0392b" : "var(--ink)" }}>{fmtPrice(r.queda)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {filasMedios.some(([, r]) => r.queda < 0) && (
+            <div style={{ marginTop: 10, fontSize: 12, color: "var(--ink-3)", lineHeight: 1.5 }}>
+              Un medio en negativo quiere decir que en el período se movió más plata de ese medio de la que se cobró con él
+              (por ejemplo, efectivo de cobros de un mes anterior). El total no cambia.
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-head">
+          <h3>Cambios del período</h3>
+          {anuladosCount > 0 && (
+            <label style={{ fontSize: 12, color: "var(--ink-3)", display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input type="checkbox" checked={verAnulados} onChange={(e) => setVerAnulados(e.target.checked)}/>
+              Ver anulados ({anuladosCount})
+            </label>
+          )}
+        </div>
+        <div className="panel-body">
+          {cargando ? (
+            <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Cargando…</div>
+          ) : delPeriodo.length === 0 ? (
+            <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>
+              No hay cambios entre medios en el período.
+            </div>
+          ) : (
+            <div className="tbl-wrap">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>Fecha</th><th>De</th><th>A</th><th style={{ textAlign: "right" }}>Monto</th><th>Notas</th><th>Cargado por</th><th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pag.visibles.map((c) => {
+                    const anulado = !cambioVigente(c);
+                    return (
+                      <tr key={c.id} style={anulado ? { color: "var(--ink-3)" } : undefined}>
+                        <td className="mono" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{fechaARDe(c.fecha)}</td>
+                        <td style={{ fontSize: 12 }}>{c.desde}</td>
+                        <td style={{ fontSize: 12 }}>{c.hacia}</td>
+                        <td className="mono" style={{ textAlign: "right", fontWeight: 700, textDecoration: anulado ? "line-through" : "none" }}>{fmtPrice(c.monto)}</td>
+                        <td style={{ fontSize: 12, color: "var(--ink-2)" }}>
+                          {c.notas || "—"}
+                          {anulado && (
+                            <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", color: "#c0392b", marginTop: 2 }}>
+                              Anulado{c.anulado_por ? ` por ${c.anulado_por}` : ""}{c.anulado_motivo ? ` · ${c.anulado_motivo}` : ""}
+                            </div>
+                          )}
+                        </td>
+                        <td style={{ fontSize: 11, color: "var(--ink-3)" }}>
+                          {c.registrado_por || "—"}
+                          {c.created_at && <div>{new Date(c.created_at).toLocaleDateString("es-AR")}</div>}
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          {!anulado && puedeCargar && (
+                            <button className="btn-ghost" style={{ fontSize: 11, padding: "4px 10px" }} disabled={anulando === c.id} onClick={() => hacerAnular(c)}>
+                              {anulando === c.id ? "Anulando…" : "Anular"}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <Paginador pag={pag}/>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {nuevo && <CambioMedioModal onClose={() => setNuevo(false)} registrar={registrar}/>}
+    </div>
+  );
+}
+
+function CambioMedioModal({ onClose, registrar }) {
+  const [dia, setDia] = useStateA(() => hoyISO());
+  const [desde, setDesde] = useStateA("Efectivo");
+  const [hacia, setHacia] = useStateA("Transferencia");
+  const [monto, setMonto] = useStateA("");
+  const [notas, setNotas] = useStateA("");
+  const [guardando, setGuardando] = useStateA(false);
+  const [listo, setListo] = useStateA(false);
+  const [error, setError] = useStateA("");
+
+  const valor = Math.round((Number(monto) || 0) * 100) / 100;
+  const invertir = () => { setDesde(hacia); setHacia(desde); };
+
+  const guardar = async () => {
+    if (guardando || listo) return;
+    if (desde === hacia) { setError("El medio de origen y el de destino tienen que ser distintos."); return; }
+    if (!(valor > 0)) { setError("Poné un monto mayor a 0."); return; }
+    setGuardando(true); setError("");
+    const r = await registrar({ fecha: dia, desde, hacia, monto: valor, notas: notas.trim() });
+    setGuardando(false);
+    if (!r.ok) { setError(r.error); return; }
+    setListo(true);
+    setTimeout(onClose, 900);
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
+        <div className="modal-head">
+          <h3 style={{ fontSize: 20 }}>Registrar cambio entre medios</h3>
+          <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
+        </div>
+        <div className="modal-body">
+          <p style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 18, lineHeight: 1.6 }}>
+            Por ejemplo: se depositó en la cuenta el efectivo de varios cobros. El total que entró en el mes no cambia;
+            el monto se descuenta del medio de origen y se suma al de destino en la fecha del cambio.
+          </p>
+
+          <div className="field">
+            <label>Fecha del cambio</label>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 34 }}>
+              <CalendarioDia value={dia} onChange={(d) => setDia(d || hoyISO())} />
+              <span className="mono" style={{ fontSize: 12, color: "var(--ink-3)" }}>{fechaARDe(dia)}</span>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", columnGap: 10, alignItems: "flex-end" }}>
+            <div className="field" style={{ flex: "1 1 150px", minWidth: 0 }}>
+              <label>De</label>
+              <select value={desde} onChange={(e) => setDesde(e.target.value)} style={{ width: "100%", paddingLeft: 10 }}>
+                {METODOS_PAGO.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
+            <button type="button" className="icon-btn" style={{ flex: "none", marginBottom: 14, fontSize: 16 }} onClick={invertir} title="Invertir origen y destino" aria-label="Invertir origen y destino">⇄</button>
+            <div className="field" style={{ flex: "1 1 150px", minWidth: 0 }}>
+              <label>A</label>
+              <select value={hacia} onChange={(e) => setHacia(e.target.value)} style={{ width: "100%", paddingLeft: 10 }}>
+                {METODOS_PAGO.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Monto</label>
+            <input type="number" min={0} value={monto} onChange={(e) => setMonto(e.target.value)} placeholder="0" autoFocus/>
+          </div>
+
+          <div className="field">
+            <label>Notas (opcional)</label>
+            <input type="text" value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Ej. depósito del efectivo de la semana"/>
+          </div>
+
+          {desde !== hacia && valor > 0 && (
+            <div style={{ fontSize: 13, color: "var(--ink-2)", background: "var(--bg-2)", borderRadius: 8, padding: "10px 12px", lineHeight: 1.6 }}>
+              <strong>{desde}</strong> <span className="mono" style={{ color: "#c0392b" }}>−{fmtPrice(valor)}</span>
+              {" · "}
+              <strong>{hacia}</strong> <span className="mono" style={{ color: "#2a9d5c" }}>+{fmtPrice(valor)}</span>
+              {" · "}el {fechaARDe(dia)}
+            </div>
+          )}
+          {error && (
+            <div style={{ marginTop: 14, fontSize: 12, color: "#c0392b", background: "var(--bg-2)", border: "1px solid #c0392b", borderRadius: 8, padding: "10px 12px", lineHeight: 1.5 }}>
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn-primary" onClick={guardar} disabled={guardando || listo || desde === hacia || !(valor > 0)}>
+            {listo ? "✓ Registrado" : guardando ? "Guardando…" : "Registrar cambio"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -9590,7 +10017,8 @@ async function downloadCobrosPDF(params) {
   return downloadDocPDF(cobrosDoc(params), () => printCobros(params));
 }
 
-function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
+function FacturacionResumen({ store, periodoCtl, cambiosCtl, onVerCobros, onVerCambios }) {
+  const cambiosLista = (cambiosCtl && cambiosCtl.lista) || [];
   const propio = usePeriodo("mes-actual"); // solo si el componente se usa suelto
   const { periodo, setPeriodo, bounds, activo: periodoActivo, limpiar: limpiarPeriodo } = periodoCtl || propio;
   const [bajando, setBajando] = useStateA(false);
@@ -9667,6 +10095,15 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
     });
     cobrosAnteriores.sort((a, b) => b.ts - a.ts);
 
+    // Los cambios entre medios del período (efectivo que se pasó a digital y
+    // al revés) mueven plata de un medio a otro: el total que entró no cambia,
+    // pero cada medio queda con lo que tiene de verdad. `metodos` es ese saldo
+    // final; `metodosDetalle` guarda lo cobrado y lo movido para mostrarlo.
+    const cambiosMedio = mediosConCambios(metodos, cambiosLista, bounds);
+    const metodosCobrados = metodos;
+    const metodosFinal = {};
+    Object.entries(cambiosMedio.porMedio).forEach(([m, r]) => { metodosFinal[m] = r.queda; });
+
     const anuladoMonto = anulados.reduce((s, o) => s + (Number(o.total) || 0), 0);
 
     // La deuda que viene de ANTES del período: remitos viejos que todavía no se
@@ -9724,9 +10161,11 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
       ingresado, ingresadoDeAnteriores, ingresadoDelMes: ingresado - ingresadoDeAnteriores,
       creditoAplicado, cobrosAnteriores, cobrosCount: cobros.length,
       anuladoMonto, anuladosCount: anulados.length, vigentesCount: vigentes.length,
-      metodos, tipos, sinCobrarCount, pagadosCount, parcialCount, remitos,
+      metodos: metodosFinal, metodosCobrados, metodosDetalle: cambiosMedio.porMedio,
+      cambiosCount: cambiosMedio.cantidad, cambiosMovido: cambiosMedio.movido,
+      tipos, sinCobrarCount, pagadosCount, parcialCount, remitos,
     };
-  }, [store.orders, bounds]);
+  }, [store.orders, bounds, cambiosLista]);
   // Los dos listados del resumen van de a 50 (estaban, por error, en
   // FacturacionCobros y el resumen no abría: "pagAnteriores is not defined").
   const pagAnteriores = usePaginado(data.cobrosAnteriores, JSON.stringify(bounds));
@@ -9818,35 +10257,62 @@ function FacturacionResumen({ store, periodoCtl, onVerCobros }) {
         <div className="panel">
           <div className="panel-head">
             <h3>Ingresos por método de pago</h3>
-            <span style={{ fontSize: 11, color: "var(--ink-3)" }}>Por fecha de cobro</span>
+            <span style={{ fontSize: 11, color: "var(--ink-3)" }}>Por fecha de cobro{data.cambiosCount > 0 ? " · con cambios entre medios" : ""}</span>
           </div>
           <div className="panel-body">
             {metodoRows.length === 0 ? (
               <div style={{ padding: 24, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>Sin cobros registrados en el período.</div>
             ) : (
               <table className="tbl">
-                <thead><tr><th>Método</th><th style={{ textAlign: "right" }}>Monto</th></tr></thead>
+                <thead>
+                  <tr>
+                    <th>Método</th>
+                    {data.cambiosCount > 0 && <th style={{ textAlign: "right" }}>Cobrado</th>}
+                    {data.cambiosCount > 0 && <th style={{ textAlign: "right" }}>Cambios</th>}
+                    <th style={{ textAlign: "right" }}>{data.cambiosCount > 0 ? "Queda" : "Monto"}</th>
+                  </tr>
+                </thead>
                 <tbody>
                   {metodoRows.map(([met, monto]) => {
                     const esCredito = met === "Nota de crédito";
+                    const det = data.metodosDetalle[met] || { cobrado: monto, entra: 0, sale: 0 };
+                    const neto = det.entra - det.sale;
                     return (
                       <tr key={met}>
                         <td style={{ color: esCredito ? "var(--ink-3)" : "var(--ink)" }}>
                           {met}
                           {esCredito && <span style={{ marginLeft: 6, fontSize: 10, textTransform: "uppercase", fontWeight: 700 }}>no es plata</span>}
                         </td>
-                        <td className="mono" style={{ textAlign: "right", color: esCredito ? "var(--ink-3)" : "var(--ink)" }}>{fmtPrice(monto)}</td>
+                        {data.cambiosCount > 0 && (
+                          <td className="mono" style={{ textAlign: "right", color: "var(--ink-3)" }}>{fmtPrice(det.cobrado)}</td>
+                        )}
+                        {data.cambiosCount > 0 && (
+                          <td className="mono" style={{ textAlign: "right", color: neto > 0 ? "#2a9d5c" : neto < 0 ? "#c0392b" : "var(--ink-3)" }}>
+                            {neto > 0 ? `+${fmtPrice(neto)}` : neto < 0 ? `−${fmtPrice(-neto)}` : "—"}
+                          </td>
+                        )}
+                        <td className="mono" style={{ textAlign: "right", color: esCredito ? "var(--ink-3)" : monto < 0 ? "#c0392b" : "var(--ink)", fontWeight: data.cambiosCount > 0 ? 700 : 400 }}>{fmtPrice(monto)}</td>
                       </tr>
                     );
                   })}
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td style={{ fontWeight: 700 }}>Total que entró</td>
+                    <td colSpan={data.cambiosCount > 0 ? 3 : 1} style={{ fontWeight: 700 }}>Total que entró</td>
                     <td className="mono" style={{ textAlign: "right", fontWeight: 800, color: "#2a9d5c" }}>{fmtPrice(data.ingresado)}</td>
                   </tr>
                 </tfoot>
               </table>
+            )}
+            {onVerCambios && (
+              <div style={{ marginTop: 10, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12, color: "var(--ink-3)" }}>
+                <span>
+                  {data.cambiosCount > 0
+                    ? `${data.cambiosCount} cambio${data.cambiosCount !== 1 ? "s" : ""} entre medios en el período por ${fmtPrice(data.cambiosMovido)}.`
+                    : "¿Se pasó efectivo a digital o al revés? Cargalo como cambio entre medios."}
+                </span>
+                <button className="btn-ghost" style={{ fontSize: 12 }} onClick={onVerCambios}>Cambios entre medios →</button>
+              </div>
             )}
           </div>
         </div>
@@ -11264,6 +11730,7 @@ Object.assign(window, {
   AdminLogin, AdminSinAcceso, AdminDashboard, AdminProducts, ProductEditor,
   AdminBanners, BannerEditor, AdminOrders, AdminConfig,
   AdminVentas, AdminFacturacion, FacturacionResumen, FacturacionCobros, RegistrarCobroModal,
+  FacturacionCambios, CambioMedioModal, mediosConCambios,
   BotonDescarga, descargarExcel, facturacionExcel, cobrosExcel,
   AdminDiscountCodes, DiscountCodeEditor, AdminDescuentos, AdminEnvios, AdminShell,
   AdminUsuarios, UserEditor, PermisosPicker,
