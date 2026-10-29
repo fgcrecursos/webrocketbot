@@ -283,6 +283,22 @@ function useCambiosMedio(store) {
   const esFalta = (err) => !!err && (err.code === "PGRST205" || err.code === "42P01"
     || /ss_cambios_medio/.test(err.message || "") && /exist|schema cache/i.test(err.message || ""));
 
+  // Servidor de pruebas (modo-prueba.js): la base se LEE de verdad, pero lo que
+  // se carga o anula queda solo en este navegador (sessionStorage) y se mezcla
+  // con lo real. Así se puede probar la cuenta completa sin tocar la base.
+  const prueba = !!window.__modoPrueba;
+  const CLAVE_PRUEBA = "ss_prueba_cambios_medio";
+  const leerPrueba = () => {
+    try { const v = JSON.parse(sessionStorage.getItem(CLAVE_PRUEBA) || "null"); if (v) return v; } catch (e) {}
+    return { nuevos: [], anulados: {} };
+  };
+  const guardarPrueba = (v) => { try { sessionStorage.setItem(CLAVE_PRUEBA, JSON.stringify(v)); } catch (e) {} };
+  const conPrueba = (filas) => {
+    if (!prueba) return filas;
+    const loc = leerPrueba();
+    return [...loc.nuevos, ...filas].map((c) => (loc.anulados[c.id] ? { ...c, ...loc.anulados[c.id] } : c));
+  };
+
   const cargar = React.useCallback(async () => {
     if (!window.sb) { setCargando(false); return; }
     const { data, error: err } = await window.sb.from("ss_cambios_medio").select("*").order("fecha", { ascending: false }).limit(5000);
@@ -293,7 +309,7 @@ function useCambiosMedio(store) {
       return;
     }
     setFalta(false); setError("");
-    setLista(data || []);
+    setLista(conPrueba(data || []));
   }, []);
 
   useEffectA(() => {
@@ -309,6 +325,15 @@ function useCambiosMedio(store) {
 
   // Plata: se espera la base antes de dar el cambio por cargado.
   const registrar = async ({ fecha, desde, hacia, monto, notas }) => {
+    if (prueba) {
+      const fila = {
+        id: "prueba-" + Date.now(), fecha, desde, hacia, monto, notas: notas || "", registrado_por: quien(),
+        created_at: new Date().toISOString(), anulado_ts: null, anulado_por: null, anulado_motivo: null, prueba: true,
+      };
+      const loc = leerPrueba(); loc.nuevos.unshift(fila); guardarPrueba(loc);
+      setLista((prev) => [fila, ...prev]);
+      return { ok: true };
+    }
     const { data, error: err } = await window.sb.from("ss_cambios_medio")
       .insert({ fecha, desde, hacia, monto, notas: notas || "", registrado_por: quien() })
       .select("*").single();
@@ -318,6 +343,12 @@ function useCambiosMedio(store) {
   };
 
   const anular = async (id, motivo) => {
+    if (prueba) {
+      const cambio = { anulado_ts: new Date().toISOString(), anulado_por: quien(), anulado_motivo: motivo || "" };
+      const loc = leerPrueba(); loc.anulados[id] = cambio; guardarPrueba(loc);
+      setLista((prev) => prev.map((c) => (c.id === id ? { ...c, ...cambio } : c)));
+      return { ok: true };
+    }
     const { data, error: err } = await window.sb.from("ss_cambios_medio")
       .update({ anulado_ts: new Date().toISOString(), anulado_por: quien(), anulado_motivo: motivo || "" })
       .eq("id", id).is("anulado_ts", null)
@@ -328,7 +359,9 @@ function useCambiosMedio(store) {
     return { ok: true };
   };
 
-  return { lista, cargando, falta, error, registrar, anular, recargar: cargar };
+  const borrarPrueba = () => { try { sessionStorage.removeItem(CLAVE_PRUEBA); } catch (e) {} cargar(); };
+
+  return { lista, cargando, falta, error, registrar, anular, recargar: cargar, prueba, borrarPrueba };
 }
 
 // Tipos de entrega sin costo (retiro en local / en dietética).
@@ -9019,7 +9052,7 @@ function AdminFacturacion({ store }) {
 // =====================================================================
 function FacturacionCambios({ store, periodoCtl, cambiosCtl }) {
   const { periodo, setPeriodo, bounds, activo: periodoActivo, limpiar: limpiarPeriodo } = periodoCtl;
-  const { lista, cargando, falta, error, registrar, anular } = cambiosCtl;
+  const { lista, cargando, falta, error, registrar, anular, prueba, borrarPrueba } = cambiosCtl;
   const [nuevo, setNuevo] = useStateA(false);
   const [anulando, setAnulando] = useStateA(null);   // id que se está anulando
   const [verAnulados, setVerAnulados] = useStateA(false);
@@ -9099,6 +9132,15 @@ function FacturacionCambios({ store, periodoCtl, cambiosCtl }) {
 
       {error && (
         <div style={{ marginBottom: 16, fontSize: 12, color: "#c0392b", border: "1px solid #c0392b", borderRadius: 8, padding: "10px 12px" }}>{error}</div>
+      )}
+      {prueba && (
+        <div style={{ marginBottom: 16, fontSize: 12, color: "var(--ink-2)", background: "var(--bg-2)", borderRadius: 8, padding: "10px 12px", lineHeight: 1.5, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span>
+            <strong>Servidor de pruebas:</strong> los cambios que cargues o anules acá quedan solo en este navegador y no se guardan en la base.
+            Los números se calculan igual que en el panel real.
+          </span>
+          <button className="btn-ghost" style={{ fontSize: 11, padding: "4px 10px" }} onClick={borrarPrueba}>Borrar mis pruebas</button>
+        </div>
       )}
 
       <div className="panel" style={{ marginBottom: 24 }}>
@@ -9182,6 +9224,7 @@ function FacturacionCambios({ store, periodoCtl, cambiosCtl }) {
                         <td className="mono" style={{ textAlign: "right", fontWeight: 700, textDecoration: anulado ? "line-through" : "none" }}>{fmtPrice(c.monto)}</td>
                         <td style={{ fontSize: 12, color: "var(--ink-2)" }}>
                           {c.notas || "—"}
+                          {c.prueba && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, textTransform: "uppercase", color: "#1c6cae" }}>prueba</span>}
                           {anulado && (
                             <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", color: "#c0392b", marginTop: 2 }}>
                               Anulado{c.anulado_por ? ` por ${c.anulado_por}` : ""}{c.anulado_motivo ? ` · ${c.anulado_motivo}` : ""}
