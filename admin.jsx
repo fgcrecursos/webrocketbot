@@ -1727,6 +1727,22 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, tipoCliente, items,
 ${despachoBlock}`;
 }
 
+// Une calle, localidad y CP en un solo domicilio sin repetir lo que ya trae.
+// El domicilio guardado de un remito manual ya incluye localidad y CP, y hay
+// clientes con la dirección entera cargada también en "ciudad": sin esto, cada
+// remito nuevo volvía a pegar las partes y la dirección crecía sin fin.
+function unirDomicilio(...partes) {
+  const vistos = new Set(), out = [];
+  for (const parte of partes) {
+    for (const seg of String(parte || "").split(",")) {
+      const t = seg.trim(), k = t.toLowerCase().replace(/\s+/g, " ");
+      if (!k || vistos.has(k)) continue;
+      vistos.add(k); out.push(t);
+    }
+  }
+  return out.join(", ");
+}
+
 // Genera datos de remito a partir de un pedido.
 // Si ya existe un remito guardado (order.remito), lo retorna pero garantiza que tenga
 // los campos nuevos (datosDespacho default, totales recalculados con shipping, etc).
@@ -1737,8 +1753,7 @@ function buildRemitoFromOrder(order, allOrders) {
   const today  = new Date(order.ts);
   const fecha  = today.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
   const numero = genRemitoNumero(order, allOrders);
-  const domicilioParts = [order.domicilio, order.city, order.postalCode].filter(Boolean);
-  const domicilioEntregaAuto = entregaSucursalTexto(order) || domicilioParts.join(", ");
+  const domicilioEntregaAuto = entregaSucursalTexto(order) || unirDomicilio(order.domicilio, order.city, order.postalCode);
 
   // Items SIEMPRE desde los del pedido original (precios reales pagados)
   const items = (order.items || []).map((i, idx) => ({
@@ -2271,7 +2286,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const [domicilioEntrega, setDomicilioEntrega]   = useStateA(
     order?.remito?.domicilioEntrega ||
     entregaSucursalTexto(order) ||
-    [order?.domicilio, order?.city, order?.postalCode].filter(Boolean).join(", ") ||
+    unirDomicilio(order?.domicilio, order?.city, order?.postalCode) ||
     ""
   );
   const [items, setItems] = useStateA(initItems);
@@ -2383,7 +2398,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     setCiudad(c.city || "");
     setCp(c.postalCode || "");
     // El domicilio de entrega solo se pisa si el cliente tiene uno cargado.
-    const dom = [c.domicilio, c.city, c.postalCode].filter(Boolean).join(", ");
+    const dom = unirDomicilio(c.domicilio, c.city, c.postalCode);
     if (dom) setDomicilioEntrega(dom);
     datosEnvioClienteRef.current = { calle: c.calle, numero: c.numero, pisoDepto: c.pisoDepto, provincia: c.provincia, telefono: c.telefono, dom };
   };
@@ -5873,7 +5888,7 @@ function ClienteDetail({ customer, store, onClose, onKeyChange }) {
                 <div>🧾 {[customer.razonSocial, customer.condIva].filter(Boolean).join(" · ")}</div>
               )}
               {(customer.domicilio || customer.city || customer.provincia) && (
-                <div>📍 {[customer.domicilio, customer.city, customer.provincia, customer.postalCode].filter(Boolean).join(", ")}</div>
+                <div>📍 {unirDomicilio(customer.domicilio, customer.city, customer.provincia, customer.postalCode)}</div>
               )}
               {cumple && (
                 <div>
@@ -7097,7 +7112,7 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
           </div>
           {(customer.domicilio || customer.city) && (
             <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
-              📍 {[customer.domicilio, customer.city, customer.postalCode].filter(Boolean).join(", ")}
+              📍 {unirDomicilio(customer.domicilio, customer.city, customer.postalCode)}
             </div>
           )}
         </div>
