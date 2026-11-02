@@ -1296,6 +1296,24 @@ function BannerCarousel({ banners }) {
     <section className="banner" aria-label="Promociones">
       {active.map((b, i) => {
         const bgImage = b.gallery?.[0] || b.image || "";
+        // Banner "solo imagen": sin textos ni botón, toda la imagen es el link.
+        if (b.soloImagen && bgImage) {
+          return (
+            <a
+              key={b.id}
+              href={b.ctaHref || "#catalogo"}
+              className={"banner-slide banner-slide--img" + (i === idx ? " is-active" : "")}
+              style={{ background: b.bg }}
+              aria-label={b.title || "Ver promoción"}
+              tabIndex={i === idx ? 0 : -1}
+            >
+              <picture>
+                {b.imageMobile && <source media="(max-width: 720px)" srcSet={b.imageMobile}/>}
+                <img src={bgImage} alt={b.title || ""} className="banner-img-full"/>
+              </picture>
+            </a>
+          );
+        }
         const video = parseVideoUrl(b.video);
         return (
           <div

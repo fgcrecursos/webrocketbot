@@ -1332,10 +1332,14 @@ function AdminBanners({ store }) {
       <div>
         {store.banners.map((b) => (
           <div key={b.id} className="banner-row">
-            <div className="banner-swatch" style={{background: `linear-gradient(135deg, ${b.bg}, ${b.accent})`}}></div>
+            {b.soloImagen && b.image
+              ? <img className="banner-swatch" src={b.image} alt="" style={{objectFit: "cover"}}/>
+              : <div className="banner-swatch" style={{background: `linear-gradient(135deg, ${b.bg}, ${b.accent})`}}></div>}
             <div className="banner-row-info">
-              <h5>{b.title}</h5>
-              <p>{b.eyebrow} · CTA: {b.ctaLabel} → {b.ctaHref}</p>
+              <h5>{b.title || "Banner sin nombre"}</h5>
+              <p>{b.soloImagen
+                ? <>Solo imagen · Link → {b.ctaHref}</>
+                : <>{b.eyebrow} · CTA: {b.ctaLabel} → {b.ctaHref}</>}</p>
             </div>
             <div style={{display: "flex", gap: 12, alignItems: "center"}}>
               <div className={"switch" + (b.active ? " is-on" : "")} onClick={() => puedeEditar && toggleBanner(b.id)}
@@ -1403,10 +1407,32 @@ function BannerEditor({ store, bannerId, onClose }) {
     return { ...f, gallery, image: gallery[0] || "" };
   });
 
+  // Imagen para celular (solo banners sin textos): el banner en móvil es casi
+  // cuadrado y la horizontal se recorta, así que se puede subir otra aparte.
+  const [mobileImgUploading, setMobileImgUploading] = useStateA(false);
+  const handleMobileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setMobileImgUploading(true);
+    try {
+      const url = await uploadImage(file, "banners", 1080, 0.80);
+      update("imageMobile", url);
+    } catch (err) {
+      alert("Error al subir imagen: " + err.message);
+    } finally {
+      setMobileImgUploading(false);
+      e.target.value = "";
+    }
+  };
+
   const save = () => {
     const saved = { ...form };
     if (!saved.gallery) saved.gallery = saved.image ? [saved.image] : [];
     saved.image = saved.gallery[0] || "";
+    if (saved.soloImagen && !saved.image) {
+      alert("Un banner sin textos necesita al menos una imagen.");
+      return;
+    }
     if (existing) {
       store.setBanners((prev) => prev.map((b) => b.id === bannerId ? saved : b));
     } else {
@@ -1423,7 +1449,33 @@ function BannerEditor({ store, bannerId, onClose }) {
           <button className="icon-btn" onClick={onClose}><Icon.close width="18" height="18"/></button>
         </div>
         <div className="modal-body">
+          <div role="switch" aria-checked={!form.soloImagen} tabIndex={0}
+            onClick={() => update("soloImagen", !form.soloImagen)}
+            onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); update("soloImagen", !form.soloImagen); } }}
+            style={{display: "flex", alignItems: "center", gap: 12, marginBottom: 18, cursor: "pointer"}}>
+            <div className={"switch" + (!form.soloImagen ? " is-on" : "")} style={{flexShrink: 0}}></div>
+            <span>
+              <strong style={{display: "block", fontSize: 14}}>Mostrar textos y botón</strong>
+              <span style={{fontSize: 12, color: "var(--ink-3)"}}>
+                {form.soloImagen
+                  ? "Apagado: el banner es solo la imagen y toda la imagen lleva al link."
+                  : "Encendido: etiqueta, título, subtítulo y botón sobre el fondo."}
+              </span>
+            </span>
+          </div>
+
           {/* Preview */}
+          {form.soloImagen ? (
+            <div style={{
+              background: form.bg, borderRadius: 8, marginBottom: 22, overflow: "hidden",
+              aspectRatio: "8 / 3", display: "flex", alignItems: "center", justifyContent: "center",
+              color: "var(--ink-3)", fontSize: 13,
+            }}>
+              {form.image
+                ? <img src={form.image} alt="" style={{width: "100%", height: "100%", objectFit: "cover", display: "block"}}/>
+                : "Subí una imagen para ver la vista previa"}
+            </div>
+          ) : (
           <div style={{
             background: form.bg,
             color: form.fg,
@@ -1449,36 +1501,58 @@ function BannerEditor({ store, bannerId, onClose }) {
               </span>
             </div>
           </div>
+          )}
 
+          {form.soloImagen ? (
+            <>
+              <div className="field">
+                <label>Nombre del banner</label>
+                <input type="text" value={form.title} onChange={(e) => update("title", e.target.value)}
+                  placeholder="Ej.: Promo invierno"/>
+                <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>No se muestra en la web: sirve para reconocerlo en esta lista y como descripción de la imagen para lectores de pantalla.</p>
+              </div>
+              <div className="field">
+                <label>Link del banner</label>
+                <input type="text" value={form.ctaHref} onChange={(e) => update("ctaHref", e.target.value)}
+                  placeholder="#catalogo o https://…"/>
+                <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>A dónde lleva al tocar cualquier parte de la imagen.</p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="field">
+                <label>Eyebrow (etiqueta superior)</label>
+                <input type="text" value={form.eyebrow} onChange={(e) => update("eyebrow", e.target.value)}/>
+              </div>
+              <div className="field">
+                <label>Título</label>
+                <input type="text" value={form.title} onChange={(e) => update("title", e.target.value)}/>
+              </div>
+              <div className="field">
+                <label>Subtítulo</label>
+                <textarea rows="2" value={form.subtitle} onChange={(e) => update("subtitle", e.target.value)}></textarea>
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Texto del botón</label>
+                  <input type="text" value={form.ctaLabel} onChange={(e) => update("ctaLabel", e.target.value)}/>
+                </div>
+                <div className="field">
+                  <label>Link del botón</label>
+                  <input type="text" value={form.ctaHref} onChange={(e) => update("ctaHref", e.target.value)}/>
+                </div>
+              </div>
+            </>
+          )}
           <div className="field">
-            <label>Eyebrow (etiqueta superior)</label>
-            <input type="text" value={form.eyebrow} onChange={(e) => update("eyebrow", e.target.value)}/>
-          </div>
-          <div className="field">
-            <label>Título</label>
-            <input type="text" value={form.title} onChange={(e) => update("title", e.target.value)}/>
-          </div>
-          <div className="field">
-            <label>Subtítulo</label>
-            <textarea rows="2" value={form.subtitle} onChange={(e) => update("subtitle", e.target.value)}></textarea>
-          </div>
-          <div className="field-row">
-            <div className="field">
-              <label>Texto del botón</label>
-              <input type="text" value={form.ctaLabel} onChange={(e) => update("ctaLabel", e.target.value)}/>
-            </div>
-            <div className="field">
-              <label>Link del botón</label>
-              <input type="text" value={form.ctaHref} onChange={(e) => update("ctaHref", e.target.value)}/>
-            </div>
-          </div>
-          <div className="field">
-            <label>Media de fondo (opcional)</label>
-            <div className="chip-row" style={{marginBottom: 10}}>
-              <button className={"chip" + (mediaTab === "images" ? " is-active" : "")} onClick={() => setMediaTab("images")}>Imágenes</button>
-              <button className={"chip" + (mediaTab === "video" ? " is-active" : "")} onClick={() => setMediaTab("video")}>Video</button>
-            </div>
-            {mediaTab === "images" ? (
+            <label>{form.soloImagen ? "Imagen del banner" : "Media de fondo (opcional)"}</label>
+            {!form.soloImagen && (
+              <div className="chip-row" style={{marginBottom: 10}}>
+                <button className={"chip" + (mediaTab === "images" ? " is-active" : "")} onClick={() => setMediaTab("images")}>Imágenes</button>
+                <button className={"chip" + (mediaTab === "video" ? " is-active" : "")} onClick={() => setMediaTab("video")}>Video</button>
+              </div>
+            )}
+            {(form.soloImagen || mediaTab === "images") ? (
               <>
                 <div className="gallery-manager">
                   {(form.gallery || []).map((url, i) => (
@@ -1495,7 +1569,33 @@ function BannerEditor({ store, bannerId, onClose }) {
                     <input type="file" accept="image/*" multiple onChange={handleImageUpload} disabled={bannerImgUploading} style={{display: "none"}}/>
                   </label>
                 </div>
-                <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>Recomendado: 1600 × 600 px. La primera imagen se usa como fondo principal.</p>
+                <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>
+                  {form.soloImagen
+                    ? "Recomendado: 1600 × 600 px. Se usa la primera imagen, sin oscurecer. Dejá los textos de la imagen lejos de los bordes: según la pantalla se recorta un poco."
+                    : "Recomendado: 1600 × 600 px. La primera imagen se usa como fondo principal."}
+                </p>
+                {form.soloImagen && (
+                  <div style={{marginTop: 16}}>
+                    <label>Imagen para celular (opcional)</label>
+                    <div className="gallery-manager">
+                      {form.imageMobile && (
+                        <div className="gallery-thumb">
+                          <img src={form.imageMobile} alt=""/>
+                          <button className="gallery-remove" onClick={() => update("imageMobile", "")}>×</button>
+                        </div>
+                      )}
+                      {!form.imageMobile && (
+                        <label className={"gallery-add" + (mobileImgUploading ? " is-uploading" : "")}>
+                          {mobileImgUploading
+                            ? <><span className="gallery-spinner"></span><span>Subiendo…</span></>
+                            : <><Icon.plus width="18" height="18"/><span>Agregar imagen</span></>}
+                          <input type="file" accept="image/*" onChange={handleMobileUpload} disabled={mobileImgUploading} style={{display: "none"}}/>
+                        </label>
+                      )}
+                    </div>
+                    <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>Recomendado: 1080 × 1080 px. En el celular el banner es casi cuadrado; si no subís una, se recorta la horizontal.</p>
+                  </div>
+                )}
               </>
             ) : (
               <>
@@ -1505,6 +1605,12 @@ function BannerEditor({ store, bannerId, onClose }) {
               </>
             )}
           </div>
+          {form.soloImagen ? (
+            <div className="field" style={{maxWidth: 200}}>
+              <label>Fondo (mientras carga)</label>
+              <input type="color" value={form.bg} onChange={(e) => update("bg", e.target.value)} style={{height: 42, padding: 2}}/>
+            </div>
+          ) : (
           <div className="field-row-3">
             <div className="field">
               <label>Fondo</label>
@@ -1519,6 +1625,7 @@ function BannerEditor({ store, bannerId, onClose }) {
               <input type="color" value={form.accent} onChange={(e) => update("accent", e.target.value)} style={{height: 42, padding: 2}}/>
             </div>
           </div>
+          )}
         </div>
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>{store.can("banners.editar") ? "Cancelar" : "Cerrar"}</button>

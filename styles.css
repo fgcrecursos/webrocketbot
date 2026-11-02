@@ -894,6 +894,15 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
 }
 
 /* --- Banner video background --- */
+/* --- Banner solo imagen (sin textos ni botón: la imagen entera es el link) --- */
+.banner-slide.banner-slide--img { padding: 0; display: block; cursor: pointer; }
+.banner-slide--img picture { display: block; width: 100%; height: 100%; }
+.banner-img-full {
+  display: block;
+  width: 100%; height: 100%;
+  object-fit: cover;
+}
+
 .banner-bg-video {
   position: absolute;
   inset: 0;
