@@ -476,6 +476,40 @@ const avisoResolucion = (w, min) => w < min
   ? `La imagen mide ${w} px de ancho y se va a ver borrosa (mínimo ${min} px). Subí el archivo original de diseño, no uno descargado de la web o de WhatsApp.`
   : "";
 
+// Panel desactualizado: el panel es una sola página y el código queda en
+// memoria mientras la pestaña siga abierta. Si se publica una versión nueva,
+// esa pestaña sigue usando la vieja hasta recargar (así se siguieron subiendo
+// banners con la compresión vieja después del arreglo). Compara el ?v= de
+// admin.jsx con el que trae hoy index.html.
+const PANEL_VERSION = (document.querySelector('script[src^="admin.jsx"]')?.getAttribute("src") || "").split("?v=")[1] || "";
+async function panelDesactualizado() {
+  if (!PANEL_VERSION) return false;
+  try {
+    const html = await fetch(location.pathname + "?_=" + Date.now(), { cache: "no-store" }).then((r) => r.text());
+    const v = (html.match(/admin\.jsx\?v=([\w-]+)/) || [])[1];
+    return !!v && v !== PANEL_VERSION;
+  } catch { return false; }
+}
+function usePanelDesactualizado() {
+  const [viejo, setViejo] = useStateA(false);
+  useEffectA(() => {
+    let vivo = true;
+    const revisar = () => panelDesactualizado().then((d) => { if (vivo && d) setViejo(true); });
+    revisar();
+    const t = setInterval(revisar, 120000);
+    const alVolver = () => { if (document.visibilityState === "visible") revisar(); };
+    document.addEventListener("visibilitychange", alVolver);
+    return () => { vivo = false; clearInterval(t); document.removeEventListener("visibilitychange", alVolver); };
+  }, []);
+  return viejo;
+}
+// Antes de subir una imagen: con código viejo se comprimiría con las reglas viejas.
+async function frenarSiPanelViejo() {
+  if (!(await panelDesactualizado())) return false;
+  if (confirm("Hay una versión nueva del panel y esta pestaña tiene la vieja. Recargá antes de subir la imagen (se pierden los cambios sin guardar de este formulario).\n\n¿Recargar ahora?")) location.reload();
+  return true;
+}
+
 // Sube una imagen a Supabase Storage y devuelve la URL pública
 async function uploadImage(file, folder = "productos", maxSize = 900, quality = 0.82, opts = {}) {
   const { blob, mimeOut, ext, origW, origH } = await resizeToBlob(file, maxSize, quality, opts);
@@ -1442,6 +1476,7 @@ function BannerEditor({ store, bannerId, onClose }) {
   const handleImageUpload = async (e) => {
     const files = Array.from(e.target.files);
     if (!files.length) return;
+    if (await frenarSiPanelViejo()) { e.target.value = ""; return; }
     setBannerImgUploading(true);
     try {
       for (const file of files) {
@@ -1470,6 +1505,7 @@ function BannerEditor({ store, bannerId, onClose }) {
   const handleMobileUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (await frenarSiPanelViejo()) { e.target.value = ""; return; }
     setMobileImgUploading(true);
     try {
       const { url } = await uploadImage(file, "banners", BANNER_MOBILE_MAX_PX, BANNER_CALIDAD, BANNER_OPTS);
@@ -11845,6 +11881,7 @@ function AdminUsuarios({ store }) {
 
 function AdminShell({ store, section }) {
   const [sideOpen, setSideOpen] = useStateA(false);
+  const panelViejo = usePanelDesactualizado();
 
   // Pedidos sin gestionar (estado "nuevo") para el badge del menú
   const nuevosCount = (store.orders || []).filter((o) => (o.status || "nuevo") === "nuevo").length;
@@ -11943,6 +11980,12 @@ function AdminShell({ store, section }) {
           <span className="admin-topbar-title">Panel Admin</span>
           <a href="#" className="btn-ghost" style={{fontSize: 11}}>↗ Ver sitio</a>
         </div>
+        {panelViejo && (
+          <div className="panel-viejo" role="alert">
+            <span>Hay una versión nueva del panel. Recargá la página para usarla.</span>
+            <button className="btn-primary" onClick={() => location.reload()}>Recargar</button>
+          </div>
+        )}
         {content}
       </main>
     </div>
