@@ -418,14 +418,23 @@ const PUNTOS_RETIRO = [
 // Redimensiona una imagen con canvas.
 // Si es PNG (puede tener transparencia) → exporta como PNG.
 // Si es JPG/WEBP/etc → exporta como JPEG comprimido.
-function resizeToBlob(file, maxSize = 900, quality = 0.82) {
-  const isPng = file.type === "image/png";
+// opts.opaco: exporta siempre JPEG (banners: un PNG de 3200 px pesaría varios MB).
+// opts.originalHasta: si la imagen ya entra en maxSize y pesa menos que esto
+// (bytes), se sube el archivo tal cual, sin recomprimir.
+function resizeToBlob(file, maxSize = 900, quality = 0.82, opts = {}) {
+  const isPng = file.type === "image/png" && !opts.opaco;
   const mimeOut = isPng ? "image/png" : "image/jpeg";
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = (e) => {
       const img = new Image();
       img.onload = () => {
+        const tiposWeb = { "image/jpeg": "jpg", "image/webp": "webp", "image/png": "png" };
+        if (opts.originalHasta && tiposWeb[file.type] && file.size <= opts.originalHasta
+            && Math.max(img.width, img.height) <= maxSize) {
+          resolve({ blob: file, mimeOut: file.type, ext: tiposWeb[file.type] });
+          return;
+        }
         const canvas = document.createElement("canvas");
         let { width, height } = img;
         if (width > height) {
@@ -442,6 +451,7 @@ function resizeToBlob(file, maxSize = 900, quality = 0.82) {
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(0, 0, width, height);
         }
+        ctx.imageSmoothingQuality = "high";
         ctx.drawImage(img, 0, 0, width, height);
         canvas.toBlob((blob) => resolve({ blob, mimeOut, ext: isPng ? "png" : "jpg" }), mimeOut, isPng ? undefined : quality);
       };
@@ -451,9 +461,15 @@ function resizeToBlob(file, maxSize = 900, quality = 0.82) {
   });
 }
 
+// Banners: el hero ocupa todo el ancho (~1900 px en escritorio, el doble en
+// pantallas retina). Con 1600 px al 80% se veían borrosos.
+const BANNER_MAX_PX = 3200;
+const BANNER_MOBILE_MAX_PX = 1600;
+const BANNER_OPTS = { opaco: true, originalHasta: 2.5 * 1024 * 1024 };
+
 // Sube una imagen a Supabase Storage y devuelve la URL pública
-async function uploadImage(file, folder = "productos", maxSize = 900, quality = 0.82) {
-  const { blob, mimeOut, ext } = await resizeToBlob(file, maxSize, quality);
+async function uploadImage(file, folder = "productos", maxSize = 900, quality = 0.82, opts = {}) {
+  const { blob, mimeOut, ext } = await resizeToBlob(file, maxSize, quality, opts);
   const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
   const { error } = await window.sb.storage.from("somos-setas").upload(path, blob, {
     contentType: mimeOut,
@@ -1388,7 +1404,7 @@ function BannerEditor({ store, bannerId, onClose }) {
     setBannerImgUploading(true);
     try {
       for (const file of files) {
-        const url = await uploadImage(file, "banners", 1600, 0.80);
+        const url = await uploadImage(file, "banners", BANNER_MAX_PX, 0.92, BANNER_OPTS);
         setForm((f) => {
           const gallery = [...(f.gallery || []), url];
           return { ...f, gallery, image: gallery[0] };
@@ -1415,7 +1431,7 @@ function BannerEditor({ store, bannerId, onClose }) {
     if (!file) return;
     setMobileImgUploading(true);
     try {
-      const url = await uploadImage(file, "banners", 1080, 0.80);
+      const url = await uploadImage(file, "banners", BANNER_MOBILE_MAX_PX, 0.92, BANNER_OPTS);
       update("imageMobile", url);
     } catch (err) {
       alert("Error al subir imagen: " + err.message);
@@ -1571,8 +1587,8 @@ function BannerEditor({ store, bannerId, onClose }) {
                 </div>
                 <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>
                   {form.soloImagen
-                    ? "Recomendado: 1600 × 600 px. Se usa la primera imagen, sin oscurecer. Dejá los textos de la imagen lejos de los bordes: según la pantalla se recorta un poco."
-                    : "Recomendado: 1600 × 600 px. La primera imagen se usa como fondo principal."}
+                    ? "Recomendado: 3200 × 1200 px (mínimo 1920 × 720). Se usa la primera imagen, sin oscurecer. Dejá los textos de la imagen lejos de los bordes: según la pantalla se recorta un poco."
+                    : "Recomendado: 3200 × 1200 px (mínimo 1920 × 720). La primera imagen se usa como fondo principal."}
                 </p>
                 {form.soloImagen && (
                   <div style={{marginTop: 16}}>
