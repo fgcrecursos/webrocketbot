@@ -432,7 +432,7 @@ function resizeToBlob(file, maxSize = 900, quality = 0.82, opts = {}) {
         const tiposWeb = { "image/jpeg": "jpg", "image/webp": "webp", "image/png": "png" };
         if (opts.originalHasta && tiposWeb[file.type] && file.size <= opts.originalHasta
             && Math.max(img.width, img.height) <= maxSize) {
-          resolve({ blob: file, mimeOut: file.type, ext: tiposWeb[file.type] });
+          resolve({ blob: file, mimeOut: file.type, ext: tiposWeb[file.type], origW: img.width, origH: img.height });
           return;
         }
         const canvas = document.createElement("canvas");
@@ -453,7 +453,7 @@ function resizeToBlob(file, maxSize = 900, quality = 0.82, opts = {}) {
         }
         ctx.imageSmoothingQuality = "high";
         ctx.drawImage(img, 0, 0, width, height);
-        canvas.toBlob((blob) => resolve({ blob, mimeOut, ext: isPng ? "png" : "jpg" }), mimeOut, isPng ? undefined : quality);
+        canvas.toBlob((blob) => resolve({ blob, mimeOut, ext: isPng ? "png" : "jpg", origW: img.width, origH: img.height }), mimeOut, isPng ? undefined : quality);
       };
       img.src = e.target.result;
     };
@@ -462,14 +462,23 @@ function resizeToBlob(file, maxSize = 900, quality = 0.82, opts = {}) {
 }
 
 // Banners: el hero ocupa todo el ancho (~1900 px en escritorio, el doble en
-// pantallas retina). Con 1600 px al 80% se veían borrosos.
-const BANNER_MAX_PX = 3200;
-const BANNER_MOBILE_MAX_PX = 1600;
-const BANNER_OPTS = { opaco: true, originalHasta: 2.5 * 1024 * 1024 };
+// pantallas retina). Con 1600 px al 80% se veían borrosos. Ahora el archivo
+// se sube tal cual salvo que sea enorme (más de 3840 px o de 8 MB); recién
+// ahí se achica, y al 95%.
+const BANNER_MAX_PX = 3840;
+const BANNER_MOBILE_MAX_PX = 2160;
+const BANNER_CALIDAD = 0.95;
+const BANNER_OPTS = { opaco: true, originalHasta: 8 * 1024 * 1024, conMedidas: true };
+// Por debajo de esto el banner se ve borroso en un monitor común.
+const BANNER_MIN_PX = 1920;
+const BANNER_MOBILE_MIN_PX = 1080;
+const avisoResolucion = (w, min) => w < min
+  ? `La imagen mide ${w} px de ancho y se va a ver borrosa (mínimo ${min} px). Subí el archivo original de diseño, no uno descargado de la web o de WhatsApp.`
+  : "";
 
 // Sube una imagen a Supabase Storage y devuelve la URL pública
 async function uploadImage(file, folder = "productos", maxSize = 900, quality = 0.82, opts = {}) {
-  const { blob, mimeOut, ext } = await resizeToBlob(file, maxSize, quality, opts);
+  const { blob, mimeOut, ext, origW, origH } = await resizeToBlob(file, maxSize, quality, opts);
   const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
   const { error } = await window.sb.storage.from("somos-setas").upload(path, blob, {
     contentType: mimeOut,
@@ -477,7 +486,7 @@ async function uploadImage(file, folder = "productos", maxSize = 900, quality = 
   });
   if (error) throw error;
   const { data } = window.sb.storage.from("somos-setas").getPublicUrl(path);
-  return data.publicUrl;
+  return opts.conMedidas ? { url: data.publicUrl, width: origW, height: origH } : data.publicUrl;
 }
 
 // =====================================================================
@@ -1426,6 +1435,8 @@ function BannerEditor({ store, bannerId, onClose }) {
   const update = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   const [bannerImgUploading, setBannerImgUploading] = useStateA(false);
+  const [avisoImg, setAvisoImg] = useStateA(""); // se recalcula al cargar la miniatura principal
+  const [avisoImgMobile, setAvisoImgMobile] = useStateA("");
   const [mediaTab, setMediaTab] = useStateA(form.video ? "video" : "images");
 
   const handleImageUpload = async (e) => {
@@ -1434,7 +1445,7 @@ function BannerEditor({ store, bannerId, onClose }) {
     setBannerImgUploading(true);
     try {
       for (const file of files) {
-        const url = await uploadImage(file, "banners", BANNER_MAX_PX, 0.92, BANNER_OPTS);
+        const { url } = await uploadImage(file, "banners", BANNER_MAX_PX, BANNER_CALIDAD, BANNER_OPTS);
         setForm((f) => {
           const gallery = [...(f.gallery || []), url];
           return { ...f, gallery, image: gallery[0] };
@@ -1461,7 +1472,7 @@ function BannerEditor({ store, bannerId, onClose }) {
     if (!file) return;
     setMobileImgUploading(true);
     try {
-      const url = await uploadImage(file, "banners", BANNER_MOBILE_MAX_PX, 0.92, BANNER_OPTS);
+      const { url } = await uploadImage(file, "banners", BANNER_MOBILE_MAX_PX, BANNER_CALIDAD, BANNER_OPTS);
       update("imageMobile", url);
     } catch (err) {
       alert("Error al subir imagen: " + err.message);
@@ -1603,7 +1614,7 @@ function BannerEditor({ store, bannerId, onClose }) {
                 <div className="gallery-manager">
                   {(form.gallery || []).map((url, i) => (
                     <div key={url + i} className="gallery-thumb">
-                      <img src={url} alt=""/>
+                      <img src={url} alt="" onLoad={i === 0 ? (e) => setAvisoImg(avisoResolucion(e.currentTarget.naturalWidth, BANNER_MIN_PX)) : undefined}/>
                       {i === 0 && <span className="gallery-main-badge">Principal</span>}
                       <button className="gallery-remove" onClick={() => removeBannerImg(i)}>×</button>
                     </div>
@@ -1620,13 +1631,14 @@ function BannerEditor({ store, bannerId, onClose }) {
                     ? "Recomendado: 3200 × 1200 px (mínimo 1920 × 720). Se usa la primera imagen, sin oscurecer. Dejá los textos de la imagen lejos de los bordes: según la pantalla se recorta un poco."
                     : "Recomendado: 3200 × 1200 px (mínimo 1920 × 720). La primera imagen se usa como fondo principal."}
                 </p>
+                {(form.gallery || []).length > 0 && avisoImg && <p style={{fontSize: 12, color: "var(--danger, #b42318)", margin: "6px 0 0", fontWeight: 600}}>{avisoImg}</p>}
                 {form.soloImagen && (
                   <div style={{marginTop: 16}}>
                     <label>Imagen para celular (opcional)</label>
                     <div className="gallery-manager">
                       {form.imageMobile && (
                         <div className="gallery-thumb">
-                          <img src={form.imageMobile} alt=""/>
+                          <img src={form.imageMobile} alt="" onLoad={(e) => setAvisoImgMobile(avisoResolucion(e.currentTarget.naturalWidth, BANNER_MOBILE_MIN_PX))}/>
                           <button className="gallery-remove" onClick={() => update("imageMobile", "")}>×</button>
                         </div>
                       )}
@@ -1640,6 +1652,7 @@ function BannerEditor({ store, bannerId, onClose }) {
                       )}
                     </div>
                     <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>Recomendado: 1080 × 1080 px. En el celular el banner es casi cuadrado; si no subís una, se recorta la horizontal.</p>
+                    {form.imageMobile && avisoImgMobile && <p style={{fontSize: 12, color: "var(--danger, #b42318)", margin: "6px 0 0", fontWeight: 600}}>{avisoImgMobile}</p>}
                   </div>
                 )}
               </>
