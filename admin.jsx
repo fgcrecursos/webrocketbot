@@ -1332,13 +1332,26 @@ function AdminBanners({ store }) {
       store.setBanners((prev) => prev.filter((b) => b.id !== id));
     }
   };
+  // El carrusel muestra los banners en el orden de la lista: subir/bajar
+  // cambia el lugar en que aparece en la home.
+  const moveBanner = (id, dir) => {
+    store.setBanners((prev) => {
+      const i = prev.findIndex((b) => b.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= prev.length) return prev;
+      const next = [...prev];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  };
+  const activos = store.banners.filter((b) => b.active);
 
   return (
     <div>
       <div className="admin-head">
         <div>
           <h1>Banners promocionales</h1>
-          <div className="sub">Carrusel principal de la home — {store.banners.filter((b) => b.active).length} activos.</div>
+          <div className="sub">Carrusel principal de la home — {activos.length} activos. Se muestran en el orden de esta lista; usá las flechas para cambiarlo.</div>
         </div>
         {puedeEditar && (
           <button className="btn-primary" onClick={() => setEditing("__new")}><Icon.plus width="12" height="12"/> Nuevo banner</button>
@@ -1346,8 +1359,25 @@ function AdminBanners({ store }) {
       </div>
 
       <div>
-        {store.banners.map((b) => (
+        {store.banners.map((b, i) => (
           <div key={b.id} className="banner-row">
+            <div className="banner-orden">
+              {puedeEditar && (
+                <button className="banner-orden-btn" onClick={() => moveBanner(b.id, -1)} disabled={i === 0}
+                  aria-label="Subir" title="Subir">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 15l6-6 6 6"/></svg>
+                </button>
+              )}
+              <span className="banner-orden-num" title={b.active ? `Se muestra en el lugar ${activos.indexOf(b) + 1}` : "Oculto: no se muestra"}>
+                {b.active ? activos.indexOf(b) + 1 : "–"}
+              </span>
+              {puedeEditar && (
+                <button className="banner-orden-btn" onClick={() => moveBanner(b.id, 1)} disabled={i === store.banners.length - 1}
+                  aria-label="Bajar" title="Bajar">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                </button>
+              )}
+            </div>
             {b.soloImagen && b.image
               ? <img className="banner-swatch" src={b.image} alt="" style={{objectFit: "cover"}}/>
               : <div className="banner-swatch" style={{background: `linear-gradient(135deg, ${b.bg}, ${b.accent})`}}></div>}
