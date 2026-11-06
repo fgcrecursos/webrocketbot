@@ -6762,6 +6762,59 @@ const pagoDeLaNota = (p, ncId, ncNumero) => !!p && p.esCredito && (
   (!p.ncId && !!ncNumero && typeof p.notas === "string" && p.notas.includes(ncNumero))
 );
 
+// ---------------------------------------------------------------------------
+// Registro de cambios sobre notas de crédito
+// ---------------------------------------------------------------------------
+// El historial de la cuenta se arma leyendo los pedidos: editar o borrar una
+// nota (o el crédito aplicado que generó) reescribe el dato y no deja rastro.
+// Así se perdió de vista que el crédito de la NC-0019 había pasado de $273.000
+// a $53.190 (06/11/2026). Cada edición y cada borrado deja ahora un renglón en
+// `order.cambios` del pedido donde se hizo, con el antes, el después y quién,
+// y se guarda en la MISMA escritura que el cambio. Solo se agrega, nunca se
+// edita ni se borra desde el panel.
+const quienCambia = (store) => store.me?.nombre || store.userEmail || "";
+const nuevoCambio = (store, datos) => ({
+  id: "CB-" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase(),
+  ts: Date.now(),
+  por: quienCambia(store),
+  ...datos,
+});
+const conCambio = (order, cambio) => [...(order?.cambios || []), cambio];
+
+// Número de la nota a la que pertenece un crédito aplicado: por ncId en los
+// pedidos del cliente o, en los pagos viejos, leído del texto de las notas.
+const numeroNotaDelPago = (p, orders) => {
+  if (!p) return "";
+  if (p.ncId) {
+    for (const o of orders || []) {
+      const n = (o.creditNotes || []).find(nn => nn.id === p.ncId);
+      if (n) return n.numero || n.id;
+    }
+  }
+  const m = typeof p.notas === "string" ? p.notas.match(/NC-\d+/) : null;
+  return m ? m[0] : "";
+};
+
+// Campos que se comparan entre el antes y el después, en el orden en que se leen.
+const CAMPOS_CAMBIO = [
+  { k: "monto", label: "Importe", fmt: (v) => fmtPrice(Number(v) || 0) },
+  { k: "aplicado", label: "Aplicado al saldo", fmt: (v) => fmtPrice(Number(v) || 0) },
+  { k: "fecha", label: "Fecha", fmt: (v) => v || "—" },
+  { k: "motivo", label: "Motivo", fmt: (v) => (v && String(v).trim()) || "(sin motivo)" },
+  { k: "notas", label: "Notas", fmt: (v) => (v && String(v).trim()) || "(sin notas)" },
+];
+const difCambio = (antes = {}, despues = {}) => CAMPOS_CAMBIO
+  .filter(c => c.k in antes && c.k in despues && String(antes[c.k] ?? "") !== String(despues[c.k] ?? ""));
+const describirCambio = (c) => {
+  if (c.accion === "eliminado") {
+    return CAMPOS_CAMBIO.filter(f => c.antes && c.antes[f.k] != null && c.antes[f.k] !== "")
+      .map(f => `${f.label}: ${f.fmt(c.antes[f.k])}`).join(" · ");
+  }
+  const partes = difCambio(c.antes, c.despues).map(f => `${f.label}: ${f.fmt(c.antes[f.k])} → ${f.fmt(c.despues[f.k])}`);
+  if (c.itemsCambiados) partes.push("se corrigió el detalle de ítems");
+  return partes.join(" · ");
+};
+
 /**
  * Editor de un movimiento del historial de cuenta (solo acceso total).
  *
@@ -6849,11 +6902,24 @@ function EditarMovimientoModal({ item, customer, store, onClose, onEditarRemito 
         metodo: item.type === "credito-aplicado" ? (p.metodo || "Nota de crédito") : metodo,
         notas: notasPago,
       });
-      store.updateOrderPayments(order.id, {
+      const datos = {
         payments: nuevos,
         paymentStatus: statusTrasPagos(order, nuevos),
         adminNotes: order.adminNotes || "",
-      });
+      };
+      if (item.type === "credito-aplicado") {
+        const nuevo = nuevos[item.payIdx];
+        const antes = { monto: Number(pago.monto) || 0, fecha: pago.fecha || ymdAFechaAR(tsAYmd(pago.ts || order.ts)), notas: pago.notas || "" };
+        const despues = { monto: nuevo.monto, fecha: nuevo.fecha, notas: nuevo.notas || "" };
+        if (difCambio(antes, despues).length) {
+          datos.cambios = conCambio(order, nuevoCambio(store, {
+            accion: "editado", sobre: "credito-aplicado",
+            ncId: pago.ncId || null, ncNumero: numeroNotaDelPago(pago, customer.orders),
+            antes, despues,
+          }));
+        }
+      }
+      store.updateOrderPayments(order.id, datos);
       onClose();
       return;
     }
@@ -6874,7 +6940,15 @@ function EditarMovimientoModal({ item, customer, store, onClose, onEditarRemito 
         });
         const notas = (order.creditNotes || []).map(n => n === nota ? { ...n, ts, fecha, motivo: motivo.trim() } : n);
         const hostPayments = (order.payments || []).map(p => esDeEstaNota(p) ? { ...p, ts, fecha } : p);
-        store.updateOrderCreditNotes(order.id, notas, { payments: hostPayments, paymentStatus: order.paymentStatus });
+        const patchHost = { payments: hostPayments, paymentStatus: order.paymentStatus };
+        const antes = { fecha: nota.fecha || ymdAFechaAR(tsAYmd(nota.ts)), motivo: nota.motivo || "" };
+        const despues = { fecha, motivo: motivo.trim() };
+        if (difCambio(antes, despues).length) {
+          patchHost.cambios = conCambio(order, nuevoCambio(store, {
+            accion: "editado", sobre: "nota-credito", ncId: nota.id, ncNumero: nota.numero || nota.id, antes, despues,
+          }));
+        }
+        store.updateOrderCreditNotes(order.id, notas, patchHost);
         onClose();
         return;
       }
@@ -6910,7 +6984,22 @@ function EditarMovimientoModal({ item, customer, store, onClose, onEditarRemito 
         monto: total, aplicado, remanente,
         saldoAnterior: saldoSinNota, saldoPosterior: saldoSinNota - aplicado,
       } : n);
-      store.updateOrderCreditNotes(order.id, notas, { payments, paymentStatus: statusTrasPagos(order, payments) });
+      const patchNota = { payments, paymentStatus: statusTrasPagos(order, payments) };
+      const antes = {
+        monto: Number(nota.monto) || 0, aplicado: Number(nota.aplicado) || 0,
+        fecha: nota.fecha || ymdAFechaAR(tsAYmd(nota.ts)), motivo: nota.motivo || "",
+      };
+      const despues = { monto: total, aplicado, fecha, motivo: motivo.trim() };
+      // Cambiar los ítems sin cambiar el total también es una edición de la nota.
+      const lineasAntes = JSON.stringify((nota.lineas || []).map(l => [l.productName, l.presLabel, Number(l.qty) || 0, Number(l.unit) || 0]));
+      const lineasDespues = JSON.stringify(validas.map(l => [l.productName, l.presLabel, l.qty, l.unit]));
+      if (difCambio(antes, despues).length || lineasAntes !== lineasDespues) {
+        patchNota.cambios = conCambio(order, nuevoCambio(store, {
+          accion: "editado", sobre: "nota-credito", ncId: nota.id, ncNumero: nota.numero || nota.id, antes, despues,
+          itemsCambiados: lineasAntes !== lineasDespues,
+        }));
+      }
+      store.updateOrderCreditNotes(order.id, notas, patchNota);
       onClose();
       return;
     }
@@ -7170,6 +7259,21 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
           extra: n.remanente > 0 ? `Quedó ${fmtPrice(n.remanente)} de crédito a favor` : null,
         });
       });
+      // Ediciones y borrados de notas de crédito: quedan como evento propio, de
+      // solo lectura, para que se vea qué cambió aunque el movimiento ya diga otra cosa.
+      (o.cambios || []).forEach((c) => {
+        const borrado = c.accion === "eliminado";
+        const que = c.sobre === "credito-aplicado"
+          ? `Crédito aplicado${c.ncNumero ? " de la " + c.ncNumero : ""} ${borrado ? "eliminado" : "editado"}`
+          : `Nota de crédito${c.ncNumero ? " " + c.ncNumero : ""} ${borrado ? "eliminada" : "editada"}`;
+        items.push({
+          ts: c.ts, type: "cambio", orderId: o.id,
+          badgeLabel: borrado ? "Eliminado" : "Editado",
+          label: `${que} · remito ${remitoNum}`,
+          text: describirCambio(c) || null,
+          extra: c.por ? `Hecho por ${c.por}` : null,
+        });
+      });
       if (o.adminNotes && o.adminNotes.trim()) {
         items.push({
           ts: o.ts, type: "nota-interna", orderId: o.id,
@@ -7187,6 +7291,7 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
     "credito-aplicado": { label: "Crédito aplicado", bg: "#eaf3fb", color: "#1c6cae" },
     "nota-credito": { label: "Nota de crédito", bg: "#eaf3fb", color: "#1c6cae" },
     "nota-interna": { label: "Nota interna", bg: "var(--bg-2)", color: "var(--ink-3)" },
+    cambio: { label: "Editado", bg: "#fdf3e1", color: "#a3620a" },
   };
 
   const openHistoryItem = (it) => {
@@ -7241,11 +7346,19 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
         && (target.ts || order.ts) === it.ts;
       if (!coincide) { alert("El pedido cambió desde que se abrió la ficha. Cerrá y volvé a entrar para eliminar este movimiento."); return; }
       const payments = pagos.filter((_, i) => i !== it.payIdx);
-      store.updateOrderPayments(order.id, {
+      const datos = {
         payments,
         paymentStatus: statusTrasPagos(order, payments),
         adminNotes: order.adminNotes || "",
-      });
+      };
+      if (it.type === "credito-aplicado") {
+        datos.cambios = conCambio(order, nuevoCambio(store, {
+          accion: "eliminado", sobre: "credito-aplicado",
+          ncId: target.ncId || null, ncNumero: numeroNotaDelPago(target, customer.orders),
+          antes: { monto: Number(target.monto) || 0, fecha: target.fecha || ymdAFechaAR(tsAYmd(target.ts || order.ts)), notas: target.notas || "" },
+        }));
+      }
+      store.updateOrderPayments(order.id, datos);
       return;
     }
 
@@ -7266,10 +7379,21 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
 
       const notas = (order.creditNotes || []).filter(n => !mismaNota(n));
       const hostPayments = (order.payments || []).filter(p => !esPagoDeLaNota(p));
-      store.updateOrderCreditNotes(order.id, notas, {
+      const borrada = (order.creditNotes || []).find(mismaNota);
+      const patchHost = {
         payments: hostPayments,
         paymentStatus: statusTrasPagos(order, hostPayments),
-      });
+      };
+      if (borrada) {
+        patchHost.cambios = conCambio(order, nuevoCambio(store, {
+          accion: "eliminado", sobre: "nota-credito", ncId: borrada.id, ncNumero: borrada.numero || borrada.id,
+          antes: {
+            monto: Number(borrada.monto) || 0, aplicado: Number(borrada.aplicado) || 0,
+            fecha: borrada.fecha || ymdAFechaAR(tsAYmd(borrada.ts)), motivo: borrada.motivo || "",
+          },
+        }));
+      }
+      store.updateOrderCreditNotes(order.id, notas, patchHost);
       return;
     }
   };
@@ -7474,8 +7598,10 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
         ) : (
           <div style={{ border: "1px solid var(--line)", borderRadius: 8, maxHeight: 380, overflowY: "auto" }}>
             {historyItems.map((it, i) => {
-              const badge = historyBadge[it.type];
-              const clickable = it.type !== "nota-interna";
+              const badge = { ...historyBadge[it.type], ...(it.badgeLabel ? { label: it.badgeLabel } : {}) };
+              // Un cambio registrado es de solo lectura: no se abre, no se edita ni se borra.
+              const esCambio = it.type === "cambio";
+              const clickable = it.type !== "nota-interna" && !esCambio;
               return (
                 <div
                   key={i}
@@ -7494,6 +7620,7 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
                       }}>{badge.label}</span>
                       <span style={{ fontSize: 11, color: "var(--ink-3)" }}>
                         {new Date(it.ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" })}
+                        {esCambio && ` · ${new Date(it.ts).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false })} h`}
                       </span>
                     </div>
                     <div style={{ fontSize: 13, marginTop: 4 }}>{it.label}</div>
@@ -7519,7 +7646,7 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
                         </button>
                       )}
                       {clickable && <span style={{ fontSize: 11, color: "var(--primary)", fontWeight: 600 }}>Ver →</span>}
-                      {esAccesoTotal && (
+                      {esAccesoTotal && !esCambio && (
                         <button
                           onClick={(e) => { e.stopPropagation(); setEditarItem(it); }}
                           title="Editar este movimiento"
@@ -7534,7 +7661,7 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
                           <Icon.edit width="13" height="13"/>
                         </button>
                       )}
-                      {esAccesoTotal && (
+                      {esAccesoTotal && !esCambio && (
                         <button
                           onClick={(e) => { e.stopPropagation(); setBorrarItem(it); }}
                           title="Eliminar este movimiento del historial"
