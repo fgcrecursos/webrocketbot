@@ -4053,13 +4053,13 @@ function AdminOrders({ store }) {
                     {esAnulado ? (
                       <span style={{ fontSize: 11, fontWeight: 700, color: "#c0392b", textTransform: "uppercase" }}>anulado</span>
                     ) : !canEstado ? (
-                      <span style={{ fontSize: 11, fontWeight: 700, color: esConfirmado ? "#2a7a47" : esPreparacion ? PREP_COLOR.fg : "var(--ink-2)", textTransform: "uppercase" }}>{estadoLabel(o.status)}</span>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: esConfirmado || esNuevo ? "#2a7a47" : esPreparacion ? PREP_COLOR.fg : "var(--ink-2)", textTransform: "uppercase" }}>{estadoLabel(o.status)}</span>
                     ) : (
                       <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} style={{
-                        padding: "4px 8px", fontSize: 11, borderRadius: 4, fontWeight: esConfirmado || esPreparacion ? 700 : 400,
-                        border: "1.5px solid " + (esConfirmado ? "#2a9d5c" : esPreparacion ? PREP_COLOR.line : "var(--line-2)"),
-                        background: esConfirmado ? "#e9f7ee" : esPreparacion ? PREP_COLOR.soft : "white",
-                        color: esConfirmado ? "#2a7a47" : esPreparacion ? PREP_COLOR.fg : "var(--ink-1)",
+                        padding: "4px 8px", fontSize: 11, borderRadius: 4, fontWeight: esConfirmado || esPreparacion || esNuevo ? 700 : 400,
+                        border: "1.5px solid " + (esConfirmado || esNuevo ? "#2a9d5c" : esPreparacion ? PREP_COLOR.line : "var(--line-2)"),
+                        background: esConfirmado || esNuevo ? "#e9f7ee" : esPreparacion ? PREP_COLOR.soft : "white",
+                        color: esConfirmado || esNuevo ? "#2a7a47" : esPreparacion ? PREP_COLOR.fg : "var(--ink-1)",
                       }}>
                         {ESTADOS_PEDIDO.map((s, idx) => (
                           <option
