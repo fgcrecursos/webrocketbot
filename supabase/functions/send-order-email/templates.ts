@@ -53,6 +53,9 @@ export interface Pedido {
   tierName?: string | null;
   couponCode?: string | null;
   couponDiscAmt?: number;
+  // Pedido enviado por WhatsApp: descuento de la comisión de Mercado Pago.
+  whatsappPct?: number;
+  whatsappDescAmt?: number;
   shippingCost?: number;
   total?: number;
   remito?: { numero?: string } | null;
@@ -117,6 +120,7 @@ const bloqueDetalle = (p: Pedido) => {
   const items = (p.items || []).map(filaItem).join("");
   const tier = Number(p.tierDiscAmt) || 0;
   const cupon = Number(p.couponDiscAmt) || 0;
+  const whatsapp = Number(p.whatsappDescAmt) || 0;
   const envio = Number(p.shippingCost) || 0;
 
   return `
@@ -130,6 +134,7 @@ const bloqueDetalle = (p: Pedido) => {
     ${filaTotal("Subtotal", plata(p.subtotal))}
     ${tier > 0 ? filaTotal(`Descuento${p.tierName ? ` ${esc(p.tierName)}` : ""}`, "− " + plata(tier), { color: MARCA.verde }) : ""}
     ${cupon > 0 ? filaTotal(`Cupón${p.couponCode ? ` ${esc(p.couponCode)}` : ""}`, "− " + plata(cupon), { color: MARCA.verde }) : ""}
+    ${whatsapp > 0 ? filaTotal(`Descuento por pedir por WhatsApp${p.whatsappPct ? ` (${Number(p.whatsappPct).toLocaleString("es-AR")}%)` : ""}`, "− " + plata(whatsapp), { color: MARCA.verde }) : ""}
     ${envio > 0 ? filaTotal("Envío", plata(envio)) : ""}
     ${filaTotal("Total", plata(p.total), { fuerte: true })}
   </table>`;

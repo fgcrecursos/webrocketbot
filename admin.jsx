@@ -1786,7 +1786,7 @@ function genRemitoNumero(order, allOrders) {
   return `${String(maxSeq + 1).padStart(2, "0")}-${fechaStr}`;
 }
 
-function buildRemitoTableHtml({ numero, fecha, cliente, dni, tipoCliente, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega, tierDiscAmt, tierName, tierPct, couponDiscAmt, couponCode, couponPct, creditAplicado }) {
+function buildRemitoTableHtml({ numero, fecha, cliente, dni, tipoCliente, items, descuentoMode, descuentoPct, descuentoFijo, subtotal, discAmt, total, totalCant, logoUrl, loteGlobal, entregaTipo, shippingCost, datosDespacho, domicilioEntrega, tierDiscAmt, tierName, tierPct, couponDiscAmt, couponCode, couponPct, creditAplicado, whatsappPct }) {
   const rowsHtml = items.map((item, idx) => {
     const loteShow = item.lote || loteGlobal || "";
     return `
@@ -1826,6 +1826,13 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, tipoCliente, items,
     const manualLbl = descuentoMode === "fijo" ? "DESCUENTO" : `DESCUENTO (${descuentoPct}%)`;
     discountLines.push({ label: manualLbl, amount: manualAmt });
   }
+  // Pedido por WhatsApp: descuento de la comisión de Mercado Pago sobre los
+  // productos (después del tramo y el cupón). Se recalcula como el tramo, así
+  // sigue siendo correcto si se editan los ítems.
+  const waAmt = descuentoWhatsapp(Number(subtotal) - tierAmt - (Number(couponDiscAmt) || 0), Number(whatsappPct) || 0);
+  if (waAmt > 0) {
+    discountLines.push({ label: `DESCUENTO PEDIDO POR WHATSAPP (${Number(whatsappPct).toLocaleString("es-AR")}%)`, amount: waAmt });
+  }
   // Nota de crédito a favor del cliente aplicada a este remito.
   const creditAmt = Math.max(Number(creditAplicado) || 0, 0);
   if (creditAmt > 0) {
@@ -1834,7 +1841,7 @@ function buildRemitoTableHtml({ numero, fecha, cliente, dni, tipoCliente, items,
 
   // Total recalculado y consistente con los descuentos mostrados (subtotal − descuentos + envío).
   const shipForTotal = isFreeDelivery(entregaTipo) ? 0 : (Number(shippingCost) || 0);
-  const totalCalc = Number(subtotal) - tierAmt - (Number(couponDiscAmt) || 0) - manualAmt - creditAmt + shipForTotal;
+  const totalCalc = Number(subtotal) - tierAmt - (Number(couponDiscAmt) || 0) - waAmt - manualAmt - creditAmt + shipForTotal;
 
   // Envío: SIEMPRE se muestra una línea según el tipo de entrega seleccionado.
   const envioLabel = entregaTipo === "domicilio"
@@ -1989,9 +1996,13 @@ function buildRemitoFromOrder(order, allOrders) {
   const total = order.total ?? (subtotalOrder - discAmt + shippingAmt);
 
   // Si ya tiene remito guardado, lo respetamos pero garantizamos defaults para los campos nuevos
+  // Pedido por WhatsApp: el remito lleva su descuento (ver buildRemitoTableHtml).
+  const whatsappPct = Number(order.whatsappPct) || 0;
+
   if (order.remito) {
     return {
       datosDespacho: REMITO_DESPACHO_DEFAULT,
+      whatsappPct,
       tierDiscAmt, tierName, tierPct,
       couponDiscAmt, couponCode, couponPct,
       entregaTipo, shippingCost,
@@ -2013,6 +2024,7 @@ function buildRemitoFromOrder(order, allOrders) {
     // Descuentos del pedido para mostrar en líneas separadas
     tierDiscAmt, tierName, tierPct,
     couponDiscAmt, couponCode, couponPct,
+    whatsappPct,
     subtotal: subtotalOrder, discAmt, total,
     loteGlobal: "",
     entregaTipo, shippingCost,
@@ -2482,6 +2494,9 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const couponDiscAmt = order?.remito?.couponDiscAmt ?? order?.couponDiscAmt ?? 0;
   const tierName      = order?.remito?.tierName      ?? order?.tierName      ?? "";
   const couponCode    = order?.remito?.couponCode    ?? order?.couponCode    ?? "";
+  // Pedido enviado por WhatsApp: % de descuento (comisión de Mercado Pago que no
+  // se pagó). Viene del pedido y no se edita acá; el monto se recalcula abajo.
+  const whatsappPct   = Number(order?.remito?.whatsappPct ?? order?.whatsappPct ?? 0) || 0;
   // Nuevos campos
   const [loteGlobal, setLoteGlobal]               = useStateA(order?.remito?.loteGlobal || "");
   const [entregaTipo, setEntregaTipo]             = useStateA(order?.remito?.entregaTipo || order?.entregaTipo || "sucursal");
@@ -2640,8 +2655,10 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     descuentoMode !== appliedMode ||
     Number(descuentoPct)  !== Number(appliedPct) ||
     Number(descuentoFijo) !== Number(appliedFijo);
-  // discAmt total = tier + cupón + manual
-  const discAmt  = Number(tierDiscAmt) + Number(couponDiscAmt) + manualDiscAmt;
+  // Descuento del pedido por WhatsApp, sobre los productos después de tramo y cupón.
+  const whatsappDescAmt = descuentoWhatsapp(subtotal - Number(tierDiscAmt) - Number(couponDiscAmt), whatsappPct);
+  // discAmt total = tier + cupón + WhatsApp + manual
+  const discAmt  = Number(tierDiscAmt) + Number(couponDiscAmt) + whatsappDescAmt + manualDiscAmt;
   // El envío se cobra para sucursal Y domicilio; los retiros (local/dietética) son gratis.
   const shippingAmt = isFreeDelivery(entregaTipo) ? 0 : Number(shippingCost) || 0;
   const totalBeforeCredit = subtotal - discAmt + shippingAmt;
@@ -2743,6 +2760,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     descuentoFijo: Number(appliedFijo) || 0,
     tierDiscAmt: Number(tierDiscAmt) || 0, tierName, tierPct,
     couponDiscAmt: Number(couponDiscAmt) || 0, couponCode, couponPct,
+    whatsappPct, whatsappDescAmt,
     loteGlobal, entregaTipo, shippingCost: Number(shippingCost) || 0,
     datosDespacho, domicilioEntrega,
     subtotal, discAmt, shippingAmt, total,
@@ -3247,6 +3265,11 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
                 {Number(couponDiscAmt) > 0 && (
                   <div style={{ color: "#c0392b" }}>
                     Cupón {couponCode}: − {fmtPrice(Number(couponDiscAmt))}
+                  </div>
+                )}
+                {whatsappDescAmt > 0 && (
+                  <div style={{ color: "#c0392b" }}>
+                    Pedido por WhatsApp ({whatsappPct.toLocaleString("es-AR")}%): − {fmtPrice(whatsappDescAmt)}
                   </div>
                 )}
                 {manualDiscAmt > 0 && (
@@ -4403,6 +4426,31 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
     </label>
   );
 
+  // Pedido por WhatsApp = sin comisión de Mercado Pago. El % se descuenta de los
+  // productos solo en el pedido enviado por WhatsApp (ver pctWhatsapp en precios.js).
+  // Se guarda al salir del campo; 0 lo apaga.
+  const pctWaForm = form.descuentoWhatsappPct ?? WHATSAPP_PCT_DEFAULT;
+  const guardarPctWa = () => {
+    const n = Math.round(Number(String(pctWaForm).replace(",", ".")) * 100) / 100;
+    const v = Number.isFinite(n) && n >= 0 && n < 50 ? n : WHATSAPP_PCT_DEFAULT;
+    update("descuentoWhatsappPct", v);
+    if (v !== store.config.descuentoWhatsappPct) store.setConfig((prev) => ({ ...prev, descuentoWhatsappPct: v }));
+  };
+  const panelWhatsapp = (
+    <div>
+      {nota(<>Lo que se ahorra la tienda en comisión cuando el pedido llega por WhatsApp. En la tienda aparece debajo de cada precio
+        («Encargando a través de WhatsApp: $…») y se descuenta de los productos, no del envío. Pagar con Mercado Pago o transferencia sigue
+        a precio de lista. Con el cobro por Mercado Pago apagado no se muestra. En 0 se apaga.</>)}
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+        <input type="number" min="0" max="49" step="0.01" value={pctWaForm}
+          onChange={(e) => update("descuentoWhatsappPct", e.target.value)}
+          onBlur={guardarPctWa} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+          style={{ width: 90 }} aria-label="Porcentaje de descuento por WhatsApp"/>
+        % · ej.: un producto de {fmtPrice(10000)} queda en {fmtPrice(precioWhatsapp(10000, Number(String(pctWaForm).replace(",", ".")) || 0))}
+      </label>
+    </div>
+  );
+
   const mediosOn = mediosElegidos(form);
   const panelMedios = (
     <div>
@@ -4527,6 +4575,9 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
           <div style={{ height: 18 }}></div>
           {subtitulo("Medios de pago que ve la clienta")}
           {panelMedios}
+          <div style={{ height: 18 }}></div>
+          {subtitulo("Descuento por encargar por WhatsApp")}
+          {panelWhatsapp}
         </div>
       </div>
 

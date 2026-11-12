@@ -185,7 +185,32 @@
     return MEDIOS_PAGO.filter((m) => elegidos.includes(m.id) && (mpActivo || !m.mp));
   };
 
+  // ---------- Pedido por WhatsApp ----------
+  // Encargar por WhatsApp no pasa por Mercado Pago, así que esos pedidos se
+  // ahorran la comisión y la tienda se la descuenta a la clienta. El porcentaje
+  // se edita en el panel (Configuración → Cobros y envíos); el de fábrica es el
+  // 4,21 % que Mercado Pago cobró en la mayoría de los cobros reales (3,49 % +
+  // IVA). Con el cobro por Mercado Pago apagado no hay comisión que ahorrar y
+  // no se descuenta nada.
+  //
+  // Solo toca los PRODUCTOS (después del escalón y el cupón), nunca el envío, y
+  // NO entra en calcularPedido: el total que verifica el servidor antes de
+  // cobrar por Mercado Pago sigue siendo el de lista. Este descuento existe
+  // únicamente en el pedido enviado por WhatsApp.
+  const WHATSAPP_PCT_DEFAULT = 4.21;
+  function pctWhatsapp(config) {
+    if (!config || !config.mercadoPagoActivo) return 0;
+    const v = config.descuentoWhatsappPct;
+    const n = v === undefined || v === null || v === "" ? WHATSAPP_PCT_DEFAULT : Number(v);
+    return Number.isFinite(n) && n > 0 && n < 50 ? n : 0;
+  }
+  // Precio de un producto encargado por WhatsApp.
+  const precioWhatsapp = (precio, pct) => (pct > 0 ? Math.round(Number(precio) * (1 - pct / 100)) : Number(precio));
+  // Descuento de un pedido entero. `productos` = subtotal − escalón − cupón.
+  const descuentoWhatsapp = (productos, pct) => (pct > 0 ? Math.max(Math.round(Number(productos) * pct / 100), 0) : 0);
+
   Object.assign(g, {
+    WHATSAPP_PCT_DEFAULT, pctWhatsapp, precioWhatsapp, descuentoWhatsapp,
     MEDIOS_PAGO, cobraPorMP, medioLabel, MEDIOS_PAGO_DEFAULT, mediosElegidos, mediosDisponibles,
     T_MAYORISTA, T_DISTRIBUIDOR, ENVIO_DEFAULT, envioDe, zonaEnvio, zonasPorCP, getPricingTier,
     MIN_PEDIDO, DESC_PCT, isWholesaleClient, priceForClient, motivoCuponInvalido, calcularPedido,

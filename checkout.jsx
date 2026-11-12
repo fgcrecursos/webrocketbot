@@ -63,6 +63,12 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
     entregaTipo: deliveryType, zonaId: store.shipTo.zona, config: store.config,
   });
   const { envio, tier, tierDiscAmt, couponDiscAmt, isFreeSucursal, isFreeDomicilio, zona, shippingCost, total, belowMin, minPedido } = calc;
+  // Pedido por WhatsApp: sin comisión de Mercado Pago, con descuento sobre los
+  // productos (no sobre el envío). Vale SOLO para el botón de WhatsApp: los
+  // medios de pago de abajo cobran `total`, que es el que verifica el servidor.
+  const pctWA = pctWhatsapp(store.config);
+  const descWA = descuentoWhatsapp(calc.afterTier - couponDiscAmt, pctWA);
+  const totalWA = total - descWA;
   const zonasLista = useZonaPorCP(datos.postalCode, envio.zonas, store.shipTo.zona, (z) => store.setShipping({ zona: z }));
 
   // ---------- Validación de la entrega ----------
@@ -125,7 +131,9 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
 
   const clientInfo = clientTypeInfo(store.clientType);
   const reg = store.clientReg;
-  const mensajeWA = (() => {
+  // Mensaje para enviar por WhatsApp (paraWhatsapp=true, con el descuento) o
+  // para acompañar el comprobante de una transferencia (total de lista).
+  const armarMensaje = (paraWhatsapp) => {
     const lines = [
       "*🍄 Pedido — SOMOS SETAS*", "",
       clientInfo ? `*Tipo de cliente:* ${clientInfo.label}` : null,
@@ -141,19 +149,23 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
       despacha && !contactoEsTelefono && datos.telefonoEnvio ? `*Teléfono para el envío:* ${datos.telefonoEnvio}` : null,
       `*Entrega:* ${entregaTexto}`,
       `*Contacto (${contactLabel}):* ${datos.contact || "—"}`,
-      medioPago ? `*Medio de pago:* ${medioLabel(medioPago)}` : null,
+      // Por WhatsApp el pago se coordina en el chat: un medio de Mercado Pago
+      // elegido arriba no corresponde a un pedido sin comisión.
+      medioPago && (!paraWhatsapp || !cobraPorMP(medioPago)) ? `*Medio de pago:* ${medioLabel(medioPago)}` : null,
       "", "*Productos:*",
       ...store.cart.map((i) => `• ${i.qty}× ${i.productName} — ${i.presLabel}  (${fmtPrice(i.price * i.qty)})`),
       "", `*Subtotal:* ${fmtPrice(subtotal)}`,
     ].filter((l) => l !== null);
     if (tierDiscAmt > 0) lines.push(`*Descuento ${tier.name} (${Math.round(tier.discount * 100)}%):* − ${fmtPrice(tierDiscAmt)}`);
     if (couponDiscAmt > 0) lines.push(`*Cupón ${cupon.code}:* − ${fmtPrice(couponDiscAmt)}`);
+    if (paraWhatsapp && descWA > 0) lines.push(`*Descuento por encargar por WhatsApp (${pctWA.toLocaleString("es-AR")}%):* − ${fmtPrice(descWA)}`);
     lines.push(`*Envío:* ${shippingCost === 0 ? "Gratis ✓" : `${deliveryType === "domicilio" ? "A domicilio" : "Sucursal Andreani"} — ${fmtPrice(shippingCost)}`}`);
-    lines.push(`*TOTAL:* ${fmtPrice(total)}`);
+    lines.push(`*TOTAL:* ${fmtPrice(paraWhatsapp ? totalWA : total)}`);
     if (datos.notes.trim()) lines.push("", `*Notas:* ${datos.notes}`);
     lines.push("", "_Pedido generado desde la web somossetas.com.ar_");
     return lines.join("\n");
-  })();
+  };
+  const mensajeWA = armarMensaje(true);
 
   const armarPedido = (extra = {}) => ({
     id: "ORD-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
@@ -247,14 +259,23 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
     sumarUsoCupon();
     window.MetaPixel?.identificar({ email: datos.email, telefono: telefono || "" });
     window.MetaPixel?.track("Purchase", { ...pixelContenidos(pedido.items), value: pedido.total }, { eventID: pedido.id });
-    terminar({ tipo: "transferencia", id: pedido.id, total: pedido.total, mensaje: mensajeWA });
+    terminar({ tipo: "transferencia", id: pedido.id, total: pedido.total, mensaje: armarMensaje(false) });
   };
 
   // WhatsApp: el botón es un <a href> para que el navegador abra WhatsApp sin
   // que lo bloqueen; el pedido se guarda igual (addOrder usa keepalive).
   const waUrl = `https://wa.me/${store.config.whatsapp}?text=${encodeURIComponent(mensajeWA)}`;
   const enviarPorWhatsApp = () => {
-    const pedido = armarPedido({ pagoMetodo: medioPago || "" });
+    // Total con el descuento y marcado como pedido por WhatsApp. Si arriba había
+    // elegido un medio de Mercado Pago, el medio queda vacío: el panel no lo
+    // muestra como cobro online pendiente, y el servidor tampoco lo cobraría
+    // (su total no es el de lista).
+    const pedido = armarPedido({
+      pagoMetodo: medioPago && !cobraPorMP(medioPago) ? medioPago : "",
+      canal: "whatsapp",
+      whatsappPct: pctWA, whatsappDescAmt: descWA, totalSinWhatsapp: total,
+      total: totalWA,
+    });
     store.addOrder(pedido);
     sumarUsoCupon();
     window.MetaPixel?.identificar({ email: datos.email, telefono: telefono || "" });
@@ -522,9 +543,12 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
 
               <div className="ck-acciones">
                 <button type="button" className="ck-link" onClick={() => irA("entrega")}>← Volver a la entrega</button>
-                <a href={waUrl} target="_blank" rel="noopener noreferrer" className="ck-wa" onClick={enviarPorWhatsApp}>
-                  <img src="assets/whatsapp-logo.png" alt=""/> Prefiero enviar el pedido por WhatsApp
-                </a>
+                <div className="ck-wa-bloque">
+                  <a href={waUrl} target="_blank" rel="noopener noreferrer" className="ck-wa" onClick={enviarPorWhatsApp}>
+                    <img src="assets/whatsapp-logo.png" alt=""/> Prefiero enviar el pedido por WhatsApp
+                  </a>
+                  {descWA > 0 && <span className="precio-wa">Encargando a través de WhatsApp: <b>{fmtPrice(totalWA)}</b></span>}
+                </div>
               </div>
             </>
           )}
@@ -631,6 +655,9 @@ function CheckoutResumen({ store, subtotal, calc, cupon, couponCode, cuponMotivo
         {couponDiscAmt > 0 && <div className="is-desc"><span>Cupón {cupon.code}</span><span className="mono">− {fmtPrice(couponDiscAmt)}</span></div>}
         <div><span>Envío{deliveryType === "local" ? " (retiro en local)" : ""}</span><span className="mono">{shippingCost ? fmtPrice(shippingCost) : "Gratis"}</span></div>
         <div className="ck-total"><span>Total</span><span className="mono">{fmtPrice(total)}</span></div>
+        {pctWhatsapp(store.config) > 0 && (
+          <div className="precio-wa precio-wa--total">Encargando a través de WhatsApp: <b>{fmtPrice(total - descuentoWhatsapp(calc.afterTier - couponDiscAmt, pctWhatsapp(store.config)))}</b></div>
+        )}
       </div>
     </div>
   );

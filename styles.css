@@ -2987,3 +2987,26 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; }
   background: #fff4e5; border: 1px solid var(--primary); border-radius: var(--radius);
   font-size: 13px; font-weight: 600; color: var(--ink);
 }
+
+/* Precio encargando por WhatsApp (sin comisión de Mercado Pago): texto chico
+   debajo del precio normal, en el verde de WhatsApp. */
+.precio-wa {
+  display: block; margin-top: 3px;
+  font-family: var(--sans); font-size: 11.5px; font-weight: 600; line-height: 1.35;
+  color: #128C4B; letter-spacing: 0; text-transform: none;
+}
+.pres-row .pres-price { text-align: right; }
+.pres-row .pres-price .precio-wa { font-size: 11px; }
+.precio-wa--total { text-align: right; margin: -4px 0 14px; font-size: 12.5px; }
+.checkout-wa-nota {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px;
+  margin: 0 24px 10px; padding: 10px 12px; border-radius: 6px;
+  background: rgba(37, 211, 102, 0.08); font-size: 13px; color: var(--ink-2);
+}
+.checkout-wa-nota .precio-wa { display: inline; margin: 0; font-size: 13px; }
+.precio-wa b { font-weight: inherit; white-space: nowrap; }
+.checkout-wa-nota strong { white-space: nowrap; }
+.ck-totales > .precio-wa--total { margin: 2px 0 0; padding: 0; font-size: 13px; color: #128C4B; }
+.ck-wa-bloque { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.ck-wa-bloque .precio-wa { margin: 0; font-size: 12.5px; text-align: center; }
+@media (max-width: 720px) { .ck-wa-bloque { align-items: stretch; } }
