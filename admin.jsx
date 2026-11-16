@@ -2246,6 +2246,56 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect, lista = 
 // (uno o más ítems, cada uno con su cantidad por unidad vendida) y que
 // descuente stock al confirmar el remito, sin pasar por st_sku_map (que solo
 // conoce el catálogo web). Ver supabase/stock_remito_receta_2026-09-18.sql.
+// ---------------------------------------------------------------------
+// ¿Qué ítem del stock es esta línea escrita a mano?
+//
+// En 45 días, 282 líneas de remito (unas 1.050 unidades) no descontaron
+// stock porque se escribieron a mano y nadie les cargó qué salía del
+// depósito: extractos "sin etiqueta", cápsulas a granel, reventa. Acá se
+// propone el ítem más parecido para vincularlo con un toque. Es una
+// propuesta: la persona la confirma, nunca se vincula sola.
+// ---------------------------------------------------------------------
+const STOCK_VACIAS = new Set(["de", "del", "la", "el", "los", "las", "en", "con", "por", "x", "y", "gotas", "ml", "gr", "grs", "g", "kg", "k", "u", "un", "unidad", "unidades", "cc", "mg"]);
+function tokensStock(texto) {
+  return searchNormalize(String(texto || "").replace(/\(.*?\)/g, " "))
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w && !STOCK_VACIAS.has(w) && !/^\d+$/.test(w))
+    // "cápsulas"/"capsula", "ashwagandha"/"ashwaganda": se comparan por la raíz
+    .map((w) => (w.length > 4 ? w.replace(/s$/, "").slice(0, 6) : w));
+}
+function sugerirStock(desc, stockItems) {
+  const d = new Set(tokensStock(desc));
+  if (!d.size) return [];
+  // A granel no salió un producto terminado sino materia prima suelta, y
+  // cuántos gramos lleva cada unidad no se puede adivinar: se busca a mano.
+  if (/granel|ziploc/.test(searchNormalize(String(desc || "")))) return [];
+  const esCombinado = String(desc || "").includes("+");
+  const sinEtiqueta = /sin\s*e\w*q/.test(searchNormalize(String(desc || "")));
+  const numerosDesc = new Set(String(desc || "").match(/\d+/g) || []);
+  const candidatos = [];
+  for (const it of stockItems || []) {
+    // Una venta saca un producto (o materia prima suelta), nunca sólo una etiqueta o un envase
+    if (it.categoria !== "producto" && it.categoria !== "materia_prima") continue;
+    const data = it.data || {};
+    const nombre = tokensStock(it.nombre);
+    if (!nombre.length) continue;
+    // Todo el nombre del ítem tiene que estar en la descripción
+    if (nombre.some((w) => !d.has(w))) continue;
+    const delItem = new Set([...nombre, ...tokensStock(data.tipo), ...tokensStock(data.presentacion)]);
+    let puntos = nombre.length * 2;
+    if (it.categoria === "producto") puntos += 1;
+    if (tokensStock(data.tipo).some((w) => d.has(w))) puntos += 3;
+    if ((String(data.presentacion || "").match(/\d+/g) || []).some((n) => numerosDesc.has(n))) puntos += 2;
+    if (it.categoria === "producto") puntos += !!data.sinEtiquetar === sinEtiqueta ? 2 : -2;
+    // "Melena + Ashwagandha" no es "Melena": la mezcla va con la mezcla
+    puntos += String(it.nombre || "").includes("+") === esCombinado ? 1 : -2;
+    // Lo que la descripción dice y el ítem no ("Serum … Rosas") resta
+    for (const w of d) if (!delItem.has(w)) puntos -= 1;
+    if (puntos >= 5) candidatos.push({ it, puntos });
+  }
+  return candidatos.sort((a, b) => b.puntos - a.puntos).slice(0, 3).map((c) => c.it);
+}
+
 function StockItemSearchSelect({ stockItems, onSelect }) {
   const [q, setQ] = useStateA("");
   const [open, setOpen] = useStateA(false);
@@ -2292,7 +2342,7 @@ function StockItemSearchSelect({ stockItems, onSelect }) {
         onChange={(e) => { setQ(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder="+ Agregar lo que se usó del stock (opcional)…"
+        placeholder="Buscar en el stock qué salió del depósito…"
         style={{ fontSize: 11.5, width: "100%", color: "var(--ink-3)", border: "1px dashed var(--line-2)", background: "transparent" }}
       />
       {open && options.length > 0 && (
@@ -2461,6 +2511,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
         productId: i.productId || "",
         presId: i.presId || "",
         stockComponentes: i.stockComponentes || [],
+        sinStock: !!i.sinStock,
       }));
     }
     return [{ id: "1", desc: "", cant: 1, unitario: 0, lote: "" }];
@@ -2554,6 +2605,8 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
   const destinoStock = (item) => {
     const comps = (item.stockComponentes || []).filter((c) => c.codigo && Number(c.cantidad) > 0);
     if (comps.length) return { estado: "adhoc" };
+    // Marcada a propósito: no es mercadería (flete, redondeo, un servicio)
+    if (item.sinStock && !item.productId) return { estado: "sinStock" };
     if (!item.productId) return { estado: "nada" };
     if (!skuMap) return { estado: "desconocido" };
     const m = skuMap.find((x) => x.producto_id === item.productId && x.pres_id === item.presId && x.activo);
@@ -2686,6 +2739,20 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
       : { ...i, desc: val, productId: "", presId: "", precioManual: true };
   }));
   const desvincular = (id) => setItems((prev) => prev.map((i) => i.id === id ? { ...i, productId: "", presId: "" } : i));
+  const marcarSinStock = (id, valor) => setItems((prev) => prev.map((i) => i.id === id ? { ...i, sinStock: valor } : i));
+
+  // Freno antes de guardar: si quedan líneas que no van a descontar y nadie
+  // dijo por qué, se pregunta una vez. No bloquea (hay ventas que no están en
+  // el stock), pero deja de pasar sin que nadie lo decida.
+  const [frenoStock, setFrenoStock] = useStateA(null);
+  const conFreno = (accion, hacer) => () => {
+    if (!readOnly && lineasSinDescontar.length > 0 && frenoStock !== accion) {
+      setFrenoStock(accion);
+      return;
+    }
+    setFrenoStock(null);
+    hacer();
+  };
 
   // Receta ad-hoc de un renglón sin catálogo: uno o más ítems del inventario
   // (materia prima, insumos, etiquetas…) que esa venta suelta consume, cada
@@ -2785,6 +2852,8 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
     stockComponentes: (i.stockComponentes || []).map((c) => ({
       categoria: c.categoria, codigo: c.codigo, cantidad: Number(c.cantidad) || 0,
     })),
+    // No es mercadería del depósito: Stock no la lista como pendiente de vincular.
+    sinStock: !i.productId && !(i.stockComponentes || []).length && !!i.sinStock,
   }));
 
   const handleSave = () => {
@@ -3125,16 +3194,56 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
                   })()}
                   {/* Solo para líneas sin catálogo web: por defecto esas no       */}
                   {/* descuentan stock, salvo que se les cargue qué consumen acá.  */}
-                  {!item.productId && (
+                  {!item.productId && item.sinStock && !(item.stockComponentes || []).length && (
+                    <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "var(--ink-3)" }}>
+                      <span style={{ flex: 1, minWidth: 0 }}>No sale del depósito: esta línea no descuenta stock.</span>
+                      {!readOnly && (
+                        <button type="button" onClick={() => marcarSinStock(item.id, false)}
+                          style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--ink-3)", fontSize: 11, textDecoration: "underline", flexShrink: 0 }}>
+                          Deshacer
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {!item.productId && !(item.sinStock && !(item.stockComponentes || []).length) && (
                     <div style={{ marginTop: 6, padding: "7px 9px", background: "var(--primary-soft)", border: "1px dashed var(--line-2)", borderRadius: 8 }}>
                       <div style={{ fontSize: 11, fontWeight: 700, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.03em", marginBottom: 5 }}>
-                        No está en el catálogo — ¿qué usó del stock?
+                        No está en el catálogo — ¿qué salió del depósito?
                       </div>
-                      {(item.stockComponentes || []).length === 0 && (
-                        <p style={{ margin: "0 0 6px", fontSize: 11.5, color: "#b45309", fontWeight: 600 }}>
-                          ⚠️ Si no agregás nada acá, esta venta no descuenta stock.
-                        </p>
-                      )}
+                      {(item.stockComponentes || []).length === 0 && (item.desc || "").trim() !== "" && (() => {
+                        const sugeridos = readOnly ? [] : sugerirStock(item.desc, stockItems);
+                        return (
+                          <div style={{ marginBottom: 6 }}>
+                            <p style={{ margin: "0 0 6px", fontSize: 11.5, color: "#b45309", fontWeight: 600 }}>
+                              ⚠️ Así como está, esta venta no descuenta stock.
+                              {sugeridos.length > 0
+                                ? " ¿Es alguno de estos?"
+                                : /granel|ziploc/i.test(item.desc)
+                                  ? " A granel: buscá abajo la materia prima y cargá cuántos gramos lleva cada unidad."
+                                  : " Buscalo abajo; si no aparece, hay que darlo de alta en Stock."}
+                            </p>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                              {sugeridos.map((s) => (
+                                <button key={s.categoria + "::" + s.codigo} type="button" onClick={() => addComponente(item.id, s)}
+                                  title={"Descontar " + s.codigo + " del stock al confirmar"}
+                                  style={{ padding: "6px 10px", fontSize: 11.5, fontWeight: 600, textAlign: "left", border: "1.5px solid var(--primary)", background: "white", color: "var(--primary)", borderRadius: 6, cursor: "pointer" }}>
+                                  📦 {s.nombre}
+                                  <span style={{ fontWeight: 400, color: "var(--ink-3)" }}>
+                                    {" "}· {[(s.data || {}).tipo, (s.data || {}).presentacion, (s.data || {}).sinEtiquetar ? "sin etiqueta" : null].filter(Boolean).join(" · ")} · {s.codigo} · hay {Number(s.actual) || 0}
+                                  </span>
+                                </button>
+                              ))}
+                              {!readOnly && (
+                                <button type="button" onClick={() => marcarSinStock(item.id, true)}
+                                  title="Flete, redondeo, un servicio: algo que no es mercadería"
+                                  style={{ padding: "6px 10px", fontSize: 11.5, fontWeight: 600, border: "1.5px solid var(--line-2)", background: "white", color: "var(--ink-3)", borderRadius: 6, cursor: "pointer" }}>
+                                  No sale del depósito
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                       {(item.stockComponentes || []).map((c, idx) => (
                         <div key={c.categoria + "::" + c.codigo} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--primary)", fontWeight: 600, marginBottom: 3 }}>
                           <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -3303,17 +3412,27 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
         </div>
 
         {!readOnly && lineasSinDescontar.length > 0 && (
-          <div style={{ padding: "10px 24px", background: "#fff4e6", borderTop: "1px solid #f2d0a8", color: "#8a5a2b", fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
+          <div style={{ padding: "10px 24px", background: frenoStock ? "#ffe8cc" : "#fff4e6", borderTop: "1px solid #f2d0a8", color: "#8a5a2b", fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
             ⚠️ {lineasSinDescontar.length === 1 ? "1 línea no va a descontar" : `${lineasSinDescontar.length} líneas no van a descontar`} stock al confirmar:{" "}
             <span style={{ fontWeight: 400 }}>{lineasSinDescontar.map((i) => i.desc.trim()).join(" · ")}</span>.
-            {" "}Si salieron del depósito, elegilas del catálogo o cargá qué se usó del stock.
+            {" "}Si salieron del depósito, elegilas del catálogo o cargá qué salió; si no son mercadería, marcalas “No sale del depósito”.
+            {frenoStock && (
+              <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                <span style={{ fontSize: 13 }}>¿Guardás igual? El stock de esas líneas va a quedar sin descontar.</span>
+                <button type="button" className="btn-ghost" onClick={() => setFrenoStock(null)}>Volver a revisar</button>
+                <button type="button" className="btn-primary"
+                  onClick={conFreno(frenoStock, frenoStock === "imprimir" ? handlePrint : frenoStock === "excel" ? handleExcel : handleSave)}>
+                  Sí, {frenoStock === "imprimir" ? "imprimir" : frenoStock === "excel" ? "descargar" : "guardar"} igual
+                </button>
+              </div>
+            )}
           </div>
         )}
         <div className="modal-foot">
           <button className="btn-ghost" onClick={onClose}>Cerrar</button>
-          {!readOnly && <button className="btn-ghost" onClick={handleSave} style={{ minWidth: 90 }}>{saved ? "✓ Guardado" : "Guardar"}</button>}
-          <button className="btn-ghost" onClick={handleExcel}>Descargar Excel</button>
-          <button className="btn-primary" onClick={handlePrint}>Imprimir / PDF</button>
+          {!readOnly && <button className="btn-ghost" onClick={conFreno("guardar", handleSave)} style={{ minWidth: 90 }}>{saved ? "✓ Guardado" : "Guardar"}</button>}
+          <button className="btn-ghost" onClick={conFreno("excel", handleExcel)}>Descargar Excel</button>
+          <button className="btn-primary" onClick={conFreno("imprimir", handlePrint)}>Imprimir / PDF</button>
         </div>
       </div>
     </div>
