@@ -219,13 +219,36 @@
     const n = v === undefined || v === null || v === "" ? WHATSAPP_PCT_DEFAULT : Number(v);
     return Number.isFinite(n) && n > 0 && n < 50 ? n : 0;
   }
+  // Redondeo del precio por WhatsApp. El porcentaje exacto deja números como
+  // $ 27.013 o $ 12.932; se lleva al número más redondo que haya cerca, para
+  // arriba o para abajo: primero un múltiplo de 1.000, si no de 500, si no de
+  // 100. Dos límites:
+  //   - nunca se aleja más de $ 200 del precio exacto (WHATSAPP_REDONDEO_TOPE);
+  //   - nunca mueve el descuento más de la mitad (en un producto barato $ 200
+  //     serían más que el descuento entero), y siempre queda debajo de la lista.
+  // Si ningún múltiplo de 100 entra en esos límites (montos muy chicos) queda
+  // el precio exacto.
+  const WHATSAPP_REDONDEO_TOPE = 200;
+  function redondeoWhatsapp(exacto, lista) {
+    const tolerancia = Math.min(WHATSAPP_REDONDEO_TOPE, (lista - exacto) / 2);
+    for (const paso of [1000, 500, 100]) {
+      const c = Math.round(exacto / paso) * paso;
+      if (c > 0 && c < lista && Math.abs(c - exacto) <= tolerancia) return c;
+    }
+    return Math.round(exacto);
+  }
   // Precio de un producto encargado por WhatsApp.
-  const precioWhatsapp = (precio, pct) => (pct > 0 ? Math.round(Number(precio) * (1 - pct / 100)) : Number(precio));
+  const precioWhatsapp = (precio, pct) =>
+    (pct > 0 && Number(precio) > 0 ? redondeoWhatsapp(Number(precio) * (1 - pct / 100), Number(precio)) : Number(precio));
   // Descuento de un pedido entero. `productos` = subtotal − escalón − cupón.
-  const descuentoWhatsapp = (productos, pct) => (pct > 0 ? Math.max(Math.round(Number(productos) * pct / 100), 0) : 0);
+  // Se redondea el TOTAL de productos con la misma regla (no la suma de los
+  // precios redondeados uno por uno): así el descuento del pedido nunca se
+  // aleja más de $ 200 del porcentaje real, lleve los productos que lleve.
+  const descuentoWhatsapp = (productos, pct) =>
+    (pct > 0 && Number(productos) > 0 ? Math.max(Number(productos) - precioWhatsapp(productos, pct), 0) : 0);
 
   Object.assign(g, {
-    WHATSAPP_PCT_DEFAULT, pctWhatsapp, precioWhatsapp, descuentoWhatsapp,
+    WHATSAPP_PCT_DEFAULT, WHATSAPP_REDONDEO_TOPE, pctWhatsapp, redondeoWhatsapp, precioWhatsapp, descuentoWhatsapp,
     MEDIOS_PAGO, cobraPorMP, medioLabel, MEDIOS_PAGO_DEFAULT, mediosElegidos, mediosDisponibles,
     T_MAYORISTA, T_DISTRIBUIDOR, ENVIO_DEFAULT, envioDe, zonaEnvio, zonasPorCP, getPricingTier,
     MIN_PEDIDO, DESC_PCT, isWholesaleClient, priceForClient, motivoCuponInvalido, cuponExclusivo, calcularPedido,

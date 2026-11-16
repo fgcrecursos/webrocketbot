@@ -4573,7 +4573,8 @@ function CobrosYEnvios({ store, form, update, save, saved }) {
     <div>
       {nota(<>Lo que se ahorra la tienda en comisión cuando el pedido llega por WhatsApp. En la tienda aparece debajo de cada precio
         («Encargando a través de WhatsApp: $…») y se descuenta de los productos, no del envío. Pagar con Mercado Pago o transferencia sigue
-        a precio de lista. Con el cobro por Mercado Pago apagado no se muestra. En 0 se apaga.</>)}
+        a precio de lista. Con el cobro por Mercado Pago apagado no se muestra. En 0 se apaga. El precio se redondea al número
+        más redondo que haya cerca (para arriba o para abajo), sin alejarse más de {fmtPrice(WHATSAPP_REDONDEO_TOPE)} del porcentaje exacto.</>)}
       <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
         <input type="number" min="0" max="49" step="0.01" value={pctWaForm}
           onChange={(e) => update("descuentoWhatsappPct", e.target.value)}
