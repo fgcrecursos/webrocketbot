@@ -118,7 +118,7 @@ Deno.serve(async (req) => {
   for (const item of o.items || []) {
     const prod = (tienda.products || []).find((p: { id: string }) => p.id === item.productId);
     const pres = prod && (prod.presentations || []).find((x: { id: string }) => x.id === item.presId);
-    if (!pres || prod.visible === false) {
+    if (!pres || prod.visible === false || pres.visible === false) {
       return json({ error: `"${item.productName || item.productId}" ya no está disponible. Actualizá el carrito.` }, 409);
     }
     const qty = Math.floor(Number(item.qty));

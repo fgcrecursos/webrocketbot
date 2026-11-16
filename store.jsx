@@ -75,6 +75,12 @@ function normalizeProducts(list) {
   });
 }
 
+// Lo que ve la clienta. Una presentación se puede ocultar sola desde el panel
+// (visible: false) sin ocultar el producto; el panel y los remitos siguen
+// viendo todas. Un producto con todas sus presentaciones ocultas no se muestra.
+const presVisibles = (p) => (p?.presentations || []).filter((pr) => pr?.visible !== false);
+const enTienda = (p) => p?.visible !== false && presVisibles(p).length > 0;
+
 // ---------- Video URL parser ----------
 // Devuelve { type: "youtube"|"vimeo"|"direct", embed, url } o null
 function parseVideoUrl(raw) {
@@ -1217,7 +1223,7 @@ function SearchModal({ open, store, onClose }) {
   // propia, así el cliente ve directo "Tremella — Polvo", "Tremella — Cápsulas", etc.
   // La búsqueda ignora tildes: "capsulas" encuentra "Cápsulas".
   const results = q.length < 2 ? [] : store.products
-    .filter((p) => p.visible !== false)
+    .filter(enTienda)
     .filter((p) => {
       const cat = window.SS_CATEGORIES.find((c) => c.id === p.category);
       return (
@@ -1225,12 +1231,12 @@ function SearchModal({ open, store, onClose }) {
         searchNormalize(p.tagline).includes(q) ||
         searchNormalize(p.description).includes(q) ||
         searchNormalize(cat?.name).includes(q) ||
-        (p.presentations || []).some((pr) => searchNormalize(pr.label).includes(q))
+        presVisibles(p).some((pr) => searchNormalize(pr.label).includes(q))
       );
     })
     .flatMap((p) => {
       const cat = window.SS_CATEGORIES.find((c) => c.id === p.category);
-      return (p.presentations || []).map((pr) => ({
+      return presVisibles(p).map((pr) => ({
         product: p, pres: pr, catName: cat?.name || "",
       }));
     })
@@ -1365,12 +1371,13 @@ function BannerCarousel({ banners }) {
 // PRODUCT CARD
 // =====================================================================
 function ProductCard({ product, onQuickAdd, store }) {
-  const minPrice = Math.min(...product.presentations.map((p) => priceForClient(p, store?.clientType)));
+  const presentaciones = presVisibles(product);
+  const minPrice = Math.min(...presentaciones.map((p) => priceForClient(p, store?.clientType)));
   const cat = window.SS_CATEGORIES.find((c) => c.id === product.category)?.name;
   // Agotado = TODAS las presentaciones vinculadas al inventario están en cero.
   // Si de alguna no sabemos nada, no se marca nada: ante la duda, se vende.
   const disponibles = store
-    ? product.presentations.map((p) => store.stockDe(product.id, p.id))
+    ? presentaciones.map((p) => store.stockDe(product.id, p.id))
     : [];
   const agotado =
     disponibles.length > 0 &&
@@ -1407,8 +1414,8 @@ function ProductCard({ product, onQuickAdd, store }) {
 function HomePage({ store, onQuickAdd }) {
   // Destacados: los productos marcados a mano en el panel, como maximo 5. Si
   // alguna vez quedan marcados de mas, la home igual muestra solo los primeros.
-  const featured = store.products.filter((p) => p.featured && p.visible !== false).slice(0, 5);
-  const hongos = store.products.filter((p) => p.category === "hongos" && p.visible !== false).slice(0, 8);
+  const featured = store.products.filter((p) => p.featured && enTienda(p)).slice(0, 5);
+  const hongos = store.products.filter((p) => p.category === "hongos" && enTienda(p)).slice(0, 8);
 
   // Cambiar de perfil desde la home, con la misma lógica que el modal / la barra:
   // si el perfil pide registro y todavía no hay datos, se abre el modal en ese paso.
@@ -1600,7 +1607,7 @@ function CatalogPage({ store, onQuickAdd, slug: catSlug }) {
 
   const products = useMemo(() => {
     return store.products.filter((p) => {
-      if (p.visible === false) return false;
+      if (!enTienda(p)) return false;
       if (filter === "all") return true;
       // Compatibilidad con IDs antiguos almacenados en Supabase
       if (filter === "suplementos") return ["suplementos", "capsulas", "polvos"].includes(p.category);
@@ -1648,7 +1655,8 @@ function CatalogPage({ store, onQuickAdd, slug: catSlug }) {
 // PRODUCT DETAIL
 // =====================================================================
 function ProductDetailPage({ store, productId, initialPres }) {
-  const product = store.products.find((p) => p.id === productId);
+  // Sin ninguna presentación a la vista no hay nada para comprar: no existe.
+  const product = store.products.find((p) => p.id === productId && presVisibles(p).length > 0);
   const [selections, setSelections] = useState({});
   const [added, setAdded] = useState(false);
   const [mediaIdx, setMediaIdx] = useState(0);
@@ -1658,7 +1666,7 @@ function ProductDetailPage({ store, productId, initialPres }) {
   useEffect(() => {
     setMediaIdx(0);
     const prod = store.products.find((p) => p.id === productId);
-    if (initialPres && prod?.presentations?.some((pr) => pr.id === initialPres)) {
+    if (initialPres && presVisibles(prod).some((pr) => pr.id === initialPres)) {
       setSelections({ [initialPres]: 1 });
     } else {
       setSelections({});
@@ -1669,7 +1677,7 @@ function ProductDetailPage({ store, productId, initialPres }) {
   const productoVisto = !!product;
   useEffect(() => {
     if (!product) return;
-    const precios = (product.presentations || []).map((p) => priceForClient(p, store.clientType)).filter((n) => n > 0);
+    const precios = presVisibles(product).map((p) => priceForClient(p, store.clientType)).filter((n) => n > 0);
     window.MetaPixel?.track("ViewContent", {
       content_type: "product", content_ids: [product.id], content_name: product.name,
       content_category: product.category, value: precios.length ? Math.min(...precios) : undefined,
@@ -1812,7 +1820,7 @@ function ProductDetailPage({ store, productId, initialPres }) {
             <div className="pd-section">
               <h3>Presentaciones disponibles</h3>
               <div className="pres-list">
-                {product.presentations.map((p) => {
+                {presVisibles(product).map((p) => {
                   const selected = !!selections[p.id];
                   // Cuántas quedan según el sistema de stock. null = no lo
                   // sabemos: la presentación se comporta como siempre.
@@ -1879,7 +1887,7 @@ function ProductDetailPage({ store, productId, initialPres }) {
 
       {/* Productos similares */}
       {(() => {
-        const similar = store.products.filter((p) => p.visible !== false && p.id !== product.id && p.category === product.category).slice(0, 5);
+        const similar = store.products.filter((p) => enTienda(p) && p.id !== product.id && p.category === product.category).slice(0, 5);
         if (!similar.length) return null;
         return (
           <div className="container" style={{paddingTop: 0, paddingBottom: 48}}>
@@ -3320,6 +3328,7 @@ function PricingModeBar({ store }) {
 // =====================================================================
 Object.assign(window, {
   fmtPrice, slug, Icon, getPricingTier, parseVideoUrl, envioDe, ENVIO_DEFAULT, zonaEnvio,
+  presVisibles, enTienda,
   useLocalState, useHashRoute, useStore, navigate,
   Header, BannerCarousel, ProductCard, HomePage, CatalogPage,
   ProductDetailPage, CartDrawer, WhatsAppCheckout, SearchModal, Footer,

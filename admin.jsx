@@ -808,6 +808,7 @@ function AdminProducts({ store }) {
             {pagProductos.visibles.map((p) => {
               const cat = window.SS_CATEGORIES.find((c) => c.id === p.category)?.name;
               const min = Math.min(...p.presentations.map((pr) => pr.price));
+              const ocultas = p.presentations.filter((pr) => pr.visible === false).length;
               return (
                 <tr key={p.id}>
                   <td>
@@ -820,7 +821,10 @@ function AdminProducts({ store }) {
                     {p.scientific && <div style={{fontSize: 11, color: "var(--ink-3)", fontStyle: "italic"}}>{p.scientific}</div>}
                   </td>
                   <td><span className="tag">{cat}</span></td>
-                  <td><span className="mono" style={{fontSize: 12}}>{p.presentations.length}</span></td>
+                  <td>
+                    <span className="mono" style={{fontSize: 12}}>{p.presentations.length}</span>
+                    {ocultas > 0 && <div style={{fontSize: 11, color: "var(--ink-3)", whiteSpace: "nowrap"}}>{ocultas === 1 ? "1 oculta" : `${ocultas} ocultas`}</div>}
+                  </td>
                   <td className="mono">{fmtPrice(min)}</td>
                   <td>
                     <div className={"switch" + (p.visible !== false ? " is-on" : "")} onClick={() => puedeEditar && handleToggleVisible(p.id)}
@@ -923,7 +927,7 @@ function PublicarDesdeStockModal({ store, onClose, onCreado }) {
   // Presentaciones de la web que hoy no descuentan nada (sin vínculo activo).
   const presSinVinculo = store.products.flatMap((p) => (p.presentations || [])
     .filter((pr) => !activos.some((m) => m.producto_id === p.id && m.pres_id === pr.id))
-    .map((pr) => ({ key: p.id + "::" + pr.id, productId: p.id, presId: pr.id, texto: etiquetaCatalogo(p, pr), oculto: p.visible === false })));
+    .map((pr) => ({ key: p.id + "::" + pr.id, productId: p.id, presId: pr.id, texto: etiquetaCatalogo(p, pr), oculto: p.visible === false || pr.visible === false })));
 
   const elegir = (it) => {
     setElegido(it);
@@ -1303,21 +1307,31 @@ function ProductEditor({ store, productId, onClose }) {
           <div className="field">
             <label>Presentaciones y precios</label>
             <div style={{display: "grid", gap: 8}}>
-              <div style={{display: "grid", gridTemplateColumns: "90px 1fr 120px 120px 40px", gap: 8, fontSize: 11, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 700}}>
-                <span>ID</span><span>Descripción</span><span>Minorista</span><span>Mayorista</span><span></span>
+              <div style={{display: "grid", gridTemplateColumns: "90px 1fr 120px 120px 56px 40px", gap: 8, fontSize: 11, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 700}}>
+                <span>ID</span><span>Descripción</span><span>Minorista</span><span>Mayorista</span><span>Visible</span><span></span>
               </div>
               {form.presentations.map((p, i) => (
-                <div key={i} style={{display: "grid", gridTemplateColumns: "90px 1fr 120px 120px 40px", gap: 8}}>
+                <div key={i} style={{display: "grid", gridTemplateColumns: "90px 1fr 120px 120px 56px 40px", gap: 8, alignItems: "center", opacity: p.visible === false ? 0.6 : 1}}>
                   <input type="text" value={p.id} readOnly={!!existing && (existing.presentations || []).some((x) => x.id === p.id)}
                     title="El ID vincula la presentación con el stock: no se cambia una vez publicada"
                     onChange={(e) => updatePres(i, "id", e.target.value)} placeholder="id"/>
                   <input type="text" value={p.label} onChange={(e) => updatePres(i, "label", e.target.value)} placeholder="Descripción"/>
                   <input type="number" value={p.price} onChange={(e) => updatePres(i, "price", e.target.value)} placeholder="Precio ARS"/>
                   <input type="number" value={p.priceMayorista || ""} onChange={(e) => updatePres(i, "priceMayorista", e.target.value)} placeholder="Opcional"/>
+                  <div className={"switch" + (p.visible !== false ? " is-on" : "")}
+                    onClick={() => updatePres(i, "visible", p.visible === false)}
+                    title={p.visible !== false ? "Visible en la tienda: tocá para ocultarla" : "Oculta en la tienda: tocá para mostrarla"}></div>
                   <button className="btn-ghost btn-danger" onClick={() => removePres(i)} style={{padding: "8px 10px"}}>−</button>
                 </div>
               ))}
             </div>
+            {form.presentations.some((p) => p.visible === false) && (
+              <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>
+                {form.presentations.every((p) => p.visible === false)
+                  ? <b>Todas las presentaciones están ocultas: el producto no se muestra en la tienda.</b>
+                  : "Las presentaciones ocultas no se ven en la tienda, pero se siguen pudiendo cargar en los remitos."}
+              </p>
+            )}
             <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>El precio minorista es el que se muestra en la tienda. El mayorista solo se usa en los remitos manuales; si lo dejás vacío se toma el minorista.</p>
             <p style={{fontSize: 12, color: "var(--ink-3)", margin: "6px 0 0"}}>Para sumar una presentación, dala de alta en Stock y publicala con <b>Publicar desde Stock</b>: así nace vinculada y sus ventas descuentan stock.</p>
           </div>
@@ -2142,7 +2156,7 @@ function ProductSearchSelect({ products, value, onChangeText, onSelect, lista = 
     const all = (products || []).flatMap((p) =>
       p.presentations.map((pr) => ({
         productId: p.id, presId: pr.id,
-        oculto: p.visible === false,
+        oculto: p.visible === false || pr.visible === false,
         label: etiquetaCatalogo(p, pr),
         price: presPriceFor(pr, lista),
         searchText: searchNormalize(`${p.name} ${pr.label}`),

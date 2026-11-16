@@ -26,7 +26,7 @@ function App() {
   // Si de una presentación no sabemos nada (no está vinculada al inventario) se
   // considera disponible, para no dejar de vender por falta de dato.
   const handleQuickAdd = (product) => {
-    const pres = product.presentations.find((p) => store.stockDe(product.id, p.id) !== 0);
+    const pres = window.presVisibles(product).find((p) => store.stockDe(product.id, p.id) !== 0);
     if (!pres) {
       showToast(`${product.name} está sin stock por el momento`);
       return;
