@@ -25,6 +25,10 @@ function ckGuardar(v) {
   try { sessionStorage.setItem(CK_STORAGE, JSON.stringify(v)); } catch {}
 }
 
+// La base rechaza el pedido si el cupón ya se usó o no corresponde (trigger de
+// supabase/cupones_uso_unico_2026-11-16.sql): su mensaje empieza con "Cupón ".
+const errorDeCupon = (msg) => (typeof msg === "string" && msg.startsWith("Cupón ") ? msg : "");
+
 function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
   const inicial = useMemo(() => ckLeer(), []);
   const [datos, setDatos] = useState(() => ({ ...CK_DATOS_VACIOS, ...(inicial.datos || {}),
@@ -56,7 +60,7 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
   // ---------- La cuenta ----------
   const subtotal = store.cart.reduce((s, i) => s + i.price * i.qty, 0);
   const cuponObj = couponCode ? (store.discountCodes || []).find((c) => c.code.toUpperCase() === couponCode.toUpperCase()) : null;
-  const cuponMotivo = couponCode ? motivoCuponInvalido(cuponObj, subtotal) : null;
+  const cuponMotivo = couponCode ? motivoCuponInvalido(cuponObj, subtotal, null, { clientType: store.clientType, config: store.config }) : null;
   const cupon = couponCode && !cuponMotivo ? cuponObj : null;
   const calc = calcularPedido({
     subtotal, clientType: store.clientType, cupon,
@@ -66,7 +70,8 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
   // Pedido por WhatsApp: sin comisión de Mercado Pago, con descuento sobre los
   // productos (no sobre el envío). Vale SOLO para el botón de WhatsApp: los
   // medios de pago de abajo cobran `total`, que es el que verifica el servidor.
-  const pctWA = pctWhatsapp(store.config);
+  // Un cupón que no se acumula apaga el descuento por WhatsApp.
+  const pctWA = cuponExclusivo(cupon) ? 0 : pctWhatsapp(store.config);
   const descWA = descuentoWhatsapp(calc.afterTier - couponDiscAmt, pctWA);
   const totalWA = total - descWA;
   const zonasLista = useZonaPorCP(datos.postalCode, envio.zonas, store.shipTo.zona, (z) => store.setShipping({ zona: z }));
@@ -206,8 +211,8 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
   const pedidoParaCobrar = async (medio) => {
     if (pedidoRef.current && pedidoRef.current.huella === huella) return pedidoRef.current.pedido;
     const pedido = armarPedido({ pagoMetodo: medio, payments: [], paymentStatus: "pendiente" });
-    const { ok } = await store.addOrder(pedido, { avisar: false });
-    if (!ok) throw new Error("No pudimos guardar el pedido. Revisá tu conexión y volvé a intentar.");
+    const { ok, error } = await store.addOrder(pedido, { avisar: false });
+    if (!ok) throw new Error(errorDeCupon(error) || "No pudimos guardar el pedido. Revisá tu conexión y volvé a intentar.");
     pedidoRef.current = { huella, pedido };
     return pedido;
   };
@@ -253,9 +258,9 @@ function CheckoutPage({ store, paso, cartSummary, onVolverCarrito }) {
   const pedirConTransferencia = async () => {
     setPagando(true); setErrorPago("");
     const pedido = armarPedido({ pagoMetodo: "transferencia", payments: [], paymentStatus: "pendiente" });
-    const { ok } = await store.addOrder(pedido, { avisar: false });
+    const { ok, error } = await store.addOrder(pedido, { avisar: false });
     setPagando(false);
-    if (!ok) { setErrorPago("No pudimos guardar el pedido. Revisá tu conexión y volvé a intentar."); return; }
+    if (!ok) { setErrorPago(errorDeCupon(error) || "No pudimos guardar el pedido. Revisá tu conexión y volvé a intentar."); return; }
     sumarUsoCupon();
     window.MetaPixel?.identificar({ email: datos.email, telefono: telefono || "" });
     window.MetaPixel?.track("Purchase", { ...pixelContenidos(pedido.items), value: pedido.total }, { eventID: pedido.id });
@@ -655,7 +660,7 @@ function CheckoutResumen({ store, subtotal, calc, cupon, couponCode, cuponMotivo
         {couponDiscAmt > 0 && <div className="is-desc"><span>Cupón {cupon.code}</span><span className="mono">− {fmtPrice(couponDiscAmt)}</span></div>}
         <div><span>Envío{deliveryType === "local" ? " (retiro en local)" : ""}</span><span className="mono">{shippingCost ? fmtPrice(shippingCost) : "Gratis"}</span></div>
         <div className="ck-total"><span>Total</span><span className="mono">{fmtPrice(total)}</span></div>
-        {pctWhatsapp(store.config) > 0 && (
+        {!cuponExclusivo(cupon) && pctWhatsapp(store.config) > 0 && (
           <div className="precio-wa precio-wa--total">Encargando a través de WhatsApp: <b>{fmtPrice(total - descuentoWhatsapp(calc.afterTier - couponDiscAmt, pctWhatsapp(store.config)))}</b></div>
         )}
       </div>

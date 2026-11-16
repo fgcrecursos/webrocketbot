@@ -5393,6 +5393,7 @@ function AdminDiscountCodes({ store }) {
                     <td>
                       <span className="mono" style={{fontWeight: 700, letterSpacing: "0.08em"}}>{c.code}</span>
                       {c.description && <div style={{fontSize: 11, color: "var(--ink-3)"}}>{c.description}</div>}
+                      {c.soloMinorista && <div style={{fontSize: 11, color: "var(--ink-3)"}}>Solo minorista · no acumulable</div>}
                     </td>
                     <td className="mono">
                       {c.type === "fixed" ? fmtPrice(c.value) : `${c.value}%`}
@@ -5450,6 +5451,7 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
     type: "percentage",
     value: 10,
     appliesToShipping: false,
+    soloMinorista: true,
     minSubtotal: 0,
     maxUses: "",
     usedCount: 0,
@@ -5469,7 +5471,9 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
       maxUses: form.maxUses === "" || form.maxUses == null ? null : Number(form.maxUses),
     };
     if (existing) {
-      store.setDiscountCodes((prev) => prev.map((c) => c.id === codeId ? cleaned : c));
+      // Los usos los cuenta la base al guardarse cada pedido: se conserva el
+      // valor del servidor, no el que había cuando se abrió este formulario.
+      store.setDiscountCodes((prev) => prev.map((c) => c.id === codeId ? { ...cleaned, usedCount: c.usedCount || 0 } : c));
     } else {
       store.setDiscountCodes((prev) => [...prev, cleaned]);
     }
@@ -5539,6 +5543,16 @@ function DiscountCodeEditor({ store, codeId, onClose }) {
           <div className="field" style={{display:"flex", alignItems:"center", gap: 12}}>
             <div className={"switch" + (form.appliesToShipping ? " is-on" : "")} onClick={() => update("appliesToShipping", !form.appliesToShipping)}></div>
             <label style={{margin:0}}>También descuenta / libera el costo de envío</label>
+          </div>
+
+          <div className="field" style={{display:"flex", alignItems:"flex-start", gap: 12}}>
+            <div className={"switch" + (form.soloMinorista ? " is-on" : "")} onClick={() => update("soloMinorista", !form.soloMinorista)} style={{flex:"none"}}></div>
+            <label style={{margin:0}}>
+              Solo precio minorista, no acumulable con otras promociones
+              <span style={{display:"block", fontSize:12, fontWeight:400, color:"var(--ink-3)"}}>
+                No vale con perfil mayorista o distribuidor, ni cuando el pedido ya tiene descuento por monto. Anula el descuento por pedir por WhatsApp.
+              </span>
+            </label>
           </div>
 
           <div className="field" style={{display:"flex", alignItems:"center", gap: 12}}>

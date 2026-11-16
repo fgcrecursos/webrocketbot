@@ -131,7 +131,10 @@ Deno.serve(async (req) => {
   let cupon = null;
   if (o.couponCode) {
     cupon = (tienda.discount_codes || []).find((c: { code: string }) => String(c.code).toUpperCase() === String(o.couponCode).toUpperCase()) || null;
-    const motivo = P.motivoCuponInvalido(cupon, subtotal);
+    // `cuponReservado`: la base ya le descontó el uso a ESTE pedido al guardarlo.
+    const motivo = P.motivoCuponInvalido(cupon, subtotal, null, {
+      clientType: o.clientType, config: tienda.config, reservado: o.cuponReservado === true,
+    });
     if (motivo) return json({ error: `Cupón ${o.couponCode}: ${motivo}.` }, 409);
   }
 

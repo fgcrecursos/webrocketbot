@@ -112,16 +112,31 @@
 
   // ---------- Cupón ----------
   // Por qué no sirve un código, o null si sirve. Mismas reglas que el carrito.
-  function motivoCuponInvalido(dc, subtotal, ahora) {
+  // ctx: { clientType, config, reservado }. `reservado` = el pedido ya guardado
+  // tiene su uso descontado (lo marca la base al insertarlo, ver
+  // supabase/cupones_uso_unico_2026-11-16.sql): ese uso es el suyo y no cuenta
+  // como agotado. Un cupón `soloMinorista` no se acumula con ninguna otra
+  // promoción: ni lista mayorista/distribuidor, ni descuento por monto, ni el
+  // descuento por encargar por WhatsApp (ese lo apaga `cuponExclusivo`).
+  function motivoCuponInvalido(dc, subtotal, ahora, ctx) {
+    ctx = ctx || {};
     if (!dc) return "Código no válido";
     if (!dc.active) return "Este código no está activo";
     const now = ahora || new Date();
     if (dc.startsAt && new Date(dc.startsAt) > now) return "Este código aún no está vigente";
     if (dc.expiresAt && new Date(dc.expiresAt) < now) return "Este código expiró";
-    if (dc.maxUses && dc.usedCount >= dc.maxUses) return "Este código alcanzó su límite de usos";
+    if (!ctx.reservado && dc.maxUses && (dc.usedCount || 0) >= dc.maxUses) {
+      return Number(dc.maxUses) === 1 ? "Este código ya fue utilizado" : "Este código alcanzó su límite de usos";
+    }
     if (dc.minSubtotal && subtotal < dc.minSubtotal) return "Monto mínimo: $" + Number(dc.minSubtotal).toLocaleString("es-AR");
+    if (dc.soloMinorista) {
+      if (isWholesaleClient(ctx.clientType)) return "Este código es solo para compras a precio minorista";
+      const tier = getPricingTier(subtotal, envioDe(ctx.config).gratisSucursalDesde);
+      if (tier.discount > 0) return "Este código no se acumula con el descuento mayorista por monto";
+    }
     return null;
   }
+  const cuponExclusivo = (dc) => !!(dc && dc.soloMinorista);
 
   // ---------- Total del pedido ----------
   // La cuenta completa del carrito: descuento por escalón, cupón, envío y total.
@@ -213,6 +228,6 @@
     WHATSAPP_PCT_DEFAULT, pctWhatsapp, precioWhatsapp, descuentoWhatsapp,
     MEDIOS_PAGO, cobraPorMP, medioLabel, MEDIOS_PAGO_DEFAULT, mediosElegidos, mediosDisponibles,
     T_MAYORISTA, T_DISTRIBUIDOR, ENVIO_DEFAULT, envioDe, zonaEnvio, zonasPorCP, getPricingTier,
-    MIN_PEDIDO, DESC_PCT, isWholesaleClient, priceForClient, motivoCuponInvalido, calcularPedido,
+    MIN_PEDIDO, DESC_PCT, isWholesaleClient, priceForClient, motivoCuponInvalido, cuponExclusivo, calcularPedido,
   });
 })(typeof window !== "undefined" ? window : globalThis);

@@ -904,8 +904,12 @@ function useStore() {
       .then((res) => {
         if (res.ok) { console.log("✅ Pedido guardado:", normalized.id); return { ok: true }; }
         console.error("❌ Error guardando pedido:", res.status);
-        if (avisar) alert("⚠️ No se pudo guardar el pedido en el servidor. Quedó una copia local. Revisá tu conexión y volvé a intentarlo.");
-        return { ok: false };
+        // El mensaje de la base viaja hasta el checkout (p. ej. "Cupón X: ya fue utilizado").
+        return res.json().catch(() => ({})).then((cuerpo) => {
+          const error = cuerpo?.message || "";
+          if (avisar) alert(error.startsWith("Cupón ") ? "⚠️ " + error : "⚠️ No se pudo guardar el pedido en el servidor. Quedó una copia local. Revisá tu conexión y volvé a intentarlo.");
+          return { ok: false, error };
+        });
       })
       // Con keepalive la promesa puede rechazar al descargarse la página aunque el
       // servidor SÍ reciba el insert; por eso acá solo logueamos, no alertamos.
@@ -1922,13 +1926,8 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
     const raw = codeInput.trim().toUpperCase();
     if (!raw) return;
     const dc = (store.discountCodes || []).find((c) => c.code.toUpperCase() === raw);
-    if (!dc) { setCodeError("Código no válido"); return; }
-    if (!dc.active) { setCodeError("Este código no está activo"); return; }
-    const now = new Date();
-    if (dc.startsAt && new Date(dc.startsAt) > now) { setCodeError("Este código aún no está vigente"); return; }
-    if (dc.expiresAt && new Date(dc.expiresAt) < now) { setCodeError("Este código expiró"); return; }
-    if (dc.maxUses && dc.usedCount >= dc.maxUses) { setCodeError("Este código alcanzó su límite de usos"); return; }
-    if (dc.minSubtotal && subtotal < dc.minSubtotal) { setCodeError(`Monto mínimo: ${fmtPrice(dc.minSubtotal)}`); return; }
+    const motivo = motivoCuponInvalido(dc, subtotal, null, { clientType: store.clientType, config: store.config });
+    if (motivo) { setCodeError(motivo); return; }
     setAppliedCode(dc);
     setCodeInput("");
   };
@@ -1938,13 +1937,19 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
   const subtotal = store.cart.reduce((s, i) => s + i.price * i.qty, 0);
   // La cuenta del pedido sale de precios.js: la misma que rehace el servidor
   // antes de cobrar por Mercado Pago.
+  // El cupón se revisa en cada cambio, con su versión al día: si el carrito
+  // cruza al descuento por monto, si cambia el perfil o si el código se usó en
+  // otro pedido, queda en pausa con el motivo a la vista.
+  const cuponAlDia = appliedCode ? ((store.discountCodes || []).find((c) => c.id === appliedCode.id) || appliedCode) : null;
+  const cuponMotivo = cuponAlDia ? motivoCuponInvalido(cuponAlDia, subtotal, null, { clientType: store.clientType, config: store.config }) : null;
+  const cuponValido = cuponAlDia && !cuponMotivo ? cuponAlDia : null;
   const calc = calcularPedido({
-    subtotal, clientType: store.clientType, cupon: appliedCode,
+    subtotal, clientType: store.clientType, cupon: cuponValido,
     entregaTipo: deliveryType, zonaId: store.shipTo.zona, config: store.config,
   });
   const { envio, tier, tierDiscAmt, couponDiscAmt, couponFreeShipping, isFreeSucursal, isFreeDomicilio, zona, shippingCost, total } = calc;
   const zonasLista = useZonaPorCP(store.shipTo.cp, envio.zonas, store.shipTo.zona, (z) => store.setShipping({ zona: z }));
-  const pctWA = pctWhatsapp(store.config);
+  const pctWA = cuponExclusivo(cuponValido) ? 0 : pctWhatsapp(store.config);
   const discountAmt = tierDiscAmt;
   const nextThreshold = tier.next ? tier.next.threshold : null;
   const progress = nextThreshold ? Math.min(subtotal / nextThreshold, 1) : 1;
@@ -2048,7 +2053,7 @@ function CartDrawer({ open, store, onClose, onCheckout }) {
               <div className="coupon-row">
                 {appliedCode ? (
                   <div className="coupon-applied">
-                    <span>🏷 <strong>{appliedCode.code}</strong> aplicado</span>
+                    <span>🏷 <strong>{appliedCode.code}</strong> {cuponMotivo ? <em>— {cuponMotivo}</em> : "aplicado"}</span>
                     <button onClick={removeCode} className="coupon-remove">Quitar</button>
                   </div>
                 ) : (
