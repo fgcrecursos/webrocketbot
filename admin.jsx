@@ -2976,7 +2976,7 @@ function RemitoModal({ store, onClose, order, readOnly = false }) {
               <React.Fragment>
                 <span style={{ fontSize: 11.5, color: "#6a4f7a", flex: 1, minWidth: 200 }}>
                   No suma a facturación, ni a productos vendidos, ni al control de pagos. Al
-                  confirmarlo descuenta stock igual que una venta.
+                  pasarlo a En preparación descuenta stock igual que una venta.
                 </span>
                 <button
                   type="button"
