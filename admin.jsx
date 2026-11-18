@@ -7726,7 +7726,22 @@ function CustomerAccountDetail({ customer, periodoBounds, store, onClose }) {
                   <tr key={o.id} style={selectedIds.has(o.id) ? { background: "var(--primary-soft)" } : undefined}>
                     <td><input type="checkbox" checked={selectedIds.has(o.id)} onChange={() => toggleSel(o.id)} style={{ cursor: "pointer" }}/></td>
                     <td style={{ fontSize: 12 }}>{new Date(o.ts).toLocaleDateString("es-AR", {day:"2-digit", month:"short", year:"2-digit"})}</td>
-                    <td className="mono" style={{ fontSize: 11 }}>{o.remito?.numero || o.id}</td>
+                    <td className="mono" style={{ fontSize: 11 }}>
+                      {puedeVerRemito ? (
+                        <button
+                          type="button"
+                          onClick={() => setRemitoOrderId(o.id)}
+                          title="Abrir el remito"
+                          style={{
+                            font: "inherit", fontSize: 11, padding: 0, border: 0, background: "none",
+                            color: "var(--primary)", textDecoration: "underline", textUnderlineOffset: 2,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {o.remito?.numero || o.id}
+                        </button>
+                      ) : (o.remito?.numero || o.id)}
+                    </td>
                     <td className="mono" style={{ textAlign: "right" }}>{fmtPrice(total)}</td>
                     <td className="mono" style={{ textAlign: "right", color: "#2a9d5c" }}>{fmtPrice(paid)}</td>
                     <td className="mono" style={{ textAlign: "right", fontWeight: saldo > 0 ? 700 : 400, color: saldo > 0 ? "#c0392b" : "var(--ink-3)" }}>{fmtPrice(saldo)}</td>
