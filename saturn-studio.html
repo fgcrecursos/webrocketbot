@@ -1463,7 +1463,7 @@ const SWF={
 let sCur='onb', sToken=0, sTimers=[];
 function sSleep(ms){return new Promise(function(r){sTimers.push(setTimeout(r,ms));});}
 function sClear(){sTimers.forEach(clearTimeout); sTimers=[];}
-const PLOGO={'Xperience':'assets/logos/products/xperience.png','Ai Studio':'assets/logos/products/ai-studio.png','RPA Studio':'assets/logos/products/rpa-studio.png','Nexus':'assets/logos/products/nexus.png','Orquestador':'assets/logos/products/orchestrator.png','Saturn Studio':'assets/logos/products/saturn-studio.png'};
+const PLOGO={'Xperience':'/assets/logos/products/xperience.png','Ai Studio':'/assets/logos/products/ai-studio.png','RPA Studio':'/assets/logos/products/rpa-studio.png','Nexus':'/assets/logos/products/nexus.png','Orquestador':'/assets/logos/products/orchestrator.png','Saturn Studio':'/assets/logos/products/saturn-studio.png'};
 function sBuild(w){
   let h='';
   w.nodes.forEach((n,i)=>{
